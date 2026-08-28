@@ -3,7 +3,17 @@ import XCTest
 
 final class RelayCoreTests: XCTestCase {
 
-    func testExample() {
-        XCTAssertTrue(true)
+    func testAudioPacketStoresValues() {
+        let payload = Data([1, 2, 3, 4])
+
+        let packet = RelayPacket(
+            type: .audio,
+            sequence: 42,
+            payload: payload
+        )
+
+        XCTAssertEqual(packet.type, .audio)
+        XCTAssertEqual(packet.sequence, 42)
+        XCTAssertEqual(packet.payload, payload)
     }
 }
