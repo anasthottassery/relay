@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		DA18C6A73043F8B6004DC145 /* RelayCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA18C6A63043F8B6004DC145 /* RelayCore */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		DAD84A21302B5A58003F827D /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -65,6 +69,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DA18C6A73043F8B6004DC145 /* RelayCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -85,12 +90,20 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		DA18C6A53043F8B6004DC145 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		DAD84A0A302B5A57003F827D = {
 			isa = PBXGroup;
 			children = (
 				DAD84A15302B5A57003F827D /* Relay */,
 				DAD84A23302B5A58003F827D /* RelayTests */,
 				DAD84A2D302B5A58003F827D /* RelayUITests */,
+				DA18C6A53043F8B6004DC145 /* Frameworks */,
 				DAD84A14302B5A57003F827D /* Products */,
 			);
 			sourceTree = "<group>";
@@ -125,6 +138,7 @@
 			);
 			name = Relay;
 			packageProductDependencies = (
+				DA18C6A63043F8B6004DC145 /* RelayCore */,
 			);
 			productName = Relay;
 			productReference = DAD84A13302B5A57003F827D /* Relay.app */;
@@ -208,6 +222,9 @@
 			);
 			mainGroup = DAD84A0A302B5A57003F827D;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				DA8E13C53043F69900C86E22 /* XCLocalSwiftPackageReference "../../RelayCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DAD84A14302B5A57003F827D /* Products */;
 			projectDirPath = "";
@@ -597,6 +614,21 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		DA8E13C53043F69900C86E22 /* XCLocalSwiftPackageReference "../../RelayCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../RelayCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DA18C6A63043F8B6004DC145 /* RelayCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA8E13C53043F69900C86E22 /* XCLocalSwiftPackageReference "../../RelayCore" */;
+			productName = RelayCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = DAD84A0B302B5A57003F827D /* Project object */;
 }

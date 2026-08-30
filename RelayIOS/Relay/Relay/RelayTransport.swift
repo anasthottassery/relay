@@ -7,6 +7,7 @@
 
 import Foundation
 import Network
+import RelayCore
 
 final class RelayTransport {
 
