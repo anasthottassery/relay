@@ -24,6 +24,11 @@ public final class RelayStreamDecoder {
 
             let payloadLength = Int(length)
 
+            guard payloadLength <= RelayFramer.maximumFrameSize else {
+                buffer.removeAll()
+                break
+            }
+
             guard buffer.count >= 4 + payloadLength else {
                 break
             }

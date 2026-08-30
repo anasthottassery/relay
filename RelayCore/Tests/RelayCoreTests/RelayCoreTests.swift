@@ -179,4 +179,149 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(secondResult.count, 1)
         XCTAssertEqual(secondResult[0], second)
     }
+
+    func testEmptyFrame() {
+        let payload = Data()
+
+        let framed = RelayFramer.frame(payload)
+        let decoder = RelayStreamDecoder()
+
+        let frames = decoder.append(framed)
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames[0], payload)
+    }
+
+    func testSingleCompleteFrame() {
+        let payload = Data("hello".utf8)
+
+        let framed = RelayFramer.frame(payload)
+        let decoder = RelayStreamDecoder()
+
+        let frames = decoder.append(framed)
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames[0], payload)
+    }
+
+    func testPartialHeader() {
+        let payload = Data("hello".utf8)
+        let framed = RelayFramer.frame(payload)
+        let decoder = RelayStreamDecoder()
+
+        let firstPart = Data(framed.prefix(2))
+        let secondPart = Data(framed.dropFirst(2))
+
+        XCTAssertTrue(decoder.append(firstPart).isEmpty)
+
+        let frames = decoder.append(secondPart)
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames[0], payload)
+    }
+
+    func testPartialPayload() {
+        let payload = Data("hello world".utf8)
+        let framed = RelayFramer.frame(payload)
+        let decoder = RelayStreamDecoder()
+
+        let splitIndex = 4 + 5
+
+        let firstPart = Data(framed.prefix(splitIndex))
+        let secondPart = Data(framed.dropFirst(splitIndex))
+
+        XCTAssertTrue(decoder.append(firstPart).isEmpty)
+
+        let frames = decoder.append(secondPart)
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames[0], payload)
+    }
+
+    func testMultipleFramesInOneAppend() {
+        let firstPayload = Data("first".utf8)
+        let secondPayload = Data("second".utf8)
+
+        var combined = RelayFramer.frame(firstPayload)
+        combined.append(RelayFramer.frame(secondPayload))
+
+        let decoder = RelayStreamDecoder()
+
+        let frames = decoder.append(combined)
+
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(frames[0], firstPayload)
+        XCTAssertEqual(frames[1], secondPayload)
+    }
+
+    func testMultipleFramesAcrossAppends() {
+        let firstPayload = Data("first".utf8)
+        let secondPayload = Data("second".utf8)
+
+        let firstFrame = RelayFramer.frame(firstPayload)
+        let secondFrame = RelayFramer.frame(secondPayload)
+
+        let decoder = RelayStreamDecoder()
+
+        XCTAssertEqual(decoder.append(firstFrame).count, 1)
+
+        let frames = decoder.append(secondFrame)
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames[0], secondPayload)
+    }
+
+    func testIncompleteSecondFrameIsKept() {
+        let firstPayload = Data("first".utf8)
+        let secondPayload = Data("second".utf8)
+
+        let firstFrame = RelayFramer.frame(firstPayload)
+        let secondFrame = RelayFramer.frame(secondPayload)
+
+        var combined = firstFrame
+        combined.append(secondFrame.prefix(5))
+
+        let decoder = RelayStreamDecoder()
+
+        let firstResult = decoder.append(combined)
+
+        XCTAssertEqual(firstResult.count, 1)
+        XCTAssertEqual(firstResult[0], firstPayload)
+
+        let remaining = Data(secondFrame.dropFirst(5))
+        let secondResult = decoder.append(remaining)
+
+        XCTAssertEqual(secondResult.count, 1)
+        XCTAssertEqual(secondResult[0], secondPayload)
+    }
+
+    func testMaximumFrameSizeIsAccepted() {
+        let payload = Data(
+            repeating: 0x01,
+            count: RelayFramer.maximumFrameSize
+        )
+
+        let framed = RelayFramer.frame(payload)
+        let decoder = RelayStreamDecoder()
+
+        let frames = decoder.append(framed)
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames[0], payload)
+    }
+
+    func testOversizedFrameIsRejected() {
+        let oversizedLength = UInt32(RelayFramer.maximumFrameSize + 1)
+
+        var data = Data()
+
+        data.append(UInt8((oversizedLength >> 24) & 0xFF))
+        data.append(UInt8((oversizedLength >> 16) & 0xFF))
+        data.append(UInt8((oversizedLength >> 8) & 0xFF))
+        data.append(UInt8(oversizedLength & 0xFF))
+
+        let decoder = RelayStreamDecoder()
+
+        XCTAssertTrue(decoder.append(data).isEmpty)
+    }
 }
