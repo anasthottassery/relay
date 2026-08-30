@@ -105,4 +105,78 @@ final class RelayCoreTests: XCTestCase {
 
         XCTAssertNil(RelayPacketCodec.decode(data))
     }
+
+    func testStreamDecoderReturnsCompleteFrame() {
+        let decoder = RelayStreamDecoder()
+
+        let payload = Data([1, 2, 3, 4])
+        let framed = RelayFramer.frame(payload)
+
+        let frames = decoder.append(framed)
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames.first, payload)
+    }
+
+    func testStreamDecoderHandlesPartialFrame() {
+        let decoder = RelayStreamDecoder()
+
+        let payload = Data([1, 2, 3, 4])
+        let framed = RelayFramer.frame(payload)
+
+        let firstHalf = framed.prefix(3)
+        let secondHalf = framed.dropFirst(3)
+
+        XCTAssertTrue(
+            decoder.append(Data(firstHalf)).isEmpty
+        )
+
+        let frames = decoder.append(Data(secondHalf))
+
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames.first, payload)
+    }
+
+    func testStreamDecoderHandlesMultipleFrames() {
+        let decoder = RelayStreamDecoder()
+
+        let first = Data([1, 2])
+        let second = Data([3, 4, 5])
+
+        var combined = RelayFramer.frame(first)
+        combined.append(RelayFramer.frame(second))
+
+        let frames = decoder.append(combined)
+
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(frames[0], first)
+        XCTAssertEqual(frames[1], second)
+    }
+
+    func testStreamDecoderKeepsIncompleteSecondFrame() {
+        let decoder = RelayStreamDecoder()
+
+        let first = Data([1, 2])
+        let second = Data([3, 4, 5, 6])
+
+        var combined = RelayFramer.frame(first)
+
+        let secondFramed = RelayFramer.frame(second)
+
+        combined.append(secondFramed.prefix(5))
+
+        let firstResult = decoder.append(combined)
+
+        XCTAssertEqual(firstResult.count, 1)
+        XCTAssertEqual(firstResult[0], first)
+
+        let remaining = secondFramed.dropFirst(5)
+
+        let secondResult = decoder.append(
+            Data(remaining)
+        )
+
+        XCTAssertEqual(secondResult.count, 1)
+        XCTAssertEqual(secondResult[0], second)
+    }
 }
