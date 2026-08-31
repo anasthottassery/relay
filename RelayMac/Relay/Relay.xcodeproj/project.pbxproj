@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		DAC6656530459FB500215E44 /* RelayCore in Frameworks */ = {isa = PBXBuildFile; productRef = DAC6656430459FB500215E44 /* RelayCore */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		DAD849EE302B59E8003F827D /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -52,6 +56,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DAC6656530459FB500215E44 /* RelayCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -72,12 +77,20 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		DAC6656330459FB500215E44 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		DAD849D7302B59E7003F827D = {
 			isa = PBXGroup;
 			children = (
 				DAD849E2302B59E7003F827D /* Relay */,
 				DAD849F0302B59E8003F827D /* RelayTests */,
 				DAD849FA302B59E8003F827D /* RelayUITests */,
+				DAC6656330459FB500215E44 /* Frameworks */,
 				DAD849E1302B59E7003F827D /* Products */,
 			);
 			sourceTree = "<group>";
@@ -112,6 +125,7 @@
 			);
 			name = Relay;
 			packageProductDependencies = (
+				DAC6656430459FB500215E44 /* RelayCore */,
 			);
 			productName = Relay;
 			productReference = DAD849E0302B59E7003F827D /* Relay.app */;
@@ -595,6 +609,13 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DAC6656430459FB500215E44 /* RelayCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RelayCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = DAD849D8302B59E7003F827D /* Project object */;
 }
