@@ -29,8 +29,8 @@
 
 /* Begin PBXFileReference section */
 		DAD849E0302B59E7003F827D /* Relay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Relay.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		DAD849ED302B59E8003F827D /* RelayTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		DAD849F7302B59E8003F827D /* RelayUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DAD849ED302B59E8003F827D /* RelayMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DAD849F7302B59E8003F827D /* RelayMacUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayMacUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -99,8 +99,8 @@
 			isa = PBXGroup;
 			children = (
 				DAD849E0302B59E7003F827D /* Relay.app */,
-				DAD849ED302B59E8003F827D /* RelayTests.xctest */,
-				DAD849F7302B59E8003F827D /* RelayUITests.xctest */,
+				DAD849ED302B59E8003F827D /* RelayMacTests.xctest */,
+				DAD849F7302B59E8003F827D /* RelayMacUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,9 +108,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		DAD849DF302B59E7003F827D /* Relay */ = {
+		DAD849DF302B59E7003F827D /* RelayMac */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = DAD84A01302B59E8003F827D /* Build configuration list for PBXNativeTarget "Relay" */;
+			buildConfigurationList = DAD84A01302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayMac" */;
 			buildPhases = (
 				DAD849DC302B59E7003F827D /* Sources */,
 				DAD849DD302B59E7003F827D /* Frameworks */,
@@ -123,7 +123,7 @@
 			fileSystemSynchronizedGroups = (
 				DAD849E2302B59E7003F827D /* Relay */,
 			);
-			name = Relay;
+			name = RelayMac;
 			packageProductDependencies = (
 				DAC6656430459FB500215E44 /* RelayCore */,
 			);
@@ -131,9 +131,9 @@
 			productReference = DAD849E0302B59E7003F827D /* Relay.app */;
 			productType = "com.apple.product-type.application";
 		};
-		DAD849EC302B59E8003F827D /* RelayTests */ = {
+		DAD849EC302B59E8003F827D /* RelayMacTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = DAD84A04302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayTests" */;
+			buildConfigurationList = DAD84A04302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayMacTests" */;
 			buildPhases = (
 				DAD849E9302B59E8003F827D /* Sources */,
 				DAD849EA302B59E8003F827D /* Frameworks */,
@@ -147,16 +147,16 @@
 			fileSystemSynchronizedGroups = (
 				DAD849F0302B59E8003F827D /* RelayTests */,
 			);
-			name = RelayTests;
+			name = RelayMacTests;
 			packageProductDependencies = (
 			);
 			productName = RelayTests;
-			productReference = DAD849ED302B59E8003F827D /* RelayTests.xctest */;
+			productReference = DAD849ED302B59E8003F827D /* RelayMacTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		DAD849F6302B59E8003F827D /* RelayUITests */ = {
+		DAD849F6302B59E8003F827D /* RelayMacUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = DAD84A07302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayUITests" */;
+			buildConfigurationList = DAD84A07302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayMacUITests" */;
 			buildPhases = (
 				DAD849F3302B59E8003F827D /* Sources */,
 				DAD849F4302B59E8003F827D /* Frameworks */,
@@ -170,11 +170,11 @@
 			fileSystemSynchronizedGroups = (
 				DAD849FA302B59E8003F827D /* RelayUITests */,
 			);
-			name = RelayUITests;
+			name = RelayMacUITests;
 			packageProductDependencies = (
 			);
 			productName = RelayUITests;
-			productReference = DAD849F7302B59E8003F827D /* RelayUITests.xctest */;
+			productReference = DAD849F7302B59E8003F827D /* RelayMacUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
@@ -200,7 +200,7 @@
 					};
 				};
 			};
-			buildConfigurationList = DAD849DB302B59E7003F827D /* Build configuration list for PBXProject "Relay" */;
+			buildConfigurationList = DAD849DB302B59E7003F827D /* Build configuration list for PBXProject "RelayMac" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -214,9 +214,9 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				DAD849DF302B59E7003F827D /* Relay */,
-				DAD849EC302B59E8003F827D /* RelayTests */,
-				DAD849F6302B59E8003F827D /* RelayUITests */,
+				DAD849DF302B59E7003F827D /* RelayMac */,
+				DAD849EC302B59E8003F827D /* RelayMacTests */,
+				DAD849F6302B59E8003F827D /* RelayMacUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -272,12 +272,12 @@
 /* Begin PBXTargetDependency section */
 		DAD849EF302B59E8003F827D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = DAD849DF302B59E7003F827D /* Relay */;
+			target = DAD849DF302B59E7003F827D /* RelayMac */;
 			targetProxy = DAD849EE302B59E8003F827D /* PBXContainerItemProxy */;
 		};
 		DAD849F9302B59E8003F827D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = DAD849DF302B59E7003F827D /* Relay */;
+			target = DAD849DF302B59E7003F827D /* RelayMac */;
 			targetProxy = DAD849F8302B59E8003F827D /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -428,6 +428,7 @@
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Relay;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -435,7 +436,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Relay;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -471,6 +472,7 @@
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Relay;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -478,7 +480,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Relay;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -506,7 +508,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Relay.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Relay";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RelayMac.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RelayMac";
 			};
 			name = Debug;
 		};
@@ -527,7 +529,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Relay.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Relay";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RelayMac.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RelayMac";
 			};
 			name = Release;
 		};
@@ -572,7 +574,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		DAD849DB302B59E7003F827D /* Build configuration list for PBXProject "Relay" */ = {
+		DAD849DB302B59E7003F827D /* Build configuration list for PBXProject "RelayMac" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD849FF302B59E8003F827D /* Debug */,
@@ -581,7 +583,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		DAD84A01302B59E8003F827D /* Build configuration list for PBXNativeTarget "Relay" */ = {
+		DAD84A01302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayMac" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD84A02302B59E8003F827D /* Debug */,
@@ -590,7 +592,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		DAD84A04302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayTests" */ = {
+		DAD84A04302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayMacTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD84A05302B59E8003F827D /* Debug */,
@@ -599,7 +601,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		DAD84A07302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayUITests" */ = {
+		DAD84A07302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayMacUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD84A08302B59E8003F827D /* Debug */,

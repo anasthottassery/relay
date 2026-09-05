@@ -29,17 +29,17 @@
 
 /* Begin PBXFileReference section */
 		DAD84A13302B5A57003F827D /* Relay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Relay.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		DAD84A20302B5A58003F827D /* RelayTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		DAD84A2A302B5A58003F827D /* RelayUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DAD84A20302B5A58003F827D /* RelayIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DAD84A2A302B5A58003F827D /* RelayIOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayIOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		DAD84A3E302B8AAF003F827D /* Exceptions for "Relay" folder in "Relay" target */ = {
+		DAD84A3E302B8AAF003F827D /* Exceptions for "Relay" folder in "RelayIOS" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
 			);
-			target = DAD84A12302B5A57003F827D /* Relay */;
+			target = DAD84A12302B5A57003F827D /* RelayIOS */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -47,7 +47,7 @@
 		DAD84A15302B5A57003F827D /* Relay */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				DAD84A3E302B8AAF003F827D /* Exceptions for "Relay" folder in "Relay" target */,
+				DAD84A3E302B8AAF003F827D /* Exceptions for "Relay" folder in "RelayIOS" target */,
 			);
 			path = Relay;
 			sourceTree = "<group>";
@@ -112,8 +112,8 @@
 			isa = PBXGroup;
 			children = (
 				DAD84A13302B5A57003F827D /* Relay.app */,
-				DAD84A20302B5A58003F827D /* RelayTests.xctest */,
-				DAD84A2A302B5A58003F827D /* RelayUITests.xctest */,
+				DAD84A20302B5A58003F827D /* RelayIOSTests.xctest */,
+				DAD84A2A302B5A58003F827D /* RelayIOSUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -121,9 +121,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		DAD84A12302B5A57003F827D /* Relay */ = {
+		DAD84A12302B5A57003F827D /* RelayIOS */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = DAD84A34302B5A58003F827D /* Build configuration list for PBXNativeTarget "Relay" */;
+			buildConfigurationList = DAD84A34302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayIOS" */;
 			buildPhases = (
 				DAD84A0F302B5A57003F827D /* Sources */,
 				DAD84A10302B5A57003F827D /* Frameworks */,
@@ -136,7 +136,7 @@
 			fileSystemSynchronizedGroups = (
 				DAD84A15302B5A57003F827D /* Relay */,
 			);
-			name = Relay;
+			name = RelayIOS;
 			packageProductDependencies = (
 				DA18C6A63043F8B6004DC145 /* RelayCore */,
 			);
@@ -144,9 +144,9 @@
 			productReference = DAD84A13302B5A57003F827D /* Relay.app */;
 			productType = "com.apple.product-type.application";
 		};
-		DAD84A1F302B5A58003F827D /* RelayTests */ = {
+		DAD84A1F302B5A58003F827D /* RelayIOSTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = DAD84A37302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayTests" */;
+			buildConfigurationList = DAD84A37302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayIOSTests" */;
 			buildPhases = (
 				DAD84A1C302B5A58003F827D /* Sources */,
 				DAD84A1D302B5A58003F827D /* Frameworks */,
@@ -160,16 +160,16 @@
 			fileSystemSynchronizedGroups = (
 				DAD84A23302B5A58003F827D /* RelayTests */,
 			);
-			name = RelayTests;
+			name = RelayIOSTests;
 			packageProductDependencies = (
 			);
 			productName = RelayTests;
-			productReference = DAD84A20302B5A58003F827D /* RelayTests.xctest */;
+			productReference = DAD84A20302B5A58003F827D /* RelayIOSTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		DAD84A29302B5A58003F827D /* RelayUITests */ = {
+		DAD84A29302B5A58003F827D /* RelayIOSUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = DAD84A3A302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayUITests" */;
+			buildConfigurationList = DAD84A3A302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayIOSUITests" */;
 			buildPhases = (
 				DAD84A26302B5A58003F827D /* Sources */,
 				DAD84A27302B5A58003F827D /* Frameworks */,
@@ -183,11 +183,11 @@
 			fileSystemSynchronizedGroups = (
 				DAD84A2D302B5A58003F827D /* RelayUITests */,
 			);
-			name = RelayUITests;
+			name = RelayIOSUITests;
 			packageProductDependencies = (
 			);
 			productName = RelayUITests;
-			productReference = DAD84A2A302B5A58003F827D /* RelayUITests.xctest */;
+			productReference = DAD84A2A302B5A58003F827D /* RelayIOSUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
@@ -213,7 +213,7 @@
 					};
 				};
 			};
-			buildConfigurationList = DAD84A0E302B5A57003F827D /* Build configuration list for PBXProject "Relay" */;
+			buildConfigurationList = DAD84A0E302B5A57003F827D /* Build configuration list for PBXProject "RelayIOS" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -230,9 +230,9 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				DAD84A12302B5A57003F827D /* Relay */,
-				DAD84A1F302B5A58003F827D /* RelayTests */,
-				DAD84A29302B5A58003F827D /* RelayUITests */,
+				DAD84A12302B5A57003F827D /* RelayIOS */,
+				DAD84A1F302B5A58003F827D /* RelayIOSTests */,
+				DAD84A29302B5A58003F827D /* RelayIOSUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -288,12 +288,12 @@
 /* Begin PBXTargetDependency section */
 		DAD84A22302B5A58003F827D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = DAD84A12302B5A57003F827D /* Relay */;
+			target = DAD84A12302B5A57003F827D /* RelayIOS */;
 			targetProxy = DAD84A21302B5A58003F827D /* PBXContainerItemProxy */;
 		};
 		DAD84A2C302B5A58003F827D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = DAD84A12302B5A57003F827D /* Relay */;
+			target = DAD84A12302B5A57003F827D /* RelayIOS */;
 			targetProxy = DAD84A2B302B5A58003F827D /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -431,6 +431,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Relay/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Relay;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Relay needs local network access to discover and communicate with nearby Relay devices.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Relay needs microphone access for real-time audio testing.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -444,7 +445,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Relay;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -466,6 +467,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Relay/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Relay;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Relay needs local network access to discover and communicate with nearby Relay devices.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Relay needs microphone access for real-time audio testing.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -479,7 +481,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Relay;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -508,7 +510,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Relay.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Relay";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RelayIOS.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RelayIOS";
 			};
 			name = Debug;
 		};
@@ -530,7 +532,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Relay.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Relay";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RelayIOS.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RelayIOS";
 			};
 			name = Release;
 		};
@@ -577,7 +579,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		DAD84A0E302B5A57003F827D /* Build configuration list for PBXProject "Relay" */ = {
+		DAD84A0E302B5A57003F827D /* Build configuration list for PBXProject "RelayIOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD84A32302B5A58003F827D /* Debug */,
@@ -586,7 +588,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		DAD84A34302B5A58003F827D /* Build configuration list for PBXNativeTarget "Relay" */ = {
+		DAD84A34302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayIOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD84A35302B5A58003F827D /* Debug */,
@@ -595,7 +597,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		DAD84A37302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayTests" */ = {
+		DAD84A37302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayIOSTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD84A38302B5A58003F827D /* Debug */,
@@ -604,7 +606,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		DAD84A3A302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayUITests" */ = {
+		DAD84A3A302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayIOSUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DAD84A3B302B5A58003F827D /* Debug */,

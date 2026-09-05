@@ -2,10 +2,10 @@
 <Workspace
    version = "1.0">
    <FileRef
-      location = "group:RelayMac/Relay/Relay.xcodeproj">
+      location = "group:RelayMac/RelayMac.xcodeproj">
    </FileRef>
    <FileRef
-      location = "group:RelayIOS/Relay/Relay.xcodeproj">
+      location = "group:RelayIOS/RelayIOS.xcodeproj">
    </FileRef>
    <FileRef
       location = "group:RelayCore">

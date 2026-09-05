@@ -1,21 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
    LastUpgradeVersion = "2660"
-   version = "2.2">
+   version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
       buildArchitectures = "Automatic">
       <BuildActionEntries>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "NO"
-            buildForProfiling = "NO"
-            buildForArchiving = "NO"
-            buildForAnalyzing = "NO">
-            <AutocreatedTestPlanReference>
-            </AutocreatedTestPlanReference>
-         </BuildActionEntry>
          <BuildActionEntry
             buildForTesting = "YES"
             buildForRunning = "YES"
@@ -26,8 +17,8 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "DAD84A12302B5A57003F827D"
                BuildableName = "Relay.app"
-               BlueprintName = "Relay"
-               ReferencedContainer = "container:Relay.xcodeproj">
+               BlueprintName = "RelayIOS"
+               ReferencedContainer = "container:RelayIOS.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -43,7 +34,6 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      customLLDBInitFile = "/Users/mohdanas/Documents/Relay/RelayIOS/Relay/Relay.xcodeproj"
       launchStyle = "0"
       useCustomWorkingDirectory = "NO"
       ignoresPersistentStateOnLaunch = "NO"
@@ -57,8 +47,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DAD84A12302B5A57003F827D"
             BuildableName = "Relay.app"
-            BlueprintName = "Relay"
-            ReferencedContainer = "container:Relay.xcodeproj">
+            BlueprintName = "RelayIOS"
+            ReferencedContainer = "container:RelayIOS.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -74,8 +64,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DAD84A12302B5A57003F827D"
             BuildableName = "Relay.app"
-            BlueprintName = "Relay"
-            ReferencedContainer = "container:Relay.xcodeproj">
+            BlueprintName = "RelayIOS"
+            ReferencedContainer = "container:RelayIOS.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

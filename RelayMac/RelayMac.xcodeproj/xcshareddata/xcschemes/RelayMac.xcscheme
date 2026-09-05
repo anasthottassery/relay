@@ -1,21 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
    LastUpgradeVersion = "2660"
-   version = "2.2">
+   version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
       buildArchitectures = "Automatic">
       <BuildActionEntries>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "NO"
-            buildForProfiling = "NO"
-            buildForArchiving = "NO"
-            buildForAnalyzing = "NO">
-            <AutocreatedTestPlanReference>
-            </AutocreatedTestPlanReference>
-         </BuildActionEntry>
          <BuildActionEntry
             buildForTesting = "YES"
             buildForRunning = "YES"
@@ -26,8 +17,8 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "DAD849DF302B59E7003F827D"
                BuildableName = "Relay.app"
-               BlueprintName = "Relay"
-               ReferencedContainer = "container:Relay.xcodeproj">
+               BlueprintName = "RelayMac"
+               ReferencedContainer = "container:RelayMac.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -38,30 +29,6 @@
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES"
       shouldAutocreateTestPlan = "YES">
-      <Testables>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "DAD849EC302B59E8003F827D"
-               BuildableName = "RelayTests.xctest"
-               BlueprintName = "RelayTests"
-               ReferencedContainer = "container:Relay.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "DAD849F6302B59E8003F827D"
-               BuildableName = "RelayUITests.xctest"
-               BlueprintName = "RelayUITests"
-               ReferencedContainer = "container:Relay.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-      </Testables>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -80,8 +47,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DAD849DF302B59E7003F827D"
             BuildableName = "Relay.app"
-            BlueprintName = "Relay"
-            ReferencedContainer = "container:Relay.xcodeproj">
+            BlueprintName = "RelayMac"
+            ReferencedContainer = "container:RelayMac.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -97,8 +64,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DAD849DF302B59E7003F827D"
             BuildableName = "Relay.app"
-            BlueprintName = "Relay"
-            ReferencedContainer = "container:Relay.xcodeproj">
+            BlueprintName = "RelayMac"
+            ReferencedContainer = "container:RelayMac.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>
