@@ -324,4 +324,70 @@ final class RelayCoreTests: XCTestCase {
 
         XCTAssertTrue(decoder.append(data).isEmpty)
     }
+
+    func testControlMessageRoundTrip() throws {
+        let requestID = UUID(uuidString: "12345678-1234-1234-1234-123456789ABC")!
+        let original = RelayControlMessage(
+            kind: .hello,
+            protocolVersion: RelayControlMessage.currentProtocolVersion,
+            requestID: requestID,
+            deviceName: "RelayIOS"
+        )
+
+        let encoded = try RelayControlCodec.encode(original)
+        let decoded = try RelayControlCodec.decode(encoded)
+
+        XCTAssertEqual(decoded, original)
+    }
+
+    func testHelloRelayRequestAndAcknowledgementRoundTripThroughStream() throws {
+        let decoder = RelayStreamDecoder()
+        let requestID = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
+
+        let hello = RelayControlMessage(
+            kind: .hello,
+            requestID: requestID,
+            deviceName: "RelayIOS"
+        )
+        let helloPayload = try RelayControlCodec.encode(hello)
+        let helloPacket = RelayPacket(
+            type: .control,
+            sequence: 0,
+            payload: helloPayload
+        )
+        let wireBytes = RelayFramer.frame(RelayPacketCodec.encode(helloPacket))
+
+        // Simulate TCP splitting a single framed packet across separate reads.
+        let split = min(7, wireBytes.count)
+        XCTAssertTrue(decoder.append(Data(wireBytes.prefix(split))).isEmpty)
+        let completedFrames = decoder.append(Data(wireBytes.dropFirst(split)))
+        XCTAssertEqual(completedFrames.count, 1)
+
+        let receivedPacket = try XCTUnwrap(RelayPacketCodec.decode(completedFrames[0]))
+        XCTAssertEqual(receivedPacket.type, .control)
+        let receivedHello = try RelayControlCodec.decode(receivedPacket.payload)
+        XCTAssertEqual(receivedHello, hello)
+
+        // Model the Mac response and verify the request ID is preserved for correlation.
+        let acknowledgement = RelayControlMessage(
+            kind: .helloAck,
+            requestID: receivedHello.requestID,
+            deviceName: "RelayMac"
+        )
+        let ackPayload = try RelayControlCodec.encode(acknowledgement)
+        let ackPacket = RelayPacket(type: .control, sequence: 0, payload: ackPayload)
+        let ackWireBytes = RelayFramer.frame(RelayPacketCodec.encode(ackPacket))
+        let ackFrame = try XCTUnwrap(decoder.append(ackWireBytes).first)
+        let receivedAckPacket = try XCTUnwrap(RelayPacketCodec.decode(ackFrame))
+        let receivedAck = try RelayControlCodec.decode(receivedAckPacket.payload)
+
+        XCTAssertEqual(receivedAck.kind, .helloAck)
+        XCTAssertEqual(receivedAck.requestID, requestID)
+        XCTAssertEqual(receivedAck.deviceName, "RelayMac")
+    }
+
+    func testInvalidControlPayloadIsRejected() {
+        XCTAssertThrowsError(try RelayControlCodec.decode(Data("not-json".utf8)))
+    }
+
 }

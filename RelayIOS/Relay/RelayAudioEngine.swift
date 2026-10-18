@@ -10,7 +10,7 @@ final class RelayAudioEngine {
     private var sequenceNumber: UInt32 = 0
 
     func start(
-        onAudioData: @escaping (Data) -> Void
+        onAudioPacket: @escaping (RelayPacket) -> Void
     ) throws {
 
 
@@ -72,10 +72,7 @@ final class RelayAudioEngine {
 
                 sequenceNumber += 1
 
-                let encodedPacket =
-                    RelayPacketCodec.encode(packet)
-
-                onAudioData(encodedPacket)
+                onAudioPacket(packet)
             }
 
         }

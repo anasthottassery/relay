@@ -19,10 +19,8 @@ struct ContentView: View {
 
                 do {
 
-                    try audioEngine.start { data in
-
-                        transport.send(data)
-
+                    try audioEngine.start { packet in
+                        transport.send(packet)
                     }
 
                 } catch {
@@ -37,7 +35,7 @@ struct ContentView: View {
         }
         .padding()
         .onAppear() {
-            transport.connect(to: "192.168.1.6")
+            transport.connect(to: "192.168.1.8")
         }
     }
 }
