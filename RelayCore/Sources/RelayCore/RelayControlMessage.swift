@@ -1,0 +1,46 @@
+import Foundation
+
+/// Control-plane messages exchanged between Relay peers.
+/// Audio payloads remain in `RelayPacket` packets of type `.audio`.
+public struct RelayControlMessage: Codable, Equatable, Sendable {
+
+    public enum Kind: String, Codable, Sendable {
+        case hello
+        case helloAck
+        case ping
+        case pong
+    }
+
+    /// Version of the control-message protocol, independent of the packet envelope version.
+    public static let currentProtocolVersion: UInt16 = 1
+
+    public let kind: Kind
+    public let protocolVersion: UInt16
+    public let requestID: UUID
+    public let deviceName: String?
+
+    public init(
+        kind: Kind,
+        protocolVersion: UInt16 = 1,
+        requestID: UUID = UUID(),
+        deviceName: String? = nil
+    ) {
+        self.kind = kind
+        self.protocolVersion = protocolVersion
+        self.requestID = requestID
+        self.deviceName = deviceName
+    }
+}
+
+/// JSON encoding for the initial Relay control-message payload format.
+/// Creating an encoder/decoder per call avoids sharing mutable codec instances across queues.
+public enum RelayControlCodec {
+
+    public static func encode(_ message: RelayControlMessage) throws -> Data {
+        try JSONEncoder().encode(message)
+    }
+
+    public static func decode(_ data: Data) throws -> RelayControlMessage {
+        try JSONDecoder().decode(RelayControlMessage.self, from: data)
+    }
+}
