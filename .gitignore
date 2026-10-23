@@ -14,3 +14,8 @@ xcuserdata/
 # Temporary files
 *.tmp
 *.swp
+
+# Build Server
+buildServer.json
+.bsp/
+.compile
