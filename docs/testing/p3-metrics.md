@@ -20,6 +20,7 @@ P3 adds endpoint-local measurements and a JSON report for each connected session
 | `missingAudioSequences` | Forward sequence numbers inferred to be absent. This is an application-level gap, not a TCP loss count. |
 | `audioBuffersScheduled` / `audioFramesScheduled` | Buffers and PCM frames handed to `AVAudioPlayerNode`. They do not prove those frames reached the output device. |
 | `audioScheduleFailures` | Received audio payloads that RelayAudioPlayer could not convert and schedule. |
+| `playbackBuffer` | Optional P6 group for frame-based occupancy, target changes, arrival intervals, underruns, and audio dropped at the bounded Mac playback queue. It is absent from older reports. Definitions are in [P6 — adaptive playback buffer](../architecture/p6-adaptive-playback.md). |
 | `roundTripTime*` | Matched ping/pong samples measured on the initiating endpoint's monotonic clock. Includes framework scheduling and peer processing as well as network time. |
 | `sendFailures`, `receiveFailures`, `connectionFailures` | Failures reported by the respective Network.framework operations. |
 | `durationSeconds` | Monotonic elapsed time since the endpoint marked the connection ready. |
@@ -32,7 +33,8 @@ The iOS and Mac reports include a shared `peerSessionID` from the Hello Relay re
 - A successful `contentProcessed` callback means Network.framework processed the submitted content. It does not report physical link bytes or confirm peer decode.
 - TCP's reliable ordered stream makes application sequence gaps unsuitable as a network-packet-loss metric. They indicate a discontinuity in Relay's own audio sequence.
 - RTT is not one-way audio latency. Cross-device one-way timing requires synchronized clocks or a loopback measurement.
-- `audioFramesScheduled` is not playback queue occupancy. Relay has no explicit bounded playout queue yet, so buffer occupancy and underruns remain unmeasured until P6 designs that queue.
+- `audioFramesScheduled` is not playback queue occupancy. P6 adds a separate upstream occupancy estimate: pending frames plus AVAudioPlayerNode frames not yet reported rendered. It excludes downstream mixer/device latency and does not prove audio was heard.
+- P6 reports application packet-delivery intervals and separately counts chunks/frames dropped when the bounded playback queue is full. Neither is a physical Wi-Fi packet-loss measurement.
 - CPU and memory are not sampled in-app. Use Instruments for those measurements until a later automation phase defines a reliable collection path.
 - Reports contain min, max, average, count, and timeout counts for RTT. Percentiles and rolling throughput are not yet collected.
 
@@ -43,7 +45,7 @@ The iOS and Mac reports include a shared `peerSessionID` from the Hello Relay re
 3. For a repeatable audio path, follow the bundled mono fixture procedure in [P4 — audio test harness and baseline](p4-audio-harness.md). Keep the same devices, network, route, and source for each comparison run.
 4. Tap **Save Metrics Report** on each connected app near the end of the run. Reports are written atomically into each app's Documents directory. Disconnecting also writes a final report automatically.
 5. Pair the iOS and Mac JSON files by `context.peerSessionID`. Compare reports only when duration, app build, devices, OS versions, audio route, and network conditions match.
-6. For protocol code changes, run `swift test --package-path RelayCore`. The metrics and sequence tests use fixed inputs and verify exact counters, JSON serialization, concurrency-safe aggregation, gaps, duplicates, and sequence wraparound.
+6. For protocol code changes, run `swift test --package-path RelayCore`. The metrics and sequence tests use fixed inputs and verify exact counters, JSON serialization, concurrency-safe aggregation, gaps, duplicates, sequence wraparound, and P6 buffer behavior.
 
 To compare two saved reports from the same endpoint role, run:
 

@@ -358,7 +358,7 @@ final class RelayCoreTests: XCTestCase {
 
         let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(original))
         XCTAssertEqual(decoded, original)
-        XCTAssertEqual(decoded.protocolVersion, 2)
+        XCTAssertEqual(decoded.protocolVersion, 3)
         XCTAssertEqual(decoded.supportedAudioFormats?.count, 4)
         XCTAssertTrue(decoded.supportedAudioFormats?.allSatisfy(\.isValidForRelayV1) ?? false)
     }
@@ -379,6 +379,21 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(decoded.requestID, requestID)
         XCTAssertEqual(decoded.audioFormat, format)
         XCTAssertEqual(decoded.rejectionReason, "Unsupported by this peer")
+    }
+
+    func testAudioStreamEndCarriesTheNegotiatedStreamRequestID() throws {
+        let requestID = UUID(uuidString: "87654321-4321-4321-4321-ABCDEF012345")!
+        let original = RelayControlMessage(
+            kind: .audioStreamEnded,
+            requestID: requestID,
+            deviceName: "RelayIOS"
+        )
+
+        let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(original))
+        XCTAssertEqual(decoded, original)
+        XCTAssertEqual(decoded.protocolVersion, RelayControlMessage.currentProtocolVersion)
+        XCTAssertEqual(decoded.kind, .audioStreamEnded)
+        XCTAssertEqual(decoded.requestID, requestID)
     }
 
     func testInvalidAudioFormatDescriptionIsRejected() {
@@ -757,6 +772,194 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(stereo.left.count, 480)
         XCTAssertEqual(stereo.right.count, 480)
         XCTAssertNotEqual(stereo.left, stereo.right)
+    }
+
+    func testAdaptiveBufferIgnoresOneLateArrivalAndGrowsAfterSustainedDelay() throws {
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first)
+        var controller = RelayAdaptiveBufferController(format: format)
+        let expectedInterval: UInt64 = 10_000_000
+
+        XCTAssertNil(controller.observeArrival(
+            intervalNanoseconds: 20_000_000,
+            currentOccupancyFrames: controller.targetFrames
+        ))
+        XCTAssertEqual(controller.targetFrames, 4 * Int(format.framesPerPacket))
+
+        XCTAssertNil(controller.observeArrival(
+            intervalNanoseconds: expectedInterval,
+            currentOccupancyFrames: controller.targetFrames
+        ))
+        XCTAssertNil(controller.observeArrival(
+            intervalNanoseconds: 20_000_000,
+            currentOccupancyFrames: controller.targetFrames
+        ))
+        XCTAssertNil(controller.observeArrival(
+            intervalNanoseconds: 20_000_000,
+            currentOccupancyFrames: controller.targetFrames
+        ))
+        let adjustment = controller.observeArrival(
+            intervalNanoseconds: 20_000_000,
+            currentOccupancyFrames: controller.targetFrames
+        )
+
+        XCTAssertEqual(adjustment?.reason, .sustainedArrivalDelay)
+        XCTAssertEqual(adjustment?.newTargetFrames, 5 * Int(format.framesPerPacket))
+        XCTAssertEqual(controller.targetFrames, adjustment?.newTargetFrames)
+    }
+
+    func testAdaptiveBufferGrowsQuicklyOnUnderrunAndRespectsMaximum() throws {
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first)
+        var controller = RelayAdaptiveBufferController(format: format)
+
+        XCTAssertEqual(controller.observeUnderrun()?.reason, .underrun)
+        XCTAssertEqual(controller.targetFrames, 6 * Int(format.framesPerPacket))
+        for _ in 0..<10 { _ = controller.observeUnderrun() }
+        XCTAssertEqual(controller.targetFrames, controller.maximumTargetFrames)
+        XCTAssertNil(controller.observeUnderrun())
+    }
+
+    func testAdaptiveBufferShrinksOnePacketOnlyAfterSustainedStability() throws {
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first)
+        var controller = RelayAdaptiveBufferController(format: format)
+        let expectedInterval: UInt64 = 10_000_000
+
+        for _ in 0..<199 {
+            XCTAssertNil(controller.observeArrival(
+                intervalNanoseconds: expectedInterval,
+                currentOccupancyFrames: controller.targetFrames
+            ))
+        }
+        XCTAssertEqual(controller.targetFrames, 4 * Int(format.framesPerPacket))
+
+        let adjustment = controller.observeArrival(
+            intervalNanoseconds: expectedInterval,
+            currentOccupancyFrames: controller.targetFrames
+        )
+        XCTAssertEqual(adjustment?.reason, .sustainedStability)
+        XCTAssertEqual(adjustment?.newTargetFrames, 3 * Int(format.framesPerPacket))
+    }
+
+    func testFixedBufferConfigurationKeepsTargetAfterDelayAndUnderrun() throws {
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first)
+        let configuration = RelayPlaybackBufferConfiguration(
+            minimumTargetPackets: 2,
+            initialTargetPackets: 5,
+            maximumTargetPackets: 12,
+            stableIntervalsBeforeDecrease: 200,
+            adaptationEnabled: false
+        )
+        var controller = RelayAdaptiveBufferController(
+            format: format,
+            configuration: configuration
+        )
+        let initialTarget = controller.targetFrames
+
+        XCTAssertNil(controller.observeUnderrun())
+        for _ in 0..<5 {
+            XCTAssertNil(controller.observeArrival(
+                intervalNanoseconds: 20_000_000,
+                currentOccupancyFrames: initialTarget
+            ))
+        }
+        XCTAssertEqual(controller.targetFrames, initialTarget)
+    }
+
+    func testBoundedPlaybackQueueDropsOldestPendingAudioToStayWithinFrameLimit() {
+        var queue = RelayBoundedPlaybackQueue(maximumFrames: 300)
+        func chunk(_ sample: UInt8) -> RelayPlaybackChunk {
+            RelayPlaybackChunk(data: Data([sample]), frameCount: 100)
+        }
+
+        XCTAssertTrue(queue.enqueue(chunk(1), scheduledFrames: 0).accepted)
+        XCTAssertTrue(queue.enqueue(chunk(2), scheduledFrames: 0).accepted)
+        XCTAssertTrue(queue.enqueue(chunk(3), scheduledFrames: 0).accepted)
+        let result = queue.enqueue(chunk(4), scheduledFrames: 0)
+
+        XCTAssertTrue(result.accepted)
+        XCTAssertEqual(result.droppedChunkCount, 1)
+        XCTAssertEqual(result.droppedFrameCount, 100)
+        XCTAssertEqual(queue.queuedFrames, 300)
+        XCTAssertEqual(queue.dequeue()?.data, Data([2]))
+        XCTAssertEqual(queue.dequeue()?.data, Data([3]))
+        XCTAssertEqual(queue.dequeue()?.data, Data([4]))
+        XCTAssertEqual(queue.queuedFrames, 0)
+    }
+
+    func testBoundedPlaybackQueueIncludesScheduledFramesInCapacity() {
+        var queue = RelayBoundedPlaybackQueue(maximumFrames: 300)
+        let pending = RelayPlaybackChunk(data: Data([1]), frameCount: 100)
+        let tooMuch = RelayPlaybackChunk(data: Data([2]), frameCount: 100)
+
+        XCTAssertTrue(queue.enqueue(pending, scheduledFrames: 200).accepted)
+        let result = queue.enqueue(tooMuch, scheduledFrames: 300)
+
+        XCTAssertFalse(result.accepted)
+        XCTAssertEqual(result.droppedChunkCount, 2)
+        XCTAssertEqual(result.droppedFrameCount, 200)
+        XCTAssertEqual(queue.queuedFrames, 0)
+    }
+
+    func testBoundedPlaybackQueueRejectsOverflowingScheduledFrameCountSafely() {
+        var queue = RelayBoundedPlaybackQueue(maximumFrames: 300)
+        let chunk = RelayPlaybackChunk(data: Data([1]), frameCount: 100)
+
+        let result = queue.enqueue(chunk, scheduledFrames: Int.max)
+
+        XCTAssertFalse(result.accepted)
+        XCTAssertEqual(result.droppedChunkCount, 1)
+        XCTAssertEqual(result.droppedFrameCount, 100)
+        XCTAssertEqual(queue.queuedFrames, 0)
+    }
+
+    func testPlaybackMetricsCaptureOccupancyAdjustmentsUnderrunsAndDrops() {
+        let metrics = RelayMetricsCollector(endpoint: .macReceiver)
+        metrics.recordPlaybackBufferSample(
+            occupancyFrames: 1_440,
+            targetFrames: 1_920,
+            arrivalJitterEstimateNanoseconds: 200_000
+        )
+        metrics.recordPlaybackArrivalInterval(
+            nanoseconds: 9_000_000,
+            jitterEstimateNanoseconds: 300_000
+        )
+        metrics.recordPlaybackBufferTargetAdjustment(
+            previousTargetFrames: 1_920,
+            newTargetFrames: 2_400
+        )
+        metrics.recordPlaybackUnderrun()
+        metrics.recordPlaybackBufferOverflow(chunkCount: 2, frameCount: 960)
+
+        let playback = metrics.snapshot().counters.playbackBuffer
+        XCTAssertEqual(playback?.currentOccupancyFrames, 1_440)
+        XCTAssertEqual(playback?.minimumOccupancyFrames, 1_440)
+        XCTAssertEqual(playback?.maximumOccupancyFrames, 1_440)
+        XCTAssertEqual(playback?.currentTargetFrames, 2_400)
+        XCTAssertEqual(playback?.targetAdjustments, 1)
+        XCTAssertEqual(playback?.targetIncreases, 1)
+        XCTAssertEqual(playback?.underruns, 1)
+        XCTAssertEqual(playback?.overflowChunks, 2)
+        XCTAssertEqual(playback?.overflowFrames, 960)
+        XCTAssertEqual(playback?.arrivalIntervalSamples, 1)
+    }
+
+    func testOldMetricsReportWithoutPlaybackBufferStillDecodes() throws {
+        let report = RelayMetricsCollector(endpoint: .macReceiver).makeReport()
+        let data = try report.jsonData()
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        var snapshot = try XCTUnwrap(object["snapshot"] as? [String: Any])
+        var counters = try XCTUnwrap(snapshot["counters"] as? [String: Any])
+        counters.removeValue(forKey: "playbackBuffer")
+        snapshot["counters"] = counters
+        var legacyObject = object
+        legacyObject["snapshot"] = snapshot
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(RelayMetricsReport.self, from: legacyData)
+        XCTAssertNil(decoded.snapshot.counters.playbackBuffer)
     }
 
     private func pcmBytes(_ samples: [Float]) -> Data {

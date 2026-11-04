@@ -35,18 +35,18 @@ The stereo packet stores samples in left, right order for each frame. A 48 kHz s
 
 ## Negotiation flow
 
-The control-message protocol moves to version 2. The outer Relay packet envelope remains version 1; audio payloads do not gain an inline header.
+P5 introduced control-message protocol version 2; P6 advances it to version 3 to add an explicit audio-stream end marker. The outer Relay packet envelope remains version 1; audio payloads do not gain an inline header.
 
 1. iOS sends `hello` with its supported format list.
 2. Mac returns `helloAck` with its supported format list.
 3. After the user selects a source, iOS reads its source format and selects a Mac-supported format. It preserves the sample rate when supported and preserves mono/stereo channel count.
 4. iOS sends `audioFormatOffer` with that complete format.
 5. Mac verifies that the offer is valid and appears in both peers' capabilities, creates the matching playback path, resets stream sequence tracking, and returns `audioFormatAccepted`. If setup fails or the format is unsupported, it returns `audioFormatRejected` with a reason.
-6. iOS starts capture or file playback only after the matching acceptance. Both endpoints then interpret audio payloads using that exact format.
+6. iOS starts capture or file playback only after the matching acceptance. Both endpoints then interpret audio payloads using that exact format. The offer's `requestID` identifies this one active stream for its matching `audioStreamEnded` message.
 
 No audio packet is sent before acceptance. TCP ordering ensures a later format offer follows all previously sent audio bytes on the same connection. Accepting a new offer starts a new audio stream sequence.
 
-Older control protocol version 1 peers cannot negotiate this format contract. Both apps must be updated together for P5.
+Control protocol versions 1 and 2 cannot express the current stream-end behavior. Both apps must use the same protocol version and be updated together.
 
 ## Conversion boundary
 
@@ -66,7 +66,7 @@ For a five-second 48 kHz fixture, mono expects 500 packets and 960,000 payload b
 
 ## Limits carried into later phases
 
-- P5 still uses the existing direct AVAudioPlayerNode scheduling. P6 adds a bounded playout queue and underrun/occupancy measurements.
+- P6 adds a bounded frame-based playout queue, adaptive target, occupancy/underrun measurements, and explicit stream completion. See [P6 — adaptive playback buffer](p6-adaptive-playback.md).
 - Audio conversion currently runs on the source callback path. P9 must move expensive conversion, allocation, and network sends away from real-time callbacks and verify the result with Instruments.
 - There is one negotiated iOS-to-Mac audio stream. P7 adds independent streams and simultaneous full-duplex audio.
 - The format policy has not yet been validated on physical devices. Simulator builds do not establish capture routing, stereo output, or audible quality.

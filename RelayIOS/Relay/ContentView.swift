@@ -71,6 +71,7 @@ struct ContentView: View {
 
             Button(isStreaming ? "Stop Source" : "Start Source") {
                 if isStreaming {
+                    transport.endAudioStream()
                     audioEngine.stop()
                     isStreaming = false
                     status = "Audio source stopped"
@@ -240,6 +241,7 @@ struct ContentView: View {
                             },
                             onCompletion: { completion in
                                 isStreaming = false
+                                transport.endAudioStream()
                                 audioEngine.stop()
                                 switch completion {
                                 case .success:
@@ -250,6 +252,7 @@ struct ContentView: View {
                             }
                         )
                     } catch {
+                        transport.endAudioStream()
                         audioEngine.cancelPreparation(preparedSource)
                         isStreaming = false
                         status = error.localizedDescription

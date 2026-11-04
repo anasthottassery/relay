@@ -10,12 +10,13 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         case audioFormatOffer
         case audioFormatAccepted
         case audioFormatRejected
+        case audioStreamEnded
         case ping
         case pong
     }
 
     /// Version of the control-message protocol, independent of the packet envelope version.
-    public static let currentProtocolVersion: UInt16 = 2
+    public static let currentProtocolVersion: UInt16 = 3
 
     public let kind: Kind
     public let protocolVersion: UInt16

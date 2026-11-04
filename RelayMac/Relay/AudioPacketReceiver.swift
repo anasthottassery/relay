@@ -27,14 +27,22 @@ final class AudioPacketReceiver {
     private(set) var receivedBytes: UInt64 = 0
     private(set) var missingSequenceCount: UInt64 = 0
 
-    func beginStream(format: RelayAudioFormat) throws {
+    func beginStream(
+        format: RelayAudioFormat,
+        bufferConfiguration: RelayPlaybackBufferConfiguration
+    ) throws {
         activeFormat = nil
-        try audioPlayer.start(format: format)
+        try audioPlayer.start(format: format, bufferConfiguration: bufferConfiguration)
         activeFormat = format
         sequenceTracker = RelaySequenceTracker()
         receivedPackets = 0
         receivedBytes = 0
         missingSequenceCount = 0
+    }
+
+    func endStream() {
+        audioPlayer.endStream()
+        activeFormat = nil
     }
 
     func receive(_ packet: RelayPacket) {
@@ -62,11 +70,7 @@ final class AudioPacketReceiver {
         receivedPackets += 1
         receivedBytes += UInt64(packet.payload.count)
 
-        if let scheduledFrameCount = audioPlayer.play(packet.payload) {
-            metrics.recordAudioBufferScheduled(frameCount: scheduledFrameCount)
-        } else {
-            metrics.recordAudioScheduleFailure()
-        }
+        audioPlayer.enqueue(packet.payload)
 
         if receivedPackets % 100 == 0 {
             printStatistics()

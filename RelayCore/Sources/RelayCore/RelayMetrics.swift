@@ -5,6 +5,32 @@ public enum RelayMetricsEndpoint: String, Codable, Sendable {
     case macReceiver
 }
 
+/// Playback-buffer measurements are optional so reports written before P6 remain
+/// decodable. Occupancy is pending application frames plus frames scheduled in
+/// AVAudioPlayerNode that have not yet reported rendered completion.
+public struct RelayPlaybackMetrics: Codable, Equatable, Sendable {
+    public fileprivate(set) var currentOccupancyFrames: UInt64 = 0
+    public fileprivate(set) var minimumOccupancyFrames: UInt64?
+    public fileprivate(set) var maximumOccupancyFrames: UInt64?
+    public fileprivate(set) var totalOccupancyFrames: UInt64 = 0
+    public fileprivate(set) var occupancySamples: UInt64 = 0
+    public fileprivate(set) var currentTargetFrames: UInt64 = 0
+    public fileprivate(set) var targetAdjustments: UInt64 = 0
+    public fileprivate(set) var targetIncreases: UInt64 = 0
+    public fileprivate(set) var targetDecreases: UInt64 = 0
+    public fileprivate(set) var underruns: UInt64 = 0
+    public fileprivate(set) var overflowChunks: UInt64 = 0
+    public fileprivate(set) var overflowFrames: UInt64 = 0
+    public fileprivate(set) var arrivalIntervalSamples: UInt64 = 0
+    public fileprivate(set) var totalArrivalIntervalNanoseconds: UInt64 = 0
+    public fileprivate(set) var maximumArrivalIntervalNanoseconds: UInt64?
+    public fileprivate(set) var arrivalJitterEstimateNanoseconds: UInt64 = 0
+
+    fileprivate init(targetFrames: Int) {
+        currentTargetFrames = UInt64(clamping: targetFrames)
+    }
+}
+
 /// Explicit counters for one Relay endpoint session.
 ///
 /// Send byte counts include only messages whose Network.framework
@@ -33,6 +59,8 @@ public struct RelayMetricsCounters: Codable, Equatable, Sendable {
     public fileprivate(set) var audioBuffersScheduled: UInt64 = 0
     public fileprivate(set) var audioFramesScheduled: UInt64 = 0
     public fileprivate(set) var audioScheduleFailures: UInt64 = 0
+    /// Absent in older report files; populated by the Mac receiver in P6.
+    public fileprivate(set) var playbackBuffer: RelayPlaybackMetrics?
 
     public fileprivate(set) var sequenceDiscontinuities: UInt64 = 0
     public fileprivate(set) var missingAudioSequences: UInt64 = 0
@@ -202,6 +230,100 @@ public final class RelayMetricsCollector: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         add(1, to: &counters.audioScheduleFailures)
+    }
+
+    public func recordPlaybackBufferSample(
+        occupancyFrames: Int,
+        targetFrames: Int,
+        arrivalJitterEstimateNanoseconds: UInt64
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let occupancy = byteCount(occupancyFrames)
+        let target = byteCount(targetFrames)
+        if counters.playbackBuffer == nil {
+            counters.playbackBuffer = RelayPlaybackMetrics(targetFrames: targetFrames)
+        }
+        guard var playback = counters.playbackBuffer else { return }
+        playback.currentOccupancyFrames = occupancy
+        playback.minimumOccupancyFrames = min(
+            playback.minimumOccupancyFrames ?? occupancy,
+            occupancy
+        )
+        playback.maximumOccupancyFrames = max(
+            playback.maximumOccupancyFrames ?? occupancy,
+            occupancy
+        )
+        add(occupancy, to: &playback.totalOccupancyFrames)
+        add(1, to: &playback.occupancySamples)
+        playback.currentTargetFrames = target
+        playback.arrivalJitterEstimateNanoseconds = arrivalJitterEstimateNanoseconds
+        counters.playbackBuffer = playback
+    }
+
+    public func recordPlaybackBufferTargetAdjustment(
+        previousTargetFrames: Int,
+        newTargetFrames: Int
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if counters.playbackBuffer == nil {
+            counters.playbackBuffer = RelayPlaybackMetrics(targetFrames: previousTargetFrames)
+        }
+        guard var playback = counters.playbackBuffer else { return }
+        add(1, to: &playback.targetAdjustments)
+        if newTargetFrames > previousTargetFrames {
+            add(1, to: &playback.targetIncreases)
+        } else if newTargetFrames < previousTargetFrames {
+            add(1, to: &playback.targetDecreases)
+        }
+        playback.currentTargetFrames = byteCount(newTargetFrames)
+        counters.playbackBuffer = playback
+    }
+
+    public func recordPlaybackUnderrun() {
+        lock.lock()
+        defer { lock.unlock() }
+        if counters.playbackBuffer == nil {
+            counters.playbackBuffer = RelayPlaybackMetrics(targetFrames: 0)
+        }
+        guard var playback = counters.playbackBuffer else { return }
+        add(1, to: &playback.underruns)
+        counters.playbackBuffer = playback
+    }
+
+    public func recordPlaybackBufferOverflow(chunkCount: Int, frameCount: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        if counters.playbackBuffer == nil {
+            counters.playbackBuffer = RelayPlaybackMetrics(targetFrames: 0)
+        }
+        guard var playback = counters.playbackBuffer else { return }
+        add(byteCount(chunkCount), to: &playback.overflowChunks)
+        add(byteCount(frameCount), to: &playback.overflowFrames)
+        counters.playbackBuffer = playback
+    }
+
+    public func recordPlaybackArrivalInterval(
+        nanoseconds: UInt64,
+        jitterEstimateNanoseconds: UInt64
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        if counters.playbackBuffer == nil {
+            counters.playbackBuffer = RelayPlaybackMetrics(targetFrames: 0)
+        }
+        guard var playback = counters.playbackBuffer else { return }
+        add(1, to: &playback.arrivalIntervalSamples)
+        add(nanoseconds, to: &playback.totalArrivalIntervalNanoseconds)
+        playback.maximumArrivalIntervalNanoseconds = max(
+            playback.maximumArrivalIntervalNanoseconds ?? nanoseconds,
+            nanoseconds
+        )
+        playback.arrivalJitterEstimateNanoseconds = jitterEstimateNanoseconds
+        counters.playbackBuffer = playback
     }
 
     /// Records any sequence discontinuity and, separately, an inferred forward gap.

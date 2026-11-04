@@ -11,6 +11,10 @@ final class RelayTransport {
     private var activeSessionID: UUID?
     private var peerAudioFormats: [RelayAudioFormat] = []
     private var activeAudioFormat: RelayAudioFormat?
+    private var lastNegotiatedAudioFormat: RelayAudioFormat?
+    private var activeAudioStreamRequestID: UUID?
+    private var playbackBufferConfiguration = RelayPlaybackBufferConfiguration.relayV1Default
+    private var lastStreamBufferConfiguration: RelayPlaybackBufferConfiguration?
     private let metrics: RelayMetricsCollector
     private let audioReceiver: AudioPacketReceiver
     private var metricsRunActive = false
@@ -21,6 +25,21 @@ final class RelayTransport {
         let metrics = RelayMetricsCollector(endpoint: .macReceiver)
         self.metrics = metrics
         self.audioReceiver = AudioPacketReceiver(audioPlayer: audioPlayer, metrics: metrics)
+        audioPlayer.attach(metrics: metrics)
+    }
+
+    func setPlaybackBufferConfiguration(_ configuration: RelayPlaybackBufferConfiguration) {
+        guard configuration.isValid else {
+            print("Rejected invalid playback-buffer configuration")
+            return
+        }
+        playbackBufferConfiguration = configuration
+        print(
+            "Playback settings for next stream:",
+            configuration.initialTargetPackets,
+            "packets; adaptive:",
+            configuration.adaptationEnabled
+        )
     }
 
     func startServer() {
@@ -46,6 +65,9 @@ final class RelayTransport {
                 self.activeSessionID = nil
                 self.peerAudioFormats = []
                 self.activeAudioFormat = nil
+                self.lastNegotiatedAudioFormat = nil
+                self.activeAudioStreamRequestID = nil
+                self.lastStreamBufferConfiguration = nil
                 self.pendingPings.removeAll()
                 self.audioReceiver.resetForNewSession()
 
@@ -227,8 +249,15 @@ final class RelayTransport {
 
             do {
                 activeAudioFormat = nil
-                try audioReceiver.beginStream(format: format)
+                activeAudioStreamRequestID = nil
+                try audioReceiver.beginStream(
+                    format: format,
+                    bufferConfiguration: playbackBufferConfiguration
+                )
                 activeAudioFormat = format
+                lastNegotiatedAudioFormat = format
+                activeAudioStreamRequestID = message.requestID
+                lastStreamBufferConfiguration = playbackBufferConfiguration
                 sendControlMessage(
                     RelayControlMessage(
                         kind: .audioFormatAccepted,
@@ -240,6 +269,8 @@ final class RelayTransport {
                 )
                 print("Accepted audio format:", format.description)
             } catch {
+                activeAudioFormat = nil
+                activeAudioStreamRequestID = nil
                 rejectAudioFormatOffer(
                     message,
                     reason: error.localizedDescription,
@@ -249,6 +280,17 @@ final class RelayTransport {
 
         case .audioFormatAccepted, .audioFormatRejected:
             print("Received unexpected audio format response from iOS")
+
+        case .audioStreamEnded:
+            guard activeAudioStreamRequestID == message.requestID,
+                  activeAudioFormat != nil else {
+                print("Ignoring an unmatched or stale audio stream end")
+                return
+            }
+            audioReceiver.endStream()
+            activeAudioFormat = nil
+            activeAudioStreamRequestID = nil
+            print("Audio stream ended")
 
         case .ping:
             let pong = RelayControlMessage(
@@ -345,10 +387,24 @@ final class RelayTransport {
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-            "audioFormat": activeAudioFormat?.description ?? "not negotiated"
+            "audioFormat": lastNegotiatedAudioFormat?.description ?? "not negotiated"
         ]
         if let activeSessionID {
             context["peerSessionID"] = activeSessionID.uuidString
+        }
+        if let bufferConfiguration = lastStreamBufferConfiguration {
+            context["playbackBufferInitialTargetPackets"] = String(
+                bufferConfiguration.initialTargetPackets
+            )
+            context["playbackBufferAdaptationEnabled"] = String(
+                bufferConfiguration.adaptationEnabled
+            )
+            context["playbackBufferMinimumTargetPackets"] = String(
+                bufferConfiguration.minimumTargetPackets
+            )
+            context["playbackBufferMaximumTargetPackets"] = String(
+                bufferConfiguration.maximumTargetPackets
+            )
         }
         let report = metrics.makeReport(context: context)
         let snapshot = report.snapshot
@@ -381,6 +437,8 @@ final class RelayTransport {
         finishMetricsRun()
         audioReceiver.resetForNewSession()
         activeAudioFormat = nil
+        lastNegotiatedAudioFormat = nil
+        activeAudioStreamRequestID = nil
         peerAudioFormats = []
         self.connection = nil
         self.streamDecoder = RelayStreamDecoder()

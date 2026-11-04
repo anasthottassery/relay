@@ -18,6 +18,7 @@ final class RelayTransport {
     private var activeSessionID: UUID?
     private var peerAudioFormats: [RelayAudioFormat]?
     private var activeAudioFormat: RelayAudioFormat?
+    private var activeAudioStreamRequestID: UUID?
     private var pendingAudioFormatRequestID: UUID?
     private var pendingAudioFormat: RelayAudioFormat?
     private var pendingAudioFormatCompletion: ((Result<RelayAudioFormat, Error>) -> Void)?
@@ -49,6 +50,7 @@ final class RelayTransport {
         activeSessionID = nil
         peerAudioFormats = nil
         activeAudioFormat = nil
+        activeAudioStreamRequestID = nil
         pendingAudioFormatRequestID = nil
         pendingAudioFormat = nil
         pendingAudioFormatCompletion = nil
@@ -105,6 +107,7 @@ final class RelayTransport {
 
         if packet.type == .audio {
             guard let activeAudioFormat,
+                  activeAudioStreamRequestID != nil,
                   packet.payload.count > 0,
                   packet.payload.count % activeAudioFormat.bytesPerFrame == 0,
                   packet.payload.count <= activeAudioFormat.maximumPayloadBytes else {
@@ -173,6 +176,7 @@ final class RelayTransport {
 
         let requestID = UUID()
         activeAudioFormat = nil
+        activeAudioStreamRequestID = nil
         pendingAudioFormatRequestID = requestID
         pendingAudioFormat = format
         pendingAudioFormatCompletion = completion
@@ -192,6 +196,21 @@ final class RelayTransport {
                 result: .failure(RelayTransportError.negotiationTimedOut)
             )
         }
+    }
+
+    /// Marks the negotiated source stream complete so the receiver can distinguish
+    /// a normal end of file from playback starvation.
+    func endAudioStream() {
+        guard let requestID = activeAudioStreamRequestID,
+              connection != nil else { return }
+        sendControlMessage(
+            RelayControlMessage(
+                kind: .audioStreamEnded,
+                requestID: requestID,
+                deviceName: "RelayIOS"
+            )
+        )
+        activeAudioStreamRequestID = nil
     }
 
     private func sendHello() {
@@ -321,6 +340,7 @@ final class RelayTransport {
                 return
             }
             activeAudioFormat = format
+            activeAudioStreamRequestID = message.requestID
             finishAudioFormatNegotiation(requestID: message.requestID, result: .success(format))
 
         case .audioFormatRejected:
@@ -332,6 +352,9 @@ final class RelayTransport {
                 requestID: message.requestID,
                 result: .failure(RelayTransportError.peerRejectedFormat(message.rejectionReason))
             )
+
+        case .audioStreamEnded:
+            print("Received unexpected audio stream end from the Mac")
 
         case .ping:
             sendControlMessage(
@@ -448,6 +471,7 @@ final class RelayTransport {
         self.activeSessionID = nil
         self.peerAudioFormats = nil
         self.activeAudioFormat = nil
+        self.activeAudioStreamRequestID = nil
         self.onPeerAudioFormats?(nil)
         if let requestID = pendingAudioFormatRequestID {
             finishAudioFormatNegotiation(
