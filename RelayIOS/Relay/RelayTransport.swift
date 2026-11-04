@@ -18,6 +18,7 @@ final class RelayTransport {
     private var activeSessionID: UUID?
     private let metrics = RelayMetricsCollector(endpoint: .iosSender)
     private var metricsRunActive = false
+    private var metricsContext: [String: String] = [:]
     private var pingTimer: DispatchSourceTimer?
     private var pendingPings: [UUID: UInt64] = [:]
 
@@ -34,6 +35,7 @@ final class RelayTransport {
         pendingHelloRequestID = nil
         activeSessionID = nil
         pendingPings.removeAll()
+        metricsContext = [:]
 
         let connection = NWConnection(
             host: NWEndpoint.Host(host),
@@ -111,6 +113,14 @@ final class RelayTransport {
     func exportMetricsReport() -> URL? {
         guard metricsRunActive else { return nil }
         return writeMetricsReport()
+    }
+
+    func setMetricsContext(_ context: [String: String]) {
+        metricsContext = context
+    }
+
+    func currentMetricsSnapshot() -> RelayMetricsSnapshot {
+        metrics.snapshot()
     }
 
     private func sendHello() {
@@ -298,11 +308,12 @@ final class RelayTransport {
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-            "audioFormat": "prototype mono Float32, 480 samples per packet; capture rate is device-controlled"
+            "audioFormat": "48 kHz mono Float32, 480 samples per audio packet (10 ms)"
         ]
         if let activeSessionID {
             context["peerSessionID"] = activeSessionID.uuidString
         }
+        context.merge(metricsContext) { _, newValue in newValue }
         let report = metrics.makeReport(context: context)
         let snapshot = report.snapshot
         let filename = "relay-metrics-ios-\(snapshot.runID.uuidString).json"

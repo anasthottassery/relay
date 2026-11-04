@@ -553,4 +553,95 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(tracker.observe(2)?.missingCount, 1)
     }
 
+    func testPCMFrameizerAccumulatesAcrossUnevenInputChunks() {
+        let frameizer = RelayPCMFrameizer(frameSize: 480)
+        let firstChunk = [Float](repeating: 0.25, count: 441)
+        let secondChunk = [Float](repeating: -0.25, count: 441)
+        let finalChunk = [Float](repeating: 0.5, count: 78)
+
+        let firstFrames = firstChunk.withUnsafeBufferPointer {
+            frameizer.process(samples: $0)
+        }
+        let secondFrames = secondChunk.withUnsafeBufferPointer {
+            frameizer.process(samples: $0)
+        }
+        let finalFrames = finalChunk.withUnsafeBufferPointer {
+            frameizer.process(samples: $0)
+        }
+
+        XCTAssertTrue(firstFrames.isEmpty)
+        XCTAssertEqual(secondFrames.count, 1)
+        XCTAssertEqual(finalFrames.count, 1)
+        XCTAssertEqual(secondFrames[0].count, 480 * MemoryLayout<Float>.size)
+        XCTAssertEqual(finalFrames[0].count, 480 * MemoryLayout<Float>.size)
+    }
+
+    func testPCMFrameizerResetDiscardsPartialPreviousRun() {
+        let frameizer = RelayPCMFrameizer(frameSize: 480)
+        let partial = [Float](repeating: 0.1, count: 300)
+        let remainder = [Float](repeating: 0.2, count: 180)
+
+        _ = partial.withUnsafeBufferPointer { frameizer.process(samples: $0) }
+        frameizer.reset()
+        let frames = remainder.withUnsafeBufferPointer {
+            frameizer.process(samples: $0)
+        }
+
+        XCTAssertTrue(frames.isEmpty)
+    }
+
+    func testPCMFrameizerPreservesSampleOrderAcrossChunkBoundaries() {
+        let frameizer = RelayPCMFrameizer(frameSize: 6)
+        let chunks: [[Float]] = [
+            [0, 1, 2, 3],
+            [4, 5, 6],
+            [7, 8, 9, 10, 11]
+        ]
+        var frames: [Data] = []
+
+        for chunk in chunks {
+            frames += chunk.withUnsafeBufferPointer {
+                frameizer.process(samples: $0)
+            }
+        }
+
+        let firstExpected: [Float] = [0, 1, 2, 3, 4, 5]
+        let secondExpected: [Float] = [6, 7, 8, 9, 10, 11]
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(frames[0], firstExpected.withUnsafeBytes { Data($0) })
+        XCTAssertEqual(frames[1], secondExpected.withUnsafeBytes { Data($0) })
+    }
+
+    func testPCMFrameizerFlushesFinalPartialFrameWithoutLosingSamples() {
+        let frameizer = RelayPCMFrameizer(frameSize: 4)
+        let samples: [Float] = [1, 2, 3, 4, 5, 6]
+        let fullFrames = samples.withUnsafeBufferPointer {
+            frameizer.process(samples: $0)
+        }
+        let finalFrame = frameizer.flush()
+
+        let expectedFullFrame: [Float] = [1, 2, 3, 4]
+        let expectedPartialFrame: [Float] = [5, 6]
+        XCTAssertEqual(fullFrames.count, 1)
+        XCTAssertEqual(fullFrames[0], expectedFullFrame.withUnsafeBytes { Data($0) })
+        XCTAssertEqual(finalFrame, expectedPartialFrame.withUnsafeBytes { Data($0) })
+        XCTAssertNil(frameizer.flush())
+    }
+
+    func testDeterministicMonoAndStereoTestSignals() {
+        let mono = RelayTestSignal.monoSine(
+            frequencyHz: 1_000,
+            frameCount: 480,
+            amplitude: 0.5
+        )
+        let stereo = RelayTestSignal.stereoSine(frameCount: 480)
+
+        XCTAssertEqual(mono.count, 480)
+        XCTAssertEqual(mono[0], 0, accuracy: 0.0001)
+        XCTAssertEqual(mono[12], 0.5, accuracy: 0.001)
+        XCTAssertEqual(stereo.left.count, 480)
+        XCTAssertEqual(stereo.right.count, 480)
+        XCTAssertNotEqual(stereo.left, stereo.right)
+    }
+
 }

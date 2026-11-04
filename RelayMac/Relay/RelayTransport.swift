@@ -283,7 +283,7 @@ final class RelayTransport {
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-            "audioFormat": "prototype mono Float32 playback at 48000 Hz"
+            "audioFormat": "48 kHz mono Float32, 480 samples per audio packet (10 ms)"
         ]
         if let activeSessionID {
             context["peerSessionID"] = activeSessionID.uuidString

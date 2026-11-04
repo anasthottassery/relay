@@ -40,7 +40,7 @@ The iOS and Mac reports include a shared `peerSessionID` from the Hello Relay re
 
 1. Build and run the Mac app, then connect the iOS app to it on the same local network.
 2. Confirm the Hello Relay exchange in the app logs. Leave the connection up for the same chosen test duration on each run; both endpoints exchange one-second ping/pong probes.
-3. For the audio path, start iOS capture and use the same devices, network, route, and duration for each comparison run. Current microphone input is not a deterministic fixture; P4 will add generated/file input.
+3. For a repeatable audio path, follow the bundled mono fixture procedure in [P4 — audio test harness and baseline](p4-audio-harness.md). Keep the same devices, network, route, and source for each comparison run.
 4. Tap **Save Metrics Report** on each connected app near the end of the run. Reports are written atomically into each app's Documents directory. Disconnecting also writes a final report automatically.
 5. Pair the iOS and Mac JSON files by `context.peerSessionID`. Compare reports only when duration, app build, devices, OS versions, audio route, and network conditions match.
 6. For protocol code changes, run `swift test --package-path RelayCore`. The metrics and sequence tests use fixed inputs and verify exact counters, JSON serialization, concurrency-safe aggregation, gaps, duplicates, and sequence wraparound.
@@ -61,4 +61,4 @@ xcodebuild -workspace Relay.xcworkspace -scheme RelayIOS -destination 'generic/p
 xcodebuild -workspace Relay.xcworkspace -scheme RelayMac -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The deterministic unit tests validate accounting and report serialization. They do not simulate Wi-Fi performance. Hardware performance and audio quality still require the repeatable device procedure above; P4 will replace the microphone variable with an audio fixture.
+The deterministic unit tests validate accounting and report serialization. They do not simulate Wi-Fi performance. Hardware performance and audio quality still require the repeatable device procedure above.

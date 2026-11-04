@@ -2,100 +2,97 @@ import AVFoundation
 import RelayCore
 
 final class RelayAudioEngine {
-
-    private let audioEngine = AVAudioEngine()
-    private let frameizer = PCMFrameizer(
-        frameSize: 480
-    )
+    private let frameizer = PCMFrameizer(frameSize: 480)
+    private var activeSource: RelayAudioSource?
     private var sequenceNumber: UInt32 = 0
 
     func start(
-        onAudioPacket: @escaping (RelayPacket) -> Void
+        source: RelayAudioSource,
+        onPrepared: (AVAudioFormat, [String: String]) -> Void,
+        onAudioPacket: @escaping (RelayPacket) -> Void,
+        onCompletion: @escaping (Result<Void, Error>) -> Void
     ) throws {
-
-
-        let session = AVAudioSession.sharedInstance()
-
-        try session.setCategory(
-            .playAndRecord,
-            mode: .default,
-            options: [.defaultToSpeaker]
-        )
-
-        // Request a small I/O buffer.
-        // This is a preference, not a guarantee.
-        try session.setPreferredIOBufferDuration(0.01)
-
-        try session.setActive(true)
-
-        print("Sample rate:", session.sampleRate)
-        print("I/O buffer duration:", session.ioBufferDuration)
-
-        let inputNode = audioEngine.inputNode
-
-        let format = inputNode.inputFormat(forBus: 0)
-
-        print("Input format:", format)
-        print("Sample rate:", format.sampleRate)
-        print("Channels:", format.channelCount)
-        print("Format:", format.commonFormat)
-
-        inputNode.removeTap(onBus: 0)
-
-        inputNode.installTap(
-            onBus: 0,
-            bufferSize: 441,
-            format: format
-        ) { [self] buffer, time in
-
-//            let frameCount = buffer.frameLength
-
-            let frames = frameizer.process(
-                buffer: buffer
-            )
-
-            print(
-                "Input:",
-                buffer.frameLength,
-                "frames →",
-                frames.count,
-                "network frames"
-            )
-
-            for frameData in frames {
-
-                let packet = RelayPacket(
-                    type: .audio,
-                    sequence: sequenceNumber,
-                    payload: frameData
-                )
-
-                sequenceNumber += 1
-
-                onAudioPacket(packet)
-            }
-
+        guard activeSource == nil else {
+            throw RelayAudioSourceError.sourceAlreadyRunning
         }
 
-        audioEngine.prepare()
+        let format: AVAudioFormat
+        do {
+            format = try source.prepare()
+        } catch {
+            source.stop()
+            throw error
+        }
+        guard format.sampleRate == 48_000,
+              format.channelCount == 1,
+              format.commonFormat == .pcmFormatFloat32,
+              !format.isInterleaved else {
+            source.stop()
+            throw RelayAudioSourceError.unsupportedFormat(
+                sampleRate: format.sampleRate,
+                channels: format.channelCount,
+                commonFormat: format.commonFormat
+            )
+        }
 
-        try audioEngine.start()
+        frameizer.reset()
+        sequenceNumber = 0
+        activeSource = source
+        onPrepared(format, source.metricsContext)
 
-        print("Audio engine started")
+        do {
+            try source.start(
+                onBuffer: { [weak self] buffer in
+                    self?.process(buffer, onAudioPacket: onAudioPacket)
+                },
+                onCompletion: { [weak self] result in
+                    guard let self else { return }
+                    if case .success = result,
+                       let finalPayload = self.frameizer.flush() {
+                        let packet = RelayPacket(
+                            type: .audio,
+                            sequence: self.sequenceNumber,
+                            payload: finalPayload
+                        )
+                        self.sequenceNumber &+= 1
+                        onAudioPacket(packet)
+                    } else if case .failure = result {
+                        self.frameizer.reset()
+                    }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        self.activeSource = nil
+                        self.frameizer.reset()
+                        onCompletion(result)
+                    }
+                }
+            )
+        } catch {
+            source.stop()
+            activeSource = nil
+            frameizer.reset()
+            throw error
+        }
     }
 
     func stop() {
-
-        audioEngine.inputNode.removeTap(onBus: 0)
-
-        audioEngine.stop()
-
-        try? AVAudioSession.sharedInstance()
-            .setActive(false)
-
-        print("Audio engine stopped")
+        activeSource?.stop()
+        activeSource = nil
+        frameizer.reset()
     }
 
-
-
+    private func process(
+        _ buffer: AVAudioPCMBuffer,
+        onAudioPacket: (RelayPacket) -> Void
+    ) {
+        for payload in frameizer.process(buffer: buffer) {
+            let packet = RelayPacket(
+                type: .audio,
+                sequence: sequenceNumber,
+                payload: payload
+            )
+            sequenceNumber &+= 1
+            onAudioPacket(packet)
+        }
+    }
 }

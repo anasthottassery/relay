@@ -7,15 +7,14 @@
 
 import Foundation
 import AVFoundation
+import RelayCore
 
 final class PCMFrameizer {
 
-    private let frameSize: Int
-
-    private var pendingSamples = [Float]()
+    private let coreFrameizer: RelayPCMFrameizer
 
     init(frameSize: Int) {
-        self.frameSize = frameSize
+        self.coreFrameizer = RelayPCMFrameizer(frameSize: frameSize)
     }
 
     func process(
@@ -32,31 +31,18 @@ final class PCMFrameizer {
             return []
         }
 
-        let incomingFrameCount =
-            Int(buffer.frameLength)
+        let sampleBuffer = UnsafeBufferPointer(
+            start: samples,
+            count: Int(buffer.frameLength)
+        )
+        return coreFrameizer.process(samples: sampleBuffer)
+    }
 
-        // Add incoming samples to our pending buffer.
-        for index in 0..<incomingFrameCount {
-            pendingSamples.append(samples[index])
-        }
+    func reset() {
+        coreFrameizer.reset()
+    }
 
-        var outputFrames: [Data] = []
-
-        while pendingSamples.count >= frameSize {
-
-            let frameSamples = Array(
-                pendingSamples.prefix(frameSize)
-            )
-
-            let frameData = frameSamples.withUnsafeBytes {
-                Data($0)
-            }
-
-            outputFrames.append(frameData)
-
-            pendingSamples.removeFirst(frameSize)
-        }
-
-        return outputFrames
+    func flush() -> Data? {
+        coreFrameizer.flush()
     }
 }
