@@ -7,28 +7,40 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case hello
         case helloAck
+        case audioFormatOffer
+        case audioFormatAccepted
+        case audioFormatRejected
         case ping
         case pong
     }
 
     /// Version of the control-message protocol, independent of the packet envelope version.
-    public static let currentProtocolVersion: UInt16 = 1
+    public static let currentProtocolVersion: UInt16 = 2
 
     public let kind: Kind
     public let protocolVersion: UInt16
     public let requestID: UUID
     public let deviceName: String?
+    public let supportedAudioFormats: [RelayAudioFormat]?
+    public let audioFormat: RelayAudioFormat?
+    public let rejectionReason: String?
 
     public init(
         kind: Kind,
-        protocolVersion: UInt16 = 1,
+        protocolVersion: UInt16 = RelayControlMessage.currentProtocolVersion,
         requestID: UUID = UUID(),
-        deviceName: String? = nil
+        deviceName: String? = nil,
+        supportedAudioFormats: [RelayAudioFormat]? = nil,
+        audioFormat: RelayAudioFormat? = nil,
+        rejectionReason: String? = nil
     ) {
         self.kind = kind
         self.protocolVersion = protocolVersion
         self.requestID = requestID
         self.deviceName = deviceName
+        self.supportedAudioFormats = supportedAudioFormats
+        self.audioFormat = audioFormat
+        self.rejectionReason = rejectionReason
     }
 }
 

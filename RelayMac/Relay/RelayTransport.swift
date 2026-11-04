@@ -9,6 +9,8 @@ final class RelayTransport {
     private var streamDecoder = RelayStreamDecoder()
     private var nextControlSequence: UInt32 = 0
     private var activeSessionID: UUID?
+    private var peerAudioFormats: [RelayAudioFormat] = []
+    private var activeAudioFormat: RelayAudioFormat?
     private let metrics: RelayMetricsCollector
     private let audioReceiver: AudioPacketReceiver
     private var metricsRunActive = false
@@ -42,6 +44,8 @@ final class RelayTransport {
                 self.streamDecoder = RelayStreamDecoder()
                 self.nextControlSequence = 0
                 self.activeSessionID = nil
+                self.peerAudioFormats = []
+                self.activeAudioFormat = nil
                 self.pendingPings.removeAll()
                 self.audioReceiver.resetForNewSession()
 
@@ -194,16 +198,57 @@ final class RelayTransport {
         switch message.kind {
         case .hello:
             activeSessionID = message.requestID
+            peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")
             let acknowledgement = RelayControlMessage(
                 kind: .helloAck,
                 requestID: message.requestID,
-                deviceName: "RelayMac"
+                deviceName: "RelayMac",
+                supportedAudioFormats: RelayAudioFormat.standardCapabilities
             )
             sendControlMessage(acknowledgement, over: connection)
 
         case .helloAck:
             print("Received unexpected Hello Relay acknowledgement from peer")
+
+        case .audioFormatOffer:
+            guard let format = message.audioFormat,
+                  activeSessionID != nil,
+                  format.isValidForRelayV1,
+                  peerAudioFormats.contains(format),
+                  RelayAudioFormat.standardCapabilities.contains(format) else {
+                rejectAudioFormatOffer(
+                    message,
+                    reason: "The format is missing, invalid, or unsupported by RelayMac.",
+                    over: connection
+                )
+                return
+            }
+
+            do {
+                activeAudioFormat = nil
+                try audioReceiver.beginStream(format: format)
+                activeAudioFormat = format
+                sendControlMessage(
+                    RelayControlMessage(
+                        kind: .audioFormatAccepted,
+                        requestID: message.requestID,
+                        deviceName: "RelayMac",
+                        audioFormat: format
+                    ),
+                    over: connection
+                )
+                print("Accepted audio format:", format.description)
+            } catch {
+                rejectAudioFormatOffer(
+                    message,
+                    reason: error.localizedDescription,
+                    over: connection
+                )
+            }
+
+        case .audioFormatAccepted, .audioFormatRejected:
+            print("Received unexpected audio format response from iOS")
 
         case .ping:
             let pong = RelayControlMessage(
@@ -223,6 +268,23 @@ final class RelayTransport {
                 metrics.recordRoundTripTime(nanoseconds: now - startedAt)
             }
         }
+    }
+
+    private func rejectAudioFormatOffer(
+        _ message: RelayControlMessage,
+        reason: String,
+        over connection: NWConnection
+    ) {
+        sendControlMessage(
+            RelayControlMessage(
+                kind: .audioFormatRejected,
+                requestID: message.requestID,
+                deviceName: "RelayMac",
+                rejectionReason: reason
+            ),
+            over: connection
+        )
+        print("Rejected audio format offer:", reason)
     }
 
     private func startPingTimer(for connection: NWConnection) {
@@ -283,7 +345,7 @@ final class RelayTransport {
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-            "audioFormat": "48 kHz mono Float32, 480 samples per audio packet (10 ms)"
+            "audioFormat": activeAudioFormat?.description ?? "not negotiated"
         ]
         if let activeSessionID {
             context["peerSessionID"] = activeSessionID.uuidString
@@ -317,6 +379,9 @@ final class RelayTransport {
     private func handleDisconnect(_ connection: NWConnection) {
         guard self.connection === connection else { return }
         finishMetricsRun()
+        audioReceiver.resetForNewSession()
+        activeAudioFormat = nil
+        peerAudioFormats = []
         self.connection = nil
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0

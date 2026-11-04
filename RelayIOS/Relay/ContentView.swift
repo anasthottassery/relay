@@ -18,7 +18,7 @@ private enum AudioSourceSelection: String, CaseIterable, Identifiable {
         case .microphone: "Microphone"
         case .generatedTone: "Generated 440 Hz tone"
         case .bundledMonoFixture: "Bundled mono fixture (5 s)"
-        case .bundledStereoFixture: "Bundled stereo fixture (format check)"
+        case .bundledStereoFixture: "Bundled stereo fixture (5 s)"
         case .audioFile: "Audio file"
         }
     }
@@ -33,6 +33,8 @@ struct ContentView: View {
     @State private var selectedAudioURL: URL?
     @State private var isImportingAudio = false
     @State private var isStreaming = false
+    @State private var isNegotiating = false
+    @State private var peerAudioFormats: [RelayAudioFormat]?
     @State private var status = "Connecting to Mac…"
     @State private var selectedFormat = "No source selected"
     @State private var metricsSummary = "Waiting for connection metrics"
@@ -54,11 +56,13 @@ struct ContentView: View {
                     Text(source.title).tag(source)
                 }
             }
+            .disabled(isStreaming || isNegotiating)
 
             if sourceSelection == .audioFile {
                 Button("Choose Audio File") {
                     isImportingAudio = true
                 }
+                .disabled(isStreaming || isNegotiating)
 
                 Text(selectedAudioURL?.lastPathComponent ?? "No file selected")
                     .font(.caption)
@@ -74,7 +78,11 @@ struct ContentView: View {
                     startSelectedSource()
                 }
             }
-            .disabled(sourceSelection == .audioFile && selectedAudioURL == nil)
+            .disabled(
+                isNegotiating
+                    || (!isStreaming && peerAudioFormats == nil)
+                    || (!isStreaming && sourceSelection == .audioFile && selectedAudioURL == nil)
+            )
 
             Button("Save Metrics Report") {
                 guard transport.exportMetricsReport() != nil else {
@@ -107,6 +115,20 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            transport.onPeerAudioFormats = { formats in
+                peerAudioFormats = formats
+                guard let formats else {
+                    if isStreaming {
+                        audioEngine.stop()
+                        isStreaming = false
+                    }
+                    status = "Disconnected from Mac"
+                    return
+                }
+                status = formats.isEmpty
+                    ? "Connected, but Mac advertised no supported audio formats"
+                    : "Connected to Mac · choose a source to negotiate its format"
+            }
             transport.connect(to: "192.168.1.8")
         }
         .onReceive(metricsTicker) { _ in
@@ -160,38 +182,80 @@ struct ContentView: View {
             source = PCMFileAudioSource(url: selectedAudioURL)
         }
 
+        guard let peerAudioFormats else {
+            status = "Connect to RelayMac before starting an audio source"
+            return
+        }
+
+        let preparedSource: RelayPreparedAudioSource
         do {
-            try audioEngine.start(
-                source: source,
-                onPrepared: { format, sourceContext in
-                    var context = sourceContext
-                    context["audioSampleRateHz"] = String(format.sampleRate)
-                    context["audioChannels"] = String(format.channelCount)
-                    context["audioSampleFormat"] = String(describing: format.commonFormat)
+            preparedSource = try audioEngine.prepare(source: source)
+        } catch {
+            status = error.localizedDescription
+            return
+        }
+
+        guard let proposedFormat = RelayAudioFormatNegotiator.select(
+            sourceSampleRateHz: preparedSource.sourceFormat.sampleRate,
+            sourceChannelCount: UInt16(preparedSource.sourceFormat.channelCount),
+            peerCapabilities: peerAudioFormats
+        ) else {
+            audioEngine.cancelPreparation(preparedSource)
+            status = RelayAudioSourceError.noCompatiblePeerFormat.localizedDescription
+            return
+        }
+
+        isNegotiating = true
+        status = "Negotiating \(proposedFormat.description) with Mac…"
+        transport.negotiateAudioFormat(proposedFormat) { result in
+            DispatchQueue.main.async {
+                isNegotiating = false
+                switch result {
+                case .failure(let error):
+                    audioEngine.cancelPreparation(preparedSource)
+                    status = error.localizedDescription
+
+                case .success(let acceptedFormat):
+                    var context = preparedSource.metricsContext
+                    context["sourceSampleRateHz"] = String(preparedSource.sourceFormat.sampleRate)
+                    context["sourceChannels"] = String(preparedSource.sourceFormat.channelCount)
+                    context["sourceSampleFormat"] = String(describing: preparedSource.sourceFormat.commonFormat)
+                    context["wireAudioFormat"] = acceptedFormat.identifier
+                    context["audioSampleRateHz"] = String(acceptedFormat.sampleRateHz)
+                    context["audioChannels"] = String(acceptedFormat.channelCount)
+                    context["audioSampleFormat"] = "Float32 little-endian interleaved"
                     transport.setMetricsContext(context)
-                    selectedFormat = "\(Int(format.sampleRate)) Hz · \(format.channelCount) ch · \(format.commonFormat)"
-                    status = "Streaming \(source.displayName) at \(Int(format.sampleRate)) Hz"
-                    isStreaming = true
-                },
-                onAudioPacket: { packet in
-                    transport.send(packet)
-                },
-                onCompletion: { result in
-                    DispatchQueue.main.async {
+
+                    do {
+                        try audioEngine.start(
+                            preparedSource: preparedSource,
+                            using: acceptedFormat,
+                            onPrepared: { sourceFormat, wireFormat, _ in
+                                selectedFormat = "Source \(Int(sourceFormat.sampleRate)) Hz / \(sourceFormat.channelCount) ch → Relay \(wireFormat.description)"
+                                status = "Streaming \(preparedSource.displayName)"
+                                isStreaming = true
+                            },
+                            onAudioPacket: { packet in
+                                transport.send(packet)
+                            },
+                            onCompletion: { completion in
+                                isStreaming = false
+                                audioEngine.stop()
+                                switch completion {
+                                case .success:
+                                    status = "Audio source completed"
+                                case .failure(let error):
+                                    status = "Audio source failed: \(error.localizedDescription)"
+                                }
+                            }
+                        )
+                    } catch {
+                        audioEngine.cancelPreparation(preparedSource)
                         isStreaming = false
-                        audioEngine.stop()
-                        switch result {
-                        case .success:
-                            status = "Audio source completed"
-                        case .failure(let error):
-                            status = "Audio source failed: \(error.localizedDescription)"
-                        }
+                        status = error.localizedDescription
                     }
                 }
-            )
-        } catch {
-            isStreaming = false
-            status = error.localizedDescription
+            }
         }
     }
 }

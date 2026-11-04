@@ -4,17 +4,17 @@
 
 P4 makes the existing iPhone-to-Mac audio path testable with repeatable inputs. The microphone, generated tone, bundled WAV fixture, and imported audio file all feed the same `RelayAudioEngine` frameizer and `RelayTransport.send` path.
 
-At this phase the accepted transmission format remains **48 kHz, mono, non-interleaved Float32 PCM**. Normal audio payloads contain 480 samples, or 10 ms. When a finite source ends with fewer than 480 samples remaining, Relay sends those samples in one shorter final payload instead of dropping them. The Mac receiver derives the final frame count from the payload length under the fixed format. A source with another sample rate, channel count, or sample representation is rejected with a visible error; conversion and stereo transmission are P5 work.
+The P4 accounting baseline was **48 kHz, mono Float32 PCM** with 480 frames per 10 ms packet. P5 now extends the negotiated wire formats and converter path; see [P5 — Audio format and stereo contract](../architecture/p5-audio-format.md). When a finite source ends with fewer than one normal packet's frames remaining, Relay sends a shorter final payload instead of dropping those samples.
 
-`RelayPCMFrameizer` lives in RelayCore because chunk accumulation and fixed-size framing do not depend on AVFoundation. The iOS `PCMFrameizer` is a thin adapter that checks the platform buffer and passes its mono Float32 samples to the shared implementation. `RelayAudioSource` owns source-specific setup and cleanup; the engine owns format validation, frame boundaries, sequence numbering, and packet creation.
+`RelayPCMFrameizer` lives in RelayCore because chunk accumulation and fixed-size framing do not depend on AVFoundation. The iOS `PCMFrameizer` validates converter output and passes interleaved mono or stereo Float32 samples to the shared implementation. `RelayAudioSource` owns source-specific setup and cleanup; the engine owns format validation, frame boundaries, sequence numbering, and packet creation.
 
 ## Sources
 
 - **Microphone:** AVAudioEngine input tap. This preserves the original live source and exercises platform capture.
 - **Generated tone:** deterministic 440 Hz, 48 kHz mono Float32 samples, emitted in 480-frame blocks for five seconds by default.
 - **Bundled mono WAV:** five-second 440 Hz, 48 kHz PCM16 input. AVAudioFile decodes it before it enters the common Float32 transmission pipeline. This is the reference run.
-- **Bundled stereo WAV:** five-second stereo PCM16 with 440 Hz on the left and 880 Hz on the right. The UI can select it to inspect its decoded format; the current mono-only transmitter rejects it intentionally.
-- **Imported audio file:** AVAudioFile decodes a user-selected audio file. It is accepted only if its decoded processing format matches the current 48 kHz mono Float32 contract.
+- **Bundled stereo WAV:** five-second stereo PCM16 with 440 Hz on the left and 880 Hz on the right. P4 used it for format inspection; P5 supports transmitting it with negotiated stereo L/R Float32 PCM.
+- **Imported audio file:** AVAudioFile decodes a user-selected audio file. P5 accepts one- or two-channel PCM and converts its sample representation, interleaving, or sample rate to the negotiated wire format where needed.
 
 The fixture generator is `scripts/generate-relay-audio-fixtures.swift`. From the repository root, regenerate the assets with:
 
@@ -39,13 +39,13 @@ The deterministic five-second fixture contains 240,000 source frames, exactly di
 |---|---:|
 | Audio packets | 500 |
 | Audio payload bytes | 960,000 |
-| Encoded Relay packet bytes | 964,000 |
-| Framed bytes submitted to Network.framework | 966,000 |
+| Encoded Relay packet bytes | 965,000 |
+| Framed bytes submitted to Network.framework | 967,000 |
 | Mac frames handed to AVAudioPlayerNode | 240,000 |
 
-Control messages and ping/pong traffic add their own control bytes and packets. These are **expected counters from the fixture's frame count**, not a claim that a real-device baseline has already been measured. A missing packet, send failure, decode failure, or scheduling failure should be investigated rather than normalized away.
+These figures include the current 10-byte Relay packet header and four-byte TCP stream prefix. Control messages and ping/pong traffic add their own control bytes and packets. These are **expected counters from the fixture's frame count**, not a claim that a real-device baseline has already been measured. A missing packet, send failure, decode failure, or scheduling failure should be investigated rather than normalized away.
 
-The stereo fixture is a format-inspection check in P4. Select **Bundled stereo fixture (format check)**; the UI should report that the source has two channels and the current pipeline rejects it. End-to-end stereo transmission and channel-order validation belong to P5.
+The stereo fixture is now an end-to-end P5 test. Select **Bundled stereo fixture (5 s)**; the UI should show stereo and the agreed wire format. Verify that left and right outputs remain distinct.
 
 ## What P4 measures and what remains unmeasured
 

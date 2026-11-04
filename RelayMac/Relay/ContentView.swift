@@ -9,16 +9,10 @@ import SwiftUI
 
 struct ContentView: View {
 
-    private let audioPlayer: RelayAudioPlayer
     private let transport: RelayTransport
 
     init() {
-        let player = RelayAudioPlayer()
-
-        self.audioPlayer = player
-        self.transport = RelayTransport(
-            audioPlayer: player
-        )
+        self.transport = RelayTransport(audioPlayer: RelayAudioPlayer())
     }
 
     var body: some View {
@@ -41,13 +35,7 @@ struct ContentView: View {
         }
         .padding()
         .onAppear {
-
-            do {
-                try audioPlayer.start()
-                transport.startServer()
-            } catch {
-                print("Startup error:", error)
-            }
+            transport.startServer()
         }
     }
 }

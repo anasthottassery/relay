@@ -21,6 +21,16 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(decoded?.payload, original.payload)
     }
 
+    func testKnownMonoAudioPacketOverheadMatchesRelayEnvelopeAndStreamPrefix() {
+        let payload = Data(repeating: 0, count: 480 * MemoryLayout<Float>.size)
+        let packet = RelayPacket(type: .audio, sequence: 0, payload: payload)
+        let encodedPacket = RelayPacketCodec.encode(packet)
+        let framedPacket = RelayFramer.frame(encodedPacket)
+
+        XCTAssertEqual(encodedPacket.count, payload.count + 10)
+        XCTAssertEqual(framedPacket.count, payload.count + 10 + 4)
+    }
+
     func testControlPacketRoundTrip() {
         let payload = Data([10, 20, 30])
 
@@ -340,6 +350,87 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(decoded, original)
     }
 
+    func testAudioFormatControlMessageRoundTripsSupportedFormats() throws {
+        let original = RelayControlMessage(
+            kind: .hello,
+            supportedAudioFormats: RelayAudioFormat.standardCapabilities
+        )
+
+        let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(original))
+        XCTAssertEqual(decoded, original)
+        XCTAssertEqual(decoded.protocolVersion, 2)
+        XCTAssertEqual(decoded.supportedAudioFormats?.count, 4)
+        XCTAssertTrue(decoded.supportedAudioFormats?.allSatisfy(\.isValidForRelayV1) ?? false)
+    }
+
+    func testAudioFormatOfferAndRejectionCarryRequestIDAndReason() throws {
+        let requestID = UUID(uuidString: "12345678-ABCD-4321-ABCD-1234567890AB")!
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first)
+        let original = RelayControlMessage(
+            kind: .audioFormatRejected,
+            requestID: requestID,
+            deviceName: "RelayMac",
+            audioFormat: format,
+            rejectionReason: "Unsupported by this peer"
+        )
+
+        let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(original))
+        XCTAssertEqual(decoded.kind, .audioFormatRejected)
+        XCTAssertEqual(decoded.requestID, requestID)
+        XCTAssertEqual(decoded.audioFormat, format)
+        XCTAssertEqual(decoded.rejectionReason, "Unsupported by this peer")
+    }
+
+    func testInvalidAudioFormatDescriptionIsRejected() {
+        let invalid = RelayAudioFormat(
+            sampleRateHz: 48_000,
+            channelCount: 1,
+            channelLayout: .stereoLeftRight,
+            interleaved: false,
+            framesPerPacket: 479
+        )
+
+        XCTAssertFalse(invalid.isValidForRelayV1)
+    }
+
+    func testFormatNegotiatorPreservesSupportedSourceRateAndChannels() throws {
+        let selected = try XCTUnwrap(
+            RelayAudioFormatNegotiator.select(
+                sourceSampleRateHz: 44_100,
+                sourceChannelCount: 1,
+                peerCapabilities: RelayAudioFormat.standardCapabilities
+            )
+        )
+
+        XCTAssertEqual(selected.sampleRateHz, 44_100)
+        XCTAssertEqual(selected.channelCount, 1)
+        XCTAssertEqual(selected.channelLayout, .mono)
+    }
+
+    func testFormatNegotiatorChoosesConversionTargetAndPreservesStereo() throws {
+        let selected = try XCTUnwrap(
+            RelayAudioFormatNegotiator.select(
+                sourceSampleRateHz: 96_000,
+                sourceChannelCount: 2,
+                peerCapabilities: RelayAudioFormat.standardCapabilities
+            )
+        )
+
+        XCTAssertEqual(selected.sampleRateHz, 48_000)
+        XCTAssertEqual(selected.channelCount, 2)
+        XCTAssertEqual(selected.channelLayout, .stereoLeftRight)
+    }
+
+    func testFormatNegotiatorRejectsUnsupportedChannelCounts() {
+        XCTAssertNil(
+            RelayAudioFormatNegotiator.select(
+                sourceSampleRateHz: 48_000,
+                sourceChannelCount: 6,
+                peerCapabilities: RelayAudioFormat.standardCapabilities
+            )
+        )
+    }
+
     func testHelloRelayRequestAndAcknowledgementRoundTripThroughStream() throws {
         let decoder = RelayStreamDecoder()
         let requestID = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
@@ -554,19 +645,19 @@ final class RelayCoreTests: XCTestCase {
     }
 
     func testPCMFrameizerAccumulatesAcrossUnevenInputChunks() {
-        let frameizer = RelayPCMFrameizer(frameSize: 480)
+        let frameizer = RelayPCMFrameizer(framesPerPacket: 480, channelCount: 1)
         let firstChunk = [Float](repeating: 0.25, count: 441)
         let secondChunk = [Float](repeating: -0.25, count: 441)
         let finalChunk = [Float](repeating: 0.5, count: 78)
 
         let firstFrames = firstChunk.withUnsafeBufferPointer {
-            frameizer.process(samples: $0)
+            frameizer.process(interleavedSamples: $0)
         }
         let secondFrames = secondChunk.withUnsafeBufferPointer {
-            frameizer.process(samples: $0)
+            frameizer.process(interleavedSamples: $0)
         }
         let finalFrames = finalChunk.withUnsafeBufferPointer {
-            frameizer.process(samples: $0)
+            frameizer.process(interleavedSamples: $0)
         }
 
         XCTAssertTrue(firstFrames.isEmpty)
@@ -577,21 +668,23 @@ final class RelayCoreTests: XCTestCase {
     }
 
     func testPCMFrameizerResetDiscardsPartialPreviousRun() {
-        let frameizer = RelayPCMFrameizer(frameSize: 480)
+        let frameizer = RelayPCMFrameizer(framesPerPacket: 480, channelCount: 1)
         let partial = [Float](repeating: 0.1, count: 300)
         let remainder = [Float](repeating: 0.2, count: 180)
 
-        _ = partial.withUnsafeBufferPointer { frameizer.process(samples: $0) }
+        _ = partial.withUnsafeBufferPointer {
+            frameizer.process(interleavedSamples: $0)
+        }
         frameizer.reset()
         let frames = remainder.withUnsafeBufferPointer {
-            frameizer.process(samples: $0)
+            frameizer.process(interleavedSamples: $0)
         }
 
         XCTAssertTrue(frames.isEmpty)
     }
 
     func testPCMFrameizerPreservesSampleOrderAcrossChunkBoundaries() {
-        let frameizer = RelayPCMFrameizer(frameSize: 6)
+        let frameizer = RelayPCMFrameizer(framesPerPacket: 6, channelCount: 1)
         let chunks: [[Float]] = [
             [0, 1, 2, 3],
             [4, 5, 6],
@@ -601,31 +694,53 @@ final class RelayCoreTests: XCTestCase {
 
         for chunk in chunks {
             frames += chunk.withUnsafeBufferPointer {
-                frameizer.process(samples: $0)
+                frameizer.process(interleavedSamples: $0)
             }
         }
 
         let firstExpected: [Float] = [0, 1, 2, 3, 4, 5]
         let secondExpected: [Float] = [6, 7, 8, 9, 10, 11]
         XCTAssertEqual(frames.count, 2)
-        XCTAssertEqual(frames[0], firstExpected.withUnsafeBytes { Data($0) })
-        XCTAssertEqual(frames[1], secondExpected.withUnsafeBytes { Data($0) })
+        XCTAssertEqual(frames[0], pcmBytes(firstExpected))
+        XCTAssertEqual(frames[1], pcmBytes(secondExpected))
     }
 
     func testPCMFrameizerFlushesFinalPartialFrameWithoutLosingSamples() {
-        let frameizer = RelayPCMFrameizer(frameSize: 4)
+        let frameizer = RelayPCMFrameizer(framesPerPacket: 4, channelCount: 1)
         let samples: [Float] = [1, 2, 3, 4, 5, 6]
         let fullFrames = samples.withUnsafeBufferPointer {
-            frameizer.process(samples: $0)
+            frameizer.process(interleavedSamples: $0)
         }
         let finalFrame = frameizer.flush()
 
         let expectedFullFrame: [Float] = [1, 2, 3, 4]
         let expectedPartialFrame: [Float] = [5, 6]
         XCTAssertEqual(fullFrames.count, 1)
-        XCTAssertEqual(fullFrames[0], expectedFullFrame.withUnsafeBytes { Data($0) })
-        XCTAssertEqual(finalFrame, expectedPartialFrame.withUnsafeBytes { Data($0) })
+        XCTAssertEqual(fullFrames[0], pcmBytes(expectedFullFrame))
+        XCTAssertEqual(finalFrame, pcmBytes(expectedPartialFrame))
         XCTAssertNil(frameizer.flush())
+    }
+
+    func testPCMFrameizerPreservesStereoLeftRightInterleaving() {
+        let frameizer = RelayPCMFrameizer(framesPerPacket: 2, channelCount: 2)
+        let samples: [Float] = [1, -1, 2, -2, 3, -3]
+        let fullFrames = samples.withUnsafeBufferPointer {
+            frameizer.process(interleavedSamples: $0)
+        }
+        let finalFrame = frameizer.flush()
+
+        XCTAssertEqual(fullFrames, [pcmBytes([1, -1, 2, -2])])
+        XCTAssertEqual(finalFrame, pcmBytes([3, -3]))
+    }
+
+    func testPCMFrameizerWritesFloat32LittleEndianBytes() {
+        let frameizer = RelayPCMFrameizer(framesPerPacket: 1, channelCount: 1)
+        let samples: [Float] = [1]
+        let payloads = samples.withUnsafeBufferPointer {
+            frameizer.process(interleavedSamples: $0)
+        }
+
+        XCTAssertEqual(payloads.first, Data([0x00, 0x00, 0x80, 0x3F]))
     }
 
     func testDeterministicMonoAndStereoTestSignals() {
@@ -642,6 +757,15 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(stereo.left.count, 480)
         XCTAssertEqual(stereo.right.count, 480)
         XCTAssertNotEqual(stereo.left, stereo.right)
+    }
+
+    private func pcmBytes(_ samples: [Float]) -> Data {
+        var data = Data()
+        for sample in samples {
+            var bits = sample.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+        }
+        return data
     }
 
 }
