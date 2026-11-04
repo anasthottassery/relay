@@ -390,4 +390,167 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertThrowsError(try RelayControlCodec.decode(Data("not-json".utf8)))
     }
 
+    func testMetricsCollectorKeepsByteBoundariesAndPacketKindsSeparate() {
+        let metrics = RelayMetricsCollector(endpoint: .iosSender)
+
+        metrics.recordSendCompleted(
+            type: .audio,
+            payloadBytes: 8,
+            encodedPacketBytes: 18,
+            framedBytes: 22
+        )
+        metrics.recordSendCompleted(
+            type: .control,
+            payloadBytes: 5,
+            encodedPacketBytes: 15,
+            framedBytes: 19
+        )
+        metrics.recordTransportBytesReceived(41)
+        metrics.recordPacketDecoded(type: .audio, payloadBytes: 12)
+        metrics.recordPacketDecoded(type: .control, payloadBytes: 6)
+        metrics.recordPacketDecodeFailure()
+        metrics.recordControlDecodeFailure()
+        metrics.recordAudioBufferScheduled(frameCount: 480)
+        metrics.recordAudioScheduleFailure()
+        metrics.recordSendFailure()
+        metrics.recordReceiveFailure()
+        metrics.recordConnectionFailure()
+
+        let snapshot = metrics.snapshot()
+        let counters = snapshot.counters
+
+        XCTAssertEqual(snapshot.endpoint, .iosSender)
+        XCTAssertEqual(counters.sentPackets, 2)
+        XCTAssertEqual(counters.sentAudioPackets, 1)
+        XCTAssertEqual(counters.sentControlPackets, 1)
+        XCTAssertEqual(counters.sentAudioPayloadBytes, 8)
+        XCTAssertEqual(counters.sentControlPayloadBytes, 5)
+        XCTAssertEqual(counters.sentEncodedPacketBytes, 33)
+        XCTAssertEqual(counters.sentFramedBytes, 41)
+        XCTAssertEqual(counters.receivedTransportBytes, 41)
+        XCTAssertEqual(counters.receivedPackets, 2)
+        XCTAssertEqual(counters.receivedAudioPayloadBytes, 12)
+        XCTAssertEqual(counters.receivedControlPayloadBytes, 6)
+        XCTAssertEqual(counters.packetDecodeFailures, 1)
+        XCTAssertEqual(counters.controlDecodeFailures, 1)
+        XCTAssertEqual(counters.audioBuffersScheduled, 1)
+        XCTAssertEqual(counters.audioFramesScheduled, 480)
+        XCTAssertEqual(counters.audioScheduleFailures, 1)
+        XCTAssertEqual(counters.sendFailures, 1)
+        XCTAssertEqual(counters.receiveFailures, 1)
+        XCTAssertEqual(counters.connectionFailures, 1)
+        XCTAssertEqual(
+            snapshot.sentFramedBytesPerSecond,
+            Double(counters.sentFramedBytes) / snapshot.durationSeconds,
+            accuracy: 0.001
+        )
+    }
+
+    func testMetricsCollectorTracksSequenceDiscontinuitiesAndRoundTripTimes() {
+        let metrics = RelayMetricsCollector(endpoint: .macReceiver)
+        metrics.recordSequenceDiscontinuity(missingCount: 3)
+        metrics.recordSequenceDiscontinuity(missingCount: 0)
+        metrics.recordRoundTripTime(nanoseconds: 10_000_000)
+        metrics.recordRoundTripTime(nanoseconds: 30_000_000)
+        metrics.recordRoundTripTimeout()
+
+        let snapshot = metrics.snapshot()
+        XCTAssertEqual(snapshot.counters.sequenceDiscontinuities, 2)
+        XCTAssertEqual(snapshot.counters.missingAudioSequences, 3)
+        XCTAssertEqual(snapshot.counters.roundTripTimeSamples, 2)
+        XCTAssertEqual(snapshot.counters.roundTripTimeMinimumNanoseconds, 10_000_000)
+        XCTAssertEqual(snapshot.counters.roundTripTimeMaximumNanoseconds, 30_000_000)
+        XCTAssertEqual(snapshot.averageRoundTripTimeMilliseconds ?? -1, 20, accuracy: 0.001)
+        XCTAssertEqual(snapshot.counters.roundTripTimeouts, 1)
+    }
+
+    func testMetricsReportRoundTripsAsStableJSON() throws {
+        let metrics = RelayMetricsCollector(endpoint: .iosSender)
+        metrics.recordTransportBytesReceived(123)
+        let report = metrics.makeReport(context: [
+            "transport": "Network.framework TCP",
+            "fixture": "known-mono-pcm"
+        ])
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("relay-metrics-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try report.writeJSON(to: url)
+        let encoded = try Data(contentsOf: url)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(RelayMetricsReport.self, from: encoded)
+
+        XCTAssertEqual(decoded.snapshot.runID, report.snapshot.runID)
+        XCTAssertEqual(decoded.snapshot.endpoint, report.snapshot.endpoint)
+        XCTAssertEqual(decoded.snapshot.counters, report.snapshot.counters)
+        XCTAssertEqual(decoded.schemaVersion, RelayMetricsReport.currentSchemaVersion)
+        XCTAssertEqual(decoded.context["fixture"], "known-mono-pcm")
+        XCTAssertEqual(
+            decoded.snapshot.startedAt.timeIntervalSince1970,
+            report.snapshot.startedAt.timeIntervalSince1970,
+            accuracy: 1
+        )
+    }
+
+    func testMetricsCollectorCanStartANewRun() {
+        let metrics = RelayMetricsCollector(endpoint: .iosSender)
+        metrics.recordSendFailure()
+        let previousRunID = metrics.snapshot().runID
+
+        metrics.beginRun()
+
+        let snapshot = metrics.snapshot()
+        XCTAssertNotEqual(snapshot.runID, previousRunID)
+        XCTAssertEqual(snapshot.counters.sendFailures, 0)
+    }
+
+    func testMetricsCollectorIsSafeForConcurrentCallbacks() {
+        let metrics = RelayMetricsCollector(endpoint: .iosSender)
+
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            for _ in 0..<1_000 {
+                metrics.recordSendCompleted(
+                    type: .audio,
+                    payloadBytes: 4,
+                    encodedPacketBytes: 14,
+                    framedBytes: 18
+                )
+            }
+        }
+
+        let counters = metrics.snapshot().counters
+        XCTAssertEqual(counters.sentPackets, 8_000)
+        XCTAssertEqual(counters.sentAudioPayloadBytes, 32_000)
+        XCTAssertEqual(counters.sentEncodedPacketBytes, 112_000)
+        XCTAssertEqual(counters.sentFramedBytes, 144_000)
+    }
+
+    func testSequenceTrackerCountsForwardGapsAndIgnoresInitialSequence() {
+        var tracker = RelaySequenceTracker()
+
+        XCTAssertNil(tracker.observe(100))
+        XCTAssertNil(tracker.observe(101))
+        XCTAssertEqual(tracker.observe(104)?.missingCount, 2)
+        XCTAssertNil(tracker.observe(105))
+    }
+
+    func testSequenceTrackerReportsDuplicatesWithoutCallingThemMissingPackets() {
+        var tracker = RelaySequenceTracker()
+
+        XCTAssertNil(tracker.observe(7))
+        XCTAssertNil(tracker.observe(8))
+        XCTAssertEqual(tracker.observe(8)?.missingCount, 0)
+        XCTAssertNil(tracker.observe(9))
+    }
+
+    func testSequenceTrackerHandlesUInt32Wraparound() {
+        var tracker = RelaySequenceTracker()
+
+        XCTAssertNil(tracker.observe(UInt32.max))
+        XCTAssertNil(tracker.observe(0))
+        XCTAssertEqual(tracker.observe(2)?.missingCount, 1)
+    }
+
 }

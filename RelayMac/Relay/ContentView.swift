@@ -31,6 +31,13 @@ struct ContentView: View {
 
             Text("macOS Host")
 
+            Button("Save Metrics Report") {
+                guard transport.exportMetricsReport() != nil else {
+                    print("Connect Relay peers before saving a metrics report")
+                    return
+                }
+            }
+
         }
         .padding()
         .onAppear {

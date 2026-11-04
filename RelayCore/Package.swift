@@ -11,12 +11,20 @@ let package = Package(
             name: "RelayCore",
             targets: ["RelayCore"]
         ),
+        .executable(
+            name: "relay-metrics-compare",
+            targets: ["RelayMetricsCompare"]
+        ),
     ],
     targets: [
         // Targets are the basic building blocks of a package, defining a module or a test suite.
         // Targets can depend on other targets in this package and products from dependencies.
         .target(
             name: "RelayCore"
+        ),
+        .executableTarget(
+            name: "RelayMetricsCompare",
+            dependencies: ["RelayCore"]
         ),
         .testTarget(
             name: "RelayCoreTests",

@@ -40,13 +40,13 @@ final class RelayAudioPlayer {
         print("Relay audio player started")
     }
 
-    func play(_ data: Data) {
+    func play(_ data: Data) -> Int? {
 
         let bytesPerSample = MemoryLayout<Float>.size
 
         guard data.count % bytesPerSample == 0 else {
             print("Invalid PCM data size:", data.count)
-            return
+            return nil
         }
 
         let frameCount = AVAudioFrameCount(
@@ -62,7 +62,7 @@ final class RelayAudioPlayer {
             )!,
             frameCapacity: frameCount
         ) else {
-            return
+            return nil
         }
 
         buffer.frameLength = frameCount
@@ -70,7 +70,7 @@ final class RelayAudioPlayer {
         guard let destination =
             buffer.floatChannelData?[0]
         else {
-            return
+            return nil
         }
 
         data.copyBytes(
@@ -81,6 +81,7 @@ final class RelayAudioPlayer {
         )
 
         playerNode.scheduleBuffer(buffer)
+        return Int(frameCount)
     }
 
     func stop() {

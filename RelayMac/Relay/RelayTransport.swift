@@ -8,10 +8,17 @@ final class RelayTransport {
     private var connection: NWConnection?
     private var streamDecoder = RelayStreamDecoder()
     private var nextControlSequence: UInt32 = 0
+    private var activeSessionID: UUID?
+    private let metrics: RelayMetricsCollector
     private let audioReceiver: AudioPacketReceiver
+    private var metricsRunActive = false
+    private var pingTimer: DispatchSourceTimer?
+    private var pendingPings: [UUID: UInt64] = [:]
 
     init(audioPlayer: RelayAudioPlayer) {
-        self.audioReceiver = AudioPacketReceiver(audioPlayer: audioPlayer)
+        let metrics = RelayMetricsCollector(endpoint: .macReceiver)
+        self.metrics = metrics
+        self.audioReceiver = AudioPacketReceiver(audioPlayer: audioPlayer, metrics: metrics)
     }
 
     func startServer() {
@@ -29,10 +36,39 @@ final class RelayTransport {
 
                 // V1 intentionally supports one active peer. Reset decoder state when that
                 // peer changes so partial bytes from an old TCP stream cannot leak into a new one.
+                self.finishMetricsRun()
                 self.connection?.cancel()
                 self.connection = newConnection
                 self.streamDecoder = RelayStreamDecoder()
                 self.nextControlSequence = 0
+                self.activeSessionID = nil
+                self.pendingPings.removeAll()
+                self.audioReceiver.resetForNewSession()
+
+                newConnection.stateUpdateHandler = { [weak self, weak newConnection] state in
+                    guard let self, let newConnection, self.connection === newConnection else {
+                        return
+                    }
+
+                    switch state {
+                    case .ready:
+                        self.metrics.beginRun()
+                        self.metricsRunActive = true
+                        self.startPingTimer(for: newConnection)
+                    case .failed(let error):
+                        if !self.metricsRunActive {
+                            self.metrics.beginRun()
+                            self.metricsRunActive = true
+                        }
+                        self.metrics.recordConnectionFailure()
+                        print("Connection failed:", error)
+                        self.handleDisconnect(newConnection)
+                    case .cancelled:
+                        self.handleDisconnect(newConnection)
+                    default:
+                        break
+                    }
+                }
 
                 newConnection.start(queue: .main)
                 self.receiveData(from: newConnection)
@@ -53,9 +89,17 @@ final class RelayTransport {
         }
 
         let framedData = RelayFramer.frame(encodedPacket)
-        connection.send(content: framedData, completion: .contentProcessed { error in
+        connection.send(content: framedData, completion: .contentProcessed { [weak self] error in
             if let error {
+                self?.metrics.recordSendFailure()
                 print("Send error:", error)
+            } else {
+                self?.metrics.recordSendCompleted(
+                    type: packet.type,
+                    payloadBytes: packet.payload.count,
+                    encodedPacketBytes: encodedPacket.count,
+                    framedBytes: framedData.count
+                )
             }
         })
     }
@@ -88,10 +132,12 @@ final class RelayTransport {
             }
 
             if let data, !data.isEmpty {
+                self.metrics.recordTransportBytesReceived(data.count)
                 self.processReceivedData(data, from: connection)
             }
 
             if let error {
+                self.metrics.recordReceiveFailure()
                 print("Receive error:", error)
                 self.handleDisconnect(connection)
                 return
@@ -111,9 +157,12 @@ final class RelayTransport {
         // Keep framing behavior centralized in RelayCore instead of maintaining a second parser.
         for encodedPacket in streamDecoder.append(data) {
             guard let packet = RelayPacketCodec.decode(encodedPacket) else {
+                metrics.recordPacketDecodeFailure()
                 print("Failed to decode Relay packet")
                 continue
             }
+
+            metrics.recordPacketDecoded(type: packet.type, payloadBytes: packet.payload.count)
 
             switch packet.type {
             case .audio:
@@ -132,6 +181,7 @@ final class RelayTransport {
         do {
             message = try RelayControlCodec.decode(packet.payload)
         } catch {
+            metrics.recordControlDecodeFailure()
             print("Failed to decode Relay control message:", error)
             return
         }
@@ -143,6 +193,7 @@ final class RelayTransport {
 
         switch message.kind {
         case .hello:
+            activeSessionID = message.requestID
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")
             let acknowledgement = RelayControlMessage(
                 kind: .helloAck,
@@ -163,14 +214,112 @@ final class RelayTransport {
             sendControlMessage(pong, over: connection)
 
         case .pong:
-            print("Received Relay pong:", message.requestID)
+            guard let startedAt = pendingPings.removeValue(forKey: message.requestID) else {
+                print("Ignoring unmatched Relay pong:", message.requestID)
+                return
+            }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= startedAt {
+                metrics.recordRoundTripTime(nanoseconds: now - startedAt)
+            }
+        }
+    }
+
+    private func startPingTimer(for connection: NWConnection) {
+        stopPingTimer()
+
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self, weak connection] in
+            guard let self, let connection, self.connection === connection else { return }
+            self.sendPing(over: connection)
+        }
+        pingTimer = timer
+        timer.resume()
+    }
+
+    private func sendPing(over connection: NWConnection) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let timeout: UInt64 = 5_000_000_000
+        let expired = pendingPings.compactMap { id, startedAt in
+            now >= startedAt && now - startedAt >= timeout ? id : nil
+        }
+        for id in expired {
+            pendingPings.removeValue(forKey: id)
+            metrics.recordRoundTripTimeout()
+        }
+
+        guard pendingPings.count < 4 else { return }
+        let ping = RelayControlMessage(kind: .ping, deviceName: "RelayMac")
+        pendingPings[ping.requestID] = now
+        sendControlMessage(ping, over: connection)
+    }
+
+    private func stopPingTimer() {
+        pingTimer?.setEventHandler {}
+        pingTimer?.cancel()
+        pingTimer = nil
+    }
+
+    @discardableResult
+    func exportMetricsReport() -> URL? {
+        guard metricsRunActive else { return nil }
+        return writeMetricsReport()
+    }
+
+    private func finishMetricsRun() {
+        stopPingTimer()
+        pendingPings.removeAll()
+        guard metricsRunActive else { return }
+        metricsRunActive = false
+
+        _ = writeMetricsReport()
+    }
+
+    private func writeMetricsReport() -> URL? {
+        var context = [
+            "transport": "Network.framework TCP",
+            "endpoint": "macOS receiver",
+            "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
+            "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+            "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
+            "audioFormat": "prototype mono Float32 playback at 48000 Hz"
+        ]
+        if let activeSessionID {
+            context["peerSessionID"] = activeSessionID.uuidString
+        }
+        let report = metrics.makeReport(context: context)
+        let snapshot = report.snapshot
+        let filename = "relay-metrics-mac-\(snapshot.runID.uuidString).json"
+        guard let directory = FileManager.default.urls(
+            for: .documentDirectory,
+            in: .userDomainMask
+        ).first else {
+            print("Could not locate Documents directory for metrics report")
+            return nil
+        }
+
+        let uniqueFilename = filename.replacingOccurrences(
+            of: ".json",
+            with: "-\(UUID().uuidString).json"
+        )
+        let url = directory.appendingPathComponent(uniqueFilename)
+        do {
+            try report.writeJSON(to: url)
+            print("Saved Relay metrics report:", url.path)
+            return url
+        } catch {
+            print("Could not save Relay metrics report:", error)
+            return nil
         }
     }
 
     private func handleDisconnect(_ connection: NWConnection) {
         guard self.connection === connection else { return }
+        finishMetricsRun()
         self.connection = nil
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0
+        self.activeSessionID = nil
     }
 }
