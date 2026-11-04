@@ -54,10 +54,12 @@ public enum RelayPairingSecretStore {
         }
 
         let query = baseQuery(for: account)
-        let attributes: [String: Any] = [
+        var attributes: [String: Any] = [
             kSecValueData as String: secret,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
+        #if os(iOS)
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        #endif
         let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if updateStatus == errSecSuccess { return }
         guard updateStatus == errSecItemNotFound else {
@@ -124,17 +126,16 @@ public enum RelayPairingSecretStore {
     }
 
     private static func baseQuery(for account: RelayPairingSecretAccount) -> [String: Any] {
-        var query: [String: Any] = [
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account.rawValue,
-            kSecAttrSynchronizable as String: false
+            kSecAttrAccount as String: account.rawValue
         ]
-        #if os(macOS)
-        // Use the data-protection Keychain so accessibility and per-app isolation
-        // apply consistently to the sandboxed macOS host.
-        query[kSecUseDataProtectionKeychain as String] = true
-        #endif
+        // iOS uses its data-protection Keychain by default. On macOS, omit
+        // kSecUseDataProtectionKeychain: its access-group entitlement is
+        // unavailable in this app's local signing setup and causes -34018.
+        // The standard user login Keychain remains protected at rest and avoids
+        // requiring a shared Keychain capability or provisioning profile.
         return query
     }
 }
