@@ -30,6 +30,8 @@ final class RelayTransport {
 
     var onIncomingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
     var onMacOutgoingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
+    var onServerStatus: ((String) -> Void)?
+    var onConnectionStatus: ((String) -> Void)?
 
     init(audioPlayer: RelayAudioPlayer) {
         let metrics = RelayMetricsCollector(endpoint: .macEndpoint)
@@ -50,6 +52,12 @@ final class RelayTransport {
             "packets; adaptive:",
             configuration.adaptationEnabled
         )
+    }
+
+    func disconnectPeer() {
+        guard let connection else { return }
+        handleDisconnect(connection)
+        connection.cancel()
     }
 
     func startMacTestFixture(
@@ -198,15 +206,43 @@ final class RelayTransport {
     func startServer() {
         do {
             let listener = try NWListener(using: .tcp, on: 5001)
+            listener.service = NWListener.Service(
+                name: "RelayMac",
+                type: "_relay-audio._tcp"
+            )
 
-            listener.stateUpdateHandler = { state in
+            listener.stateUpdateHandler = { [weak self] state in
                 print("Listener state:", state)
+                switch state {
+                case .ready:
+                    self?.onServerStatus?("RelayMac is listening for nearby iPhones")
+                case .waiting(let error):
+                    self?.onServerStatus?("Waiting for network: \(error.localizedDescription)")
+                case .failed(let error):
+                    self?.onServerStatus?("Relay listener failed: \(error.localizedDescription)")
+                case .cancelled:
+                    self?.onServerStatus?("Relay listener stopped")
+                default:
+                    break
+                }
+            }
+
+            listener.serviceRegistrationUpdateHandler = { [weak self] change in
+                switch change {
+                case .add(let endpoint):
+                    self?.onServerStatus?("Available as RelayMac · \(endpoint.debugDescription)")
+                case .remove:
+                    self?.onServerStatus?("RelayMac is not currently discoverable")
+                @unknown default:
+                    self?.onServerStatus?("RelayMac service availability changed")
+                }
             }
 
             listener.newConnectionHandler = { [weak self] newConnection in
                 guard let self else { return }
 
                 print("New connection received")
+                self.onConnectionStatus?("iPhone connected · validating Relay session…")
 
                 // V1 intentionally supports one active peer. Reset decoder state when that
                 // peer changes so partial bytes from an old TCP stream cannot leak into a new one.
@@ -265,6 +301,7 @@ final class RelayTransport {
             self.listener = listener
         } catch {
             print("Failed to start listener:", error)
+            onServerStatus?("Could not start Relay listener: \(error.localizedDescription)")
         }
     }
 
@@ -400,6 +437,7 @@ final class RelayTransport {
             activeSessionID = message.requestID
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")
+            onConnectionStatus?("Connected to \(message.deviceName ?? "Relay iPhone")")
             let acknowledgement = RelayControlMessage(
                 kind: .helloAck,
                 requestID: message.requestID,
@@ -707,6 +745,7 @@ final class RelayTransport {
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0
         self.activeSessionID = nil
+        onConnectionStatus?("Disconnected from iPhone")
     }
 }
 

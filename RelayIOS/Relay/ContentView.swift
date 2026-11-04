@@ -28,7 +28,13 @@ struct ContentView: View {
     private let metricsTicker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     @State private var transport = RelayTransport()
+    @State private var peerBrowser = RelayPeerBrowser()
     @State private var audioEngine = RelayAudioEngine()
+    @State private var discoveredPeers: [RelayDiscoveredPeer] = []
+    @State private var discoveryStatus = "Discovery is stopped"
+    @State private var connectionStatus = "Disconnected"
+    @State private var isBrowsing = false
+    @State private var isConnecting = false
     @State private var sourceSelection: AudioSourceSelection = .microphone
     @State private var selectedAudioURL: URL?
     @State private var isImportingAudio = false
@@ -47,6 +53,48 @@ struct ContentView: View {
                 .bold()
 
             Text("Repeatable Audio Test")
+
+            HStack {
+                Button(isBrowsing ? "Stop Discovery" : "Find Relay Mac") {
+                    if isBrowsing {
+                        peerBrowser.stopBrowsing()
+                    } else {
+                        peerBrowser.startBrowsing()
+                    }
+                }
+                .disabled(isConnecting || peerAudioFormats != nil)
+            }
+
+            Text(discoveryStatus)
+                .font(.caption)
+                .multilineTextAlignment(.center)
+
+            Text(connectionStatus)
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+
+            if discoveredPeers.isEmpty {
+                Text("No Relay Macs found yet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(discoveredPeers) { peer in
+                    Button("Connect to \(peer.name)") {
+                        transport.connect(to: peer.endpoint)
+                    }
+                    .disabled(isConnecting || peerAudioFormats != nil)
+                }
+            }
+
+            if peerAudioFormats != nil {
+                Button("Disconnect from Mac") {
+                    audioEngine.stop()
+                    transport.endAudioStream()
+                    transport.disconnect()
+                    isStreaming = false
+                    status = "Disconnected from Mac"
+                }
+            }
 
             Text(selectedFormat)
                 .font(.caption)
@@ -120,6 +168,19 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            peerBrowser.onState = { message, isActive in
+                discoveryStatus = message
+                isBrowsing = isActive
+            }
+            peerBrowser.onPeers = { peers in
+                discoveredPeers = peers
+            }
+            transport.onConnectionStatus = { message in
+                connectionStatus = message
+                isConnecting = message.hasPrefix("Connecting")
+                    || message.hasPrefix("Transport connected")
+                    || message.hasPrefix("Waiting for network")
+            }
             transport.onMacAudioStreamState = { isActive, format in
                 DispatchQueue.main.async {
                     if isActive, let format {
@@ -143,7 +204,10 @@ struct ContentView: View {
                     ? "Connected, but Mac advertised no supported audio formats"
                     : "Connected to Mac · choose a source to negotiate its format"
             }
-            transport.connect(to: "192.168.1.8")
+            peerBrowser.startBrowsing()
+        }
+        .onDisappear {
+            peerBrowser.stopBrowsing()
         }
         .onReceive(metricsTicker) { _ in
             let snapshot = transport.currentMetricsSnapshot()

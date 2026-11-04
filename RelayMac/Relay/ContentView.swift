@@ -18,6 +18,9 @@ struct ContentView: View {
     @State private var isMacToneActive = false
     @State private var macToneStatus = "Mac → iPhone test fixture is stopped"
     @State private var incomingAudioStatus = "iPhone → Mac audio is stopped"
+    @State private var serverStatus = "Starting Relay listener…"
+    @State private var peerStatus = "No iPhone connected"
+    @State private var isPeerConnected = false
 
     init() {
         self.transport = RelayTransport(audioPlayer: RelayAudioPlayer())
@@ -32,6 +35,19 @@ struct ContentView: View {
                 .bold()
 
             Text("macOS Host")
+
+            Text(serverStatus)
+                .font(.caption)
+                .multilineTextAlignment(.center)
+
+            Text(peerStatus)
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+
+            Button("Disconnect iPhone") {
+                transport.disconnectPeer()
+            }
+            .disabled(!isPeerConnected)
 
             Picker("Mac bundled fixture", selection: $macToneChannels) {
                 Text("Mono").tag(UInt16(1))
@@ -87,6 +103,18 @@ struct ContentView: View {
         .padding()
         .onAppear {
             applyBufferConfiguration()
+            transport.onServerStatus = { message in
+                DispatchQueue.main.async {
+                    serverStatus = message
+                }
+            }
+            transport.onConnectionStatus = { message in
+                DispatchQueue.main.async {
+                    peerStatus = message
+                    isPeerConnected = message.hasPrefix("iPhone connected")
+                        || message.hasPrefix("Connected to")
+                }
+            }
             transport.onIncomingAudioStreamState = { isActive, format in
                 DispatchQueue.main.async {
                     if isActive, let format {

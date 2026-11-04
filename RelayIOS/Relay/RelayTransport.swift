@@ -35,6 +35,7 @@ final class RelayTransport {
 
     var onPeerAudioFormats: (([RelayAudioFormat]?) -> Void)?
     var onMacAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
+    var onConnectionStatus: ((String) -> Void)?
 
     init() {
         let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
@@ -50,6 +51,12 @@ final class RelayTransport {
             print("Invalid port")
             return
         }
+
+        connect(to: .hostPort(host: NWEndpoint.Host(host), port: port))
+    }
+
+    func connect(to endpoint: NWEndpoint) {
+        onConnectionStatus?("Connecting to RelayMac…")
 
         finishMetricsRun()
         if let requestID = pendingAudioFormatRequestID {
@@ -79,11 +86,7 @@ final class RelayTransport {
         pendingPings.removeAll()
         metricsContext = [:]
 
-        let connection = NWConnection(
-            host: NWEndpoint.Host(host),
-            port: port,
-            using: .tcp
-        )
+        let connection = NWConnection(to: endpoint, using: .tcp)
 
         self.connection = connection
 
@@ -96,10 +99,13 @@ final class RelayTransport {
 
             switch state {
             case .ready:
+                self.onConnectionStatus?("Transport connected · validating Relay session…")
                 self.metrics.beginRun()
                 self.metricsRunActive = true
                 self.sendHello()
                 self.startPingTimer(for: connection)
+            case .waiting(let error):
+                self.onConnectionStatus?("Waiting for network: \(error.localizedDescription)")
             case .failed(let error):
                 if !self.metricsRunActive {
                     self.metrics.beginRun()
@@ -107,7 +113,10 @@ final class RelayTransport {
                 }
                 self.metrics.recordConnectionFailure()
                 print("Connection failed:", error)
-                self.handleDisconnect(connection)
+                self.handleDisconnect(
+                    connection,
+                    status: "Connection failed: \(error.localizedDescription)"
+                )
             case .cancelled:
                 self.handleDisconnect(connection)
             default:
@@ -170,6 +179,12 @@ final class RelayTransport {
 
     func setMetricsContext(_ context: [String: String]) {
         metricsContext = context
+    }
+
+    func disconnect() {
+        guard let connection else { return }
+        handleDisconnect(connection)
+        connection.cancel()
     }
 
     func currentMetricsSnapshot() -> RelayMetricsSnapshot {
@@ -239,14 +254,23 @@ final class RelayTransport {
     }
 
     private func sendHello() {
+        guard let connection else { return }
         let hello = RelayControlMessage(
             kind: .hello,
             deviceName: "RelayIOS",
             supportedAudioFormats: RelayAudioFormat.standardCapabilities
         )
         pendingHelloRequestID = hello.requestID
-        activeSessionID = hello.requestID
         sendControlMessage(hello)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak connection] in
+            guard let self,
+                  let connection,
+                  self.connection === connection,
+                  self.pendingHelloRequestID == hello.requestID else { return }
+            self.handleDisconnect(connection, status: "Relay session negotiation timed out")
+            connection.cancel()
+        }
     }
 
     private func sendControlMessage(_ message: RelayControlMessage) {
@@ -281,7 +305,10 @@ final class RelayTransport {
             if let error {
                 self.metrics.recordReceiveFailure()
                 print("Receive error:", error)
-                self.handleDisconnect(connection)
+                self.handleDisconnect(
+                    connection,
+                    status: "Connection failed: \(error.localizedDescription)"
+                )
                 return
             }
 
@@ -348,8 +375,10 @@ final class RelayTransport {
                 return
             }
             pendingHelloRequestID = nil
+            activeSessionID = message.requestID
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             onPeerAudioFormats?(peerAudioFormats)
+            onConnectionStatus?("Connected to \(message.deviceName ?? "RelayMac")")
             print("Hello Relay acknowledged by:", message.deviceName ?? "peer")
 
         case .audioFormatOffer:
@@ -538,7 +567,7 @@ final class RelayTransport {
         }
     }
 
-    private func handleDisconnect(_ connection: NWConnection) {
+    private func handleDisconnect(_ connection: NWConnection, status: String = "Disconnected") {
         guard self.connection === connection else { return }
         finishMetricsRun()
         audioReceiver.resetForNewSession()
@@ -562,6 +591,7 @@ final class RelayTransport {
                 result: .failure(RelayTransportError.disconnected)
             )
         }
+        onConnectionStatus?(status)
     }
 
     private func finishAudioFormatNegotiation(
