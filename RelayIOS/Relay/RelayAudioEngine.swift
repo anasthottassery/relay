@@ -119,6 +119,7 @@ final class RelayAudioEngine {
     }
 
     func stop() {
+        isFinishing = true
         preparedSource?.source.stop()
         preparedSource = nil
         activeSource?.source.stop()

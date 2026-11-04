@@ -35,7 +35,7 @@ The stereo packet stores samples in left, right order for each frame. A 48 kHz s
 
 ## Negotiation flow
 
-P5 introduced control-message protocol version 2; P6 advances it to version 3 to add an explicit audio-stream end marker. The outer Relay packet envelope remains version 1; audio payloads do not gain an inline header.
+P5 introduced control-message protocol version 2; P6 advanced it to version 3 for explicit stream completion, and P7 advances it to version 4 for bidirectional stream initiation. The outer Relay packet envelope remains version 1; audio payloads do not gain an inline header.
 
 1. iOS sends `hello` with its supported format list.
 2. Mac returns `helloAck` with its supported format list.
@@ -46,7 +46,7 @@ P5 introduced control-message protocol version 2; P6 advances it to version 3 to
 
 No audio packet is sent before acceptance. TCP ordering ensures a later format offer follows all previously sent audio bytes on the same connection. Accepting a new offer starts a new audio stream sequence.
 
-Control protocol versions 1 and 2 cannot express the current stream-end behavior. Both apps must use the same protocol version and be updated together.
+Control protocol versions 1 through 3 cannot express the current full-duplex behavior. Both apps must use the same protocol version and be updated together.
 
 ## Conversion boundary
 

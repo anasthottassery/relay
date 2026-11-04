@@ -13,6 +13,13 @@ final class RelayTransport {
     private var activeAudioFormat: RelayAudioFormat?
     private var lastNegotiatedAudioFormat: RelayAudioFormat?
     private var activeAudioStreamRequestID: UUID?
+    private var lastMacSendAudioFormat: RelayAudioFormat?
+    private var pendingMacStreamRequestID: UUID?
+    private var pendingMacStreamFormat: RelayAudioFormat?
+    private var pendingMacStreamCompletion: ((Result<RelayAudioFormat, Error>) -> Void)?
+    private var activeMacStreamRequestID: UUID?
+    private var activeMacStreamFormat: RelayAudioFormat?
+    private var macTestFileSource: RelayMacTestFileSource?
     private var playbackBufferConfiguration = RelayPlaybackBufferConfiguration.relayV1Default
     private var lastStreamBufferConfiguration: RelayPlaybackBufferConfiguration?
     private let metrics: RelayMetricsCollector
@@ -21,8 +28,11 @@ final class RelayTransport {
     private var pingTimer: DispatchSourceTimer?
     private var pendingPings: [UUID: UInt64] = [:]
 
+    var onIncomingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
+    var onMacOutgoingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
+
     init(audioPlayer: RelayAudioPlayer) {
-        let metrics = RelayMetricsCollector(endpoint: .macReceiver)
+        let metrics = RelayMetricsCollector(endpoint: .macEndpoint)
         self.metrics = metrics
         self.audioReceiver = AudioPacketReceiver(audioPlayer: audioPlayer, metrics: metrics)
         audioPlayer.attach(metrics: metrics)
@@ -42,6 +52,149 @@ final class RelayTransport {
         )
     }
 
+    func startMacTestFixture(
+        format: RelayAudioFormat,
+        completion: @escaping (Result<RelayAudioFormat, Error>) -> Void
+    ) {
+        guard activeSessionID != nil,
+              let connection,
+              peerAudioFormats.contains(format),
+              RelayAudioFormat.standardCapabilities.contains(format),
+              format.isValidForRelayV1 else {
+            completion(.failure(RelayMacTransportError.notReadyOrUnsupportedFormat))
+            return
+        }
+        guard pendingMacStreamRequestID == nil,
+              activeMacStreamRequestID == nil else {
+            completion(.failure(RelayMacTransportError.streamAlreadyActive))
+            return
+        }
+
+        let requestID = UUID()
+        pendingMacStreamRequestID = requestID
+        pendingMacStreamFormat = format
+        pendingMacStreamCompletion = completion
+        sendControlMessage(
+            RelayControlMessage(
+                kind: .audioFormatOffer,
+                requestID: requestID,
+                deviceName: "RelayMac",
+                audioFormat: format
+            ),
+            over: connection
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.pendingMacStreamRequestID == requestID else { return }
+            if let connection = self.connection {
+                self.sendControlMessage(
+                    RelayControlMessage(
+                        kind: .audioStreamEnded,
+                        requestID: requestID,
+                        deviceName: "RelayMac"
+                    ),
+                    over: connection
+                )
+            }
+            self.finishMacStreamNegotiation(
+                requestID: requestID,
+                result: .failure(RelayMacTransportError.negotiationTimedOut)
+            )
+        }
+    }
+
+    func stopMacTestFixture() {
+        stopMacTestFixture(sendEndMessage: true)
+    }
+
+    private func stopMacTestFixture(sendEndMessage: Bool) {
+        if let requestID = pendingMacStreamRequestID {
+            if sendEndMessage, let connection {
+                sendControlMessage(
+                    RelayControlMessage(
+                        kind: .audioStreamEnded,
+                        requestID: requestID,
+                        deviceName: "RelayMac"
+                    ),
+                    over: connection
+                )
+            }
+            finishMacStreamNegotiation(
+                requestID: requestID,
+                result: .failure(
+                    sendEndMessage
+                        ? RelayMacTransportError.streamCancelled
+                        : RelayMacTransportError.disconnected
+                )
+            )
+        }
+        macTestFileSource?.stop()
+        macTestFileSource = nil
+        guard let requestID = activeMacStreamRequestID else { return }
+        if sendEndMessage, let connection {
+            endMacOutgoingStream(requestID: requestID, over: connection)
+        } else {
+            activeMacStreamRequestID = nil
+            activeMacStreamFormat = nil
+            onMacOutgoingAudioStreamState?(false, nil)
+        }
+    }
+
+    private func finishMacStreamNegotiation(
+        requestID: UUID,
+        result: Result<RelayAudioFormat, Error>
+    ) {
+        guard pendingMacStreamRequestID == requestID else { return }
+        let completion = pendingMacStreamCompletion
+        pendingMacStreamRequestID = nil
+        pendingMacStreamFormat = nil
+        pendingMacStreamCompletion = nil
+        completion?(result)
+    }
+
+    private func macFixtureURL(for format: RelayAudioFormat) -> URL? {
+        let name = format.channelCount == 1
+            ? "relay-mono-440hz-48khz-5s"
+            : "relay-stereo-left-440hz-right-880hz-48khz-5s"
+        return Bundle.main.url(
+            forResource: name,
+            withExtension: "wav",
+            subdirectory: "AudioFixtures"
+        ) ?? Bundle.main.url(forResource: name, withExtension: "wav")
+    }
+
+    private func handleMacTestFixtureCompletion(
+        _ result: Result<Void, Error>,
+        requestID: UUID,
+        over connection: NWConnection
+    ) {
+        guard activeMacStreamRequestID == requestID else { return }
+        macTestFileSource = nil
+        endMacOutgoingStream(requestID: requestID, over: connection)
+        switch result {
+        case .success:
+            print("Mac test fixture completed")
+        case .failure(let error):
+            print("Mac test fixture failed:", error.localizedDescription)
+        }
+    }
+
+    private func endMacOutgoingStream(requestID: UUID, over connection: NWConnection) {
+        guard activeMacStreamRequestID == requestID else { return }
+        if self.connection === connection {
+            sendControlMessage(
+                RelayControlMessage(
+                    kind: .audioStreamEnded,
+                    requestID: requestID,
+                    deviceName: "RelayMac"
+                ),
+                over: connection
+            )
+        }
+        activeMacStreamRequestID = nil
+        activeMacStreamFormat = nil
+        onMacOutgoingAudioStreamState?(false, nil)
+    }
+
     func startServer() {
         do {
             let listener = try NWListener(using: .tcp, on: 5001)
@@ -57,6 +210,7 @@ final class RelayTransport {
 
                 // V1 intentionally supports one active peer. Reset decoder state when that
                 // peer changes so partial bytes from an old TCP stream cannot leak into a new one.
+                self.stopMacTestFixture(sendEndMessage: false)
                 self.finishMetricsRun()
                 self.connection?.cancel()
                 self.connection = newConnection
@@ -67,9 +221,16 @@ final class RelayTransport {
                 self.activeAudioFormat = nil
                 self.lastNegotiatedAudioFormat = nil
                 self.activeAudioStreamRequestID = nil
+                self.activeMacStreamRequestID = nil
+                self.activeMacStreamFormat = nil
+                self.pendingMacStreamRequestID = nil
+                self.pendingMacStreamFormat = nil
+                self.pendingMacStreamCompletion = nil
+                self.lastMacSendAudioFormat = nil
                 self.lastStreamBufferConfiguration = nil
                 self.pendingPings.removeAll()
                 self.audioReceiver.resetForNewSession()
+                self.onIncomingAudioStreamState?(false, nil)
 
                 newConnection.stateUpdateHandler = { [weak self, weak newConnection] state in
                     guard let self, let newConnection, self.connection === newConnection else {
@@ -128,6 +289,23 @@ final class RelayTransport {
                 )
             }
         })
+    }
+
+    private func sendMacAudioPacket(
+        _ packet: RelayPacket,
+        streamRequestID: UUID,
+        over connection: NWConnection
+    ) {
+        guard activeMacStreamRequestID == streamRequestID,
+              let format = activeMacStreamFormat,
+              packet.type == .audio,
+              packet.payload.count > 0,
+              packet.payload.count % format.bytesPerFrame == 0,
+              packet.payload.count <= format.maximumPayloadBytes else {
+            print("Refused a Mac audio packet outside its negotiated stream")
+            return
+        }
+        send(packet, over: connection)
     }
 
     private func sendControlMessage(
@@ -236,6 +414,7 @@ final class RelayTransport {
         case .audioFormatOffer:
             guard let format = message.audioFormat,
                   activeSessionID != nil,
+                  activeAudioStreamRequestID == nil,
                   format.isValidForRelayV1,
                   peerAudioFormats.contains(format),
                   RelayAudioFormat.standardCapabilities.contains(format) else {
@@ -258,6 +437,7 @@ final class RelayTransport {
                 lastNegotiatedAudioFormat = format
                 activeAudioStreamRequestID = message.requestID
                 lastStreamBufferConfiguration = playbackBufferConfiguration
+                onIncomingAudioStreamState?(true, format)
                 sendControlMessage(
                     RelayControlMessage(
                         kind: .audioFormatAccepted,
@@ -271,6 +451,7 @@ final class RelayTransport {
             } catch {
                 activeAudioFormat = nil
                 activeAudioStreamRequestID = nil
+                onIncomingAudioStreamState?(false, nil)
                 rejectAudioFormatOffer(
                     message,
                     reason: error.localizedDescription,
@@ -278,8 +459,79 @@ final class RelayTransport {
                 )
             }
 
-        case .audioFormatAccepted, .audioFormatRejected:
-            print("Received unexpected audio format response from iOS")
+        case .audioFormatAccepted:
+            guard let format = message.audioFormat,
+                  message.requestID == pendingMacStreamRequestID,
+                  format == pendingMacStreamFormat else {
+                print("Ignoring unmatched Mac audio-format acceptance")
+                return
+            }
+            activeMacStreamRequestID = message.requestID
+            activeMacStreamFormat = format
+            lastMacSendAudioFormat = format
+            onMacOutgoingAudioStreamState?(true, format)
+            guard let fixtureURL = macFixtureURL(for: format) else {
+                endMacOutgoingStream(requestID: message.requestID, over: connection)
+                finishMacStreamNegotiation(
+                    requestID: message.requestID,
+                    result: .failure(RelayMacTransportError.fixtureMissing)
+                )
+                return
+            }
+
+            do {
+                let source = try RelayMacTestFileSource(url: fixtureURL, wireFormat: format)
+                macTestFileSource = source
+                source.start(
+                    onPacket: { [weak self, weak connection] packet in
+                        guard let self, let connection else { return }
+                        // The file source emits on its private timer queue. Keep
+                        // transport session state serialized with the UI and
+                        // Network.framework callbacks on the main queue.
+                        DispatchQueue.main.async { [weak self, weak connection] in
+                            guard let self, let connection else { return }
+                            self.sendMacAudioPacket(
+                                packet,
+                                streamRequestID: message.requestID,
+                                over: connection
+                            )
+                        }
+                    },
+                    onCompletion: { [weak self, weak connection] result in
+                        guard let self, let connection else { return }
+                        DispatchQueue.main.async {
+                            self.handleMacTestFixtureCompletion(
+                                result,
+                                requestID: message.requestID,
+                                over: connection
+                            )
+                        }
+                    }
+                )
+                finishMacStreamNegotiation(
+                    requestID: message.requestID,
+                    result: .success(format)
+                )
+                print("Mac test fixture started:", format.description)
+            } catch {
+                endMacOutgoingStream(requestID: message.requestID, over: connection)
+                finishMacStreamNegotiation(
+                    requestID: message.requestID,
+                    result: .failure(error)
+                )
+            }
+
+        case .audioFormatRejected:
+            guard message.requestID == pendingMacStreamRequestID else {
+                print("Ignoring unmatched Mac audio-format rejection")
+                return
+            }
+            finishMacStreamNegotiation(
+                requestID: message.requestID,
+                result: .failure(
+                    RelayMacTransportError.peerRejectedFormat(message.rejectionReason)
+                )
+            )
 
         case .audioStreamEnded:
             guard activeAudioStreamRequestID == message.requestID,
@@ -290,6 +542,7 @@ final class RelayTransport {
             audioReceiver.endStream()
             activeAudioFormat = nil
             activeAudioStreamRequestID = nil
+            onIncomingAudioStreamState?(false, nil)
             print("Audio stream ended")
 
         case .ping:
@@ -381,13 +634,17 @@ final class RelayTransport {
     }
 
     private func writeMetricsReport() -> URL? {
+        let sendFormat = lastMacSendAudioFormat?.description ?? "not negotiated"
+        let receiveFormat = lastNegotiatedAudioFormat?.description ?? "not negotiated"
         var context = [
             "transport": "Network.framework TCP",
             "endpoint": "macOS receiver",
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-            "audioFormat": lastNegotiatedAudioFormat?.description ?? "not negotiated"
+            "audioFormat": "send: \(sendFormat); receive: \(receiveFormat)",
+            "macSendAudioFormat": sendFormat,
+            "macReceiveAudioFormat": receiveFormat
         ]
         if let activeSessionID {
             context["peerSessionID"] = activeSessionID.uuidString
@@ -434,15 +691,50 @@ final class RelayTransport {
 
     private func handleDisconnect(_ connection: NWConnection) {
         guard self.connection === connection else { return }
+        stopMacTestFixture(sendEndMessage: false)
         finishMetricsRun()
         audioReceiver.resetForNewSession()
+        onIncomingAudioStreamState?(false, nil)
+        onMacOutgoingAudioStreamState?(false, nil)
         activeAudioFormat = nil
         lastNegotiatedAudioFormat = nil
         activeAudioStreamRequestID = nil
+        lastMacSendAudioFormat = nil
+        activeMacStreamFormat = nil
+        activeMacStreamRequestID = nil
         peerAudioFormats = []
         self.connection = nil
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0
         self.activeSessionID = nil
+    }
+}
+
+private enum RelayMacTransportError: LocalizedError {
+    case notReadyOrUnsupportedFormat
+    case streamAlreadyActive
+    case negotiationTimedOut
+    case streamCancelled
+    case disconnected
+    case fixtureMissing
+    case peerRejectedFormat(String?)
+
+    var errorDescription: String? {
+        switch self {
+        case .notReadyOrUnsupportedFormat:
+            "RelayMac is not connected to a compatible peer for this format."
+        case .streamAlreadyActive:
+            "A Mac-to-iOS test fixture is already starting or active."
+        case .negotiationTimedOut:
+            "The iPhone did not accept the Mac audio format in time."
+        case .streamCancelled:
+            "The Mac-to-iOS stream was cancelled."
+        case .disconnected:
+            "The peer disconnected before the Mac audio stream started."
+        case .fixtureMissing:
+            "The selected bundled Mac audio fixture is missing."
+        case .peerRejectedFormat(let reason):
+            reason ?? "The iPhone rejected the Mac audio format."
+        }
     }
 }

@@ -13,6 +13,11 @@ struct ContentView: View {
     private let transport: RelayTransport
     @State private var initialTargetPackets = 4
     @State private var adaptationEnabled = true
+    @State private var macToneChannels: UInt16 = 1
+    @State private var isMacToneNegotiating = false
+    @State private var isMacToneActive = false
+    @State private var macToneStatus = "Mac → iPhone test fixture is stopped"
+    @State private var incomingAudioStatus = "iPhone → Mac audio is stopped"
 
     init() {
         self.transport = RelayTransport(audioPlayer: RelayAudioPlayer())
@@ -27,6 +32,32 @@ struct ContentView: View {
                 .bold()
 
             Text("macOS Host")
+
+            Picker("Mac bundled fixture", selection: $macToneChannels) {
+                Text("Mono").tag(UInt16(1))
+                Text("Stereo L/R").tag(UInt16(2))
+            }
+            .pickerStyle(.segmented)
+            .disabled(isMacToneActive || isMacToneNegotiating)
+
+            Button(isMacToneActive ? "Stop Mac → iPhone" : "Send Test Fixture → iPhone") {
+                if isMacToneActive {
+                    transport.stopMacTestFixture()
+                    isMacToneActive = false
+                    macToneStatus = "Mac → iPhone test fixture stopped"
+                } else {
+                    startMacTestFixture()
+                }
+            }
+            .disabled(isMacToneNegotiating)
+
+            Text(macToneStatus)
+                .font(.caption)
+                .multilineTextAlignment(.center)
+
+            Text(incomingAudioStatus)
+                .font(.caption)
+                .multilineTextAlignment(.center)
 
             Picker("Initial buffer target", selection: $initialTargetPackets) {
                 ForEach([2, 4, 6], id: \.self) { packetCount in
@@ -56,7 +87,50 @@ struct ContentView: View {
         .padding()
         .onAppear {
             applyBufferConfiguration()
+            transport.onIncomingAudioStreamState = { isActive, format in
+                DispatchQueue.main.async {
+                    if isActive, let format {
+                        incomingAudioStatus = "iPhone → Mac: \(format.description)"
+                    } else {
+                        incomingAudioStatus = "iPhone → Mac audio is stopped"
+                    }
+                }
+            }
+            transport.onMacOutgoingAudioStreamState = { isActive, format in
+                DispatchQueue.main.async {
+                    isMacToneActive = isActive
+                    if isActive, let format {
+                        macToneStatus = "Mac → iPhone: \(format.description)"
+                    } else if !isMacToneNegotiating {
+                        macToneStatus = "Mac → iPhone test fixture is stopped"
+                    }
+                }
+            }
             transport.startServer()
+        }
+    }
+
+    private func startMacTestFixture() {
+        let format = RelayAudioFormat(
+            sampleRateHz: 48_000,
+            channelCount: macToneChannels,
+            channelLayout: macToneChannels == 1 ? .mono : .stereoLeftRight,
+            framesPerPacket: 480
+        )
+        isMacToneNegotiating = true
+        macToneStatus = "Negotiating Mac → iPhone test fixture…"
+        transport.startMacTestFixture(format: format) { result in
+            DispatchQueue.main.async {
+                isMacToneNegotiating = false
+                switch result {
+                case .success(let negotiatedFormat):
+                    isMacToneActive = true
+                    macToneStatus = "Mac → iPhone: \(negotiatedFormat.description)"
+                case .failure(let error):
+                    isMacToneActive = false
+                    macToneStatus = error.localizedDescription
+                }
+            }
         }
     }
 

@@ -34,6 +34,7 @@ struct ContentView: View {
     @State private var isImportingAudio = false
     @State private var isStreaming = false
     @State private var isNegotiating = false
+    @State private var macAudioStatus = "Mac → iPhone audio is stopped"
     @State private var peerAudioFormats: [RelayAudioFormat]?
     @State private var status = "Connecting to Mac…"
     @State private var selectedFormat = "No source selected"
@@ -50,6 +51,9 @@ struct ContentView: View {
             Text(selectedFormat)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            Text(macAudioStatus)
+                .font(.caption)
 
             Picker("Audio Source", selection: $sourceSelection) {
                 ForEach(AudioSourceSelection.allCases) { source in
@@ -71,8 +75,8 @@ struct ContentView: View {
 
             Button(isStreaming ? "Stop Source" : "Start Source") {
                 if isStreaming {
-                    transport.endAudioStream()
                     audioEngine.stop()
+                    transport.endAudioStream()
                     isStreaming = false
                     status = "Audio source stopped"
                 } else {
@@ -116,6 +120,15 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            transport.onMacAudioStreamState = { isActive, format in
+                DispatchQueue.main.async {
+                    if isActive, let format {
+                        macAudioStatus = "Mac → iPhone: \(format.description)"
+                    } else {
+                        macAudioStatus = "Mac → iPhone audio is stopped"
+                    }
+                }
+            }
             transport.onPeerAudioFormats = { formats in
                 peerAudioFormats = formats
                 guard let formats else {
@@ -136,8 +149,9 @@ struct ContentView: View {
             let snapshot = transport.currentMetricsSnapshot()
             let counters = snapshot.counters
             metricsSummary = "\(counters.sentAudioPackets) audio packets · "
-                + "\(counters.sentAudioPayloadBytes) payload bytes · "
-                + String(format: "%.1f KB/s", snapshot.sentFramedBytesPerSecond / 1_000)
+                + "\(counters.receivedAudioPackets) received · "
+                + "\(counters.playbackBuffer?.underruns ?? 0) playback underruns · "
+                + String(format: "%.1f KB/s sent", snapshot.sentFramedBytesPerSecond / 1_000)
         }
     }
 

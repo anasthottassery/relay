@@ -47,6 +47,8 @@ These figures include the current 10-byte Relay packet header and four-byte TCP 
 
 The stereo fixture is now an end-to-end P5 test. Select **Bundled stereo fixture (5 s)**; the UI should show stereo and the agreed wire format. Verify that left and right outputs remain distinct.
 
+P7 includes the same mono and stereo fixtures in the Mac app for the reverse Mac→iPhone test path. See [P7 — bidirectional audio](../architecture/p7-bidirectional-audio.md) for the independent stream lifecycle and device procedure.
+
 ## What P4 measures and what remains unmeasured
 
 P3 reports provide packet and byte counts, application-level sequence discontinuities, RTT samples, send/decode failures, and Mac audio buffers/frames scheduled. Source reports add source ID, decoded sample rate, channel count, sample representation, file extension where applicable, source frame count, and duration. File paths and audio samples are not written to the report.

@@ -358,7 +358,7 @@ final class RelayCoreTests: XCTestCase {
 
         let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(original))
         XCTAssertEqual(decoded, original)
-        XCTAssertEqual(decoded.protocolVersion, 3)
+        XCTAssertEqual(decoded.protocolVersion, 4)
         XCTAssertEqual(decoded.supportedAudioFormats?.count, 4)
         XCTAssertTrue(decoded.supportedAudioFormats?.allSatisfy(\.isValidForRelayV1) ?? false)
     }
@@ -394,6 +394,41 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertEqual(decoded.protocolVersion, RelayControlMessage.currentProtocolVersion)
         XCTAssertEqual(decoded.kind, .audioStreamEnded)
         XCTAssertEqual(decoded.requestID, requestID)
+    }
+
+    func testOppositeDirectionAudioStreamsKeepSeparateRequestIDs() throws {
+        let iosToMacID = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
+        let macToIOSID = UUID(uuidString: "22222222-2222-4222-8222-222222222222")!
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first)
+        let messages = [
+            RelayControlMessage(
+                kind: .audioFormatOffer,
+                requestID: iosToMacID,
+                deviceName: "RelayIOS",
+                audioFormat: format
+            ),
+            RelayControlMessage(
+                kind: .audioFormatOffer,
+                requestID: macToIOSID,
+                deviceName: "RelayMac",
+                audioFormat: format
+            ),
+            RelayControlMessage(kind: .audioStreamEnded, requestID: iosToMacID),
+            RelayControlMessage(kind: .audioStreamEnded, requestID: macToIOSID),
+        ]
+        let stream = try messages.enumerated().reduce(into: Data()) { data, item in
+            let payload = try RelayControlCodec.encode(item.element)
+            let packet = RelayPacket(type: .control, sequence: UInt32(item.offset), payload: payload)
+            data.append(RelayFramer.frame(RelayPacketCodec.encode(packet)))
+        }
+        let decodedFrames = RelayStreamDecoder().append(stream)
+        let decodedMessages = try decodedFrames.map { frame -> RelayControlMessage in
+            let packet = try XCTUnwrap(RelayPacketCodec.decode(frame))
+            return try RelayControlCodec.decode(packet.payload)
+        }
+
+        XCTAssertEqual(decodedMessages.map(\.requestID), [iosToMacID, macToIOSID, iosToMacID, macToIOSID])
+        XCTAssertEqual(decodedMessages.map(\.kind), [.audioFormatOffer, .audioFormatOffer, .audioStreamEnded, .audioStreamEnded])
     }
 
     func testInvalidAudioFormatDescriptionIsRejected() {
@@ -960,6 +995,13 @@ final class RelayCoreTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let decoded = try decoder.decode(RelayMetricsReport.self, from: legacyData)
         XCTAssertNil(decoded.snapshot.counters.playbackBuffer)
+    }
+
+    func testLegacyAndBidirectionalMetricEndpointsShareDeviceRoles() {
+        XCTAssertEqual(RelayMetricsEndpoint.iosSender.deviceRole, .ios)
+        XCTAssertEqual(RelayMetricsEndpoint.iosEndpoint.deviceRole, .ios)
+        XCTAssertEqual(RelayMetricsEndpoint.macReceiver.deviceRole, .mac)
+        XCTAssertEqual(RelayMetricsEndpoint.macEndpoint.deviceRole, .mac)
     }
 
     private func pcmBytes(_ samples: [Float]) -> Data {

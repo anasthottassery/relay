@@ -3,6 +3,7 @@ import AVFoundation
 final class MicrophoneAudioSource: RelayAudioSource {
     private let audioEngine = AVAudioEngine()
     private var preparedFormat: AVAudioFormat?
+    private var ownsAudioSessionLease = false
 
     let displayName = "Microphone"
 
@@ -18,20 +19,22 @@ final class MicrophoneAudioSource: RelayAudioSource {
 
     func prepare() throws -> AVAudioFormat {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(
-            .playAndRecord,
-            mode: .default,
-            options: [.defaultToSpeaker]
-        )
-        try session.setPreferredIOBufferDuration(0.01)
-        try session.setActive(true)
+        try RelayAudioSessionCoordinator.shared.acquireCapture()
+        ownsAudioSessionLease = true
 
-        let format = audioEngine.inputNode.inputFormat(forBus: 0)
-        preparedFormat = format
-        print("Microphone format:", format)
-        print("Audio session sample rate:", session.sampleRate)
-        print("Audio session I/O buffer duration:", session.ioBufferDuration)
-        return format
+        do {
+            try session.setPreferredIOBufferDuration(0.01)
+            let format = audioEngine.inputNode.inputFormat(forBus: 0)
+            preparedFormat = format
+            print("Microphone format:", format)
+            print("Audio session sample rate:", session.sampleRate)
+            print("Audio session I/O buffer duration:", session.ioBufferDuration)
+            return format
+        } catch {
+            RelayAudioSessionCoordinator.shared.releaseCapture()
+            ownsAudioSessionLease = false
+            throw error
+        }
     }
 
     func start(
@@ -55,6 +58,9 @@ final class MicrophoneAudioSource: RelayAudioSource {
         audioEngine.inputNode.removeTap(onBus: 0)
         audioEngine.stop()
         preparedFormat = nil
-        try? AVAudioSession.sharedInstance().setActive(false)
+        if ownsAudioSessionLease {
+            RelayAudioSessionCoordinator.shared.releaseCapture()
+            ownsAudioSessionLease = false
+        }
     }
 }

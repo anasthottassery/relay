@@ -23,6 +23,11 @@ private func printDelta(_ label: String, baseline: UInt64, current: UInt64) {
     print("\(label): baseline \(baseline), current \(current), delta \(delta)")
 }
 
+private func averageOccupancyFrames(_ playback: RelayPlaybackMetrics?) -> Double? {
+    guard let playback, playback.occupancySamples > 0 else { return nil }
+    return Double(playback.totalOccupancyFrames) / Double(playback.occupancySamples)
+}
+
 guard CommandLine.arguments.count == 3 else {
     fputs("Usage: relay-metrics-compare <baseline.json> <current.json>\n", stderr)
     exit(64)
@@ -32,12 +37,12 @@ do {
     let baseline = try loadReport(at: CommandLine.arguments[1])
     let current = try loadReport(at: CommandLine.arguments[2])
 
-    guard baseline.snapshot.endpoint == current.snapshot.endpoint else {
+    guard baseline.snapshot.endpoint.deviceRole == current.snapshot.endpoint.deviceRole else {
         fputs("Reports must describe the same endpoint role.\n", stderr)
         exit(2)
     }
 
-    print("Relay metrics comparison — \(current.snapshot.endpoint.rawValue)")
+    print("Relay metrics comparison — \(current.snapshot.endpoint.deviceRole.rawValue) device")
     print("Baseline run: \(baseline.snapshot.runID.uuidString)")
     print("Current run:  \(current.snapshot.runID.uuidString)")
     print(String(format: "Duration: baseline %.2f s, current %.2f s",
@@ -55,6 +60,16 @@ do {
     print("Framed send throughput: baseline \(formatRate(baseline.snapshot.sentFramedBytesPerSecond)), current \(formatRate(current.snapshot.sentFramedBytesPerSecond))")
     print("Transport receive throughput: baseline \(formatRate(baseline.snapshot.receivedTransportBytesPerSecond)), current \(formatRate(current.snapshot.receivedTransportBytesPerSecond))")
     print("Average RTT: baseline \(formatMilliseconds(baseline.snapshot.averageRoundTripTimeMilliseconds)), current \(formatMilliseconds(current.snapshot.averageRoundTripTimeMilliseconds))")
+    printDelta(
+        "Sent audio packets",
+        baseline: baseline.snapshot.counters.sentAudioPackets,
+        current: current.snapshot.counters.sentAudioPackets
+    )
+    printDelta(
+        "Received audio packets",
+        baseline: baseline.snapshot.counters.receivedAudioPackets,
+        current: current.snapshot.counters.receivedAudioPackets
+    )
     printDelta("Packet decode failures", baseline: baseline.snapshot.counters.packetDecodeFailures, current: current.snapshot.counters.packetDecodeFailures)
     printDelta("Control decode failures", baseline: baseline.snapshot.counters.controlDecodeFailures, current: current.snapshot.counters.controlDecodeFailures)
     printDelta("Sequence discontinuities", baseline: baseline.snapshot.counters.sequenceDiscontinuities, current: current.snapshot.counters.sequenceDiscontinuities)
@@ -64,6 +79,16 @@ do {
     printDelta("Receive failures", baseline: baseline.snapshot.counters.receiveFailures, current: current.snapshot.counters.receiveFailures)
     printDelta("Send failures", baseline: baseline.snapshot.counters.sendFailures, current: current.snapshot.counters.sendFailures)
     printDelta("RTT timeouts", baseline: baseline.snapshot.counters.roundTripTimeouts, current: current.snapshot.counters.roundTripTimeouts)
+    if let baselinePlayback = baseline.snapshot.counters.playbackBuffer,
+       let currentPlayback = current.snapshot.counters.playbackBuffer {
+        printDelta("Playback underruns", baseline: baselinePlayback.underruns, current: currentPlayback.underruns)
+        printDelta("Playback overflow chunks", baseline: baselinePlayback.overflowChunks, current: currentPlayback.overflowChunks)
+        printDelta("Playback overflow frames", baseline: baselinePlayback.overflowFrames, current: currentPlayback.overflowFrames)
+        print("Playback target frames: baseline \(baselinePlayback.currentTargetFrames), current \(currentPlayback.currentTargetFrames)")
+        print("Playback occupancy sample-average frames: baseline \(averageOccupancyFrames(baselinePlayback).map { String(format: "%.1f", $0) } ?? "n/a"), current \(averageOccupancyFrames(currentPlayback).map { String(format: "%.1f", $0) } ?? "n/a")")
+    } else {
+        print("Playback-buffer comparison: one or both reports have no P6 playback metrics.")
+    }
     print("Note: this tool reports differences; it does not apply unapproved performance thresholds.")
 } catch {
     fputs("Could not compare metrics reports: \(error)\n", stderr)

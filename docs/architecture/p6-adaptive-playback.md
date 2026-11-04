@@ -41,7 +41,7 @@ The pending queue has a maximum of `maximumTargetPackets × framesPerPacket`. Th
 
 ## Metrics
 
-Mac reports the optional `playbackBuffer` group in its P3 JSON metrics:
+Each endpoint reports the optional `playbackBuffer` group for its incoming stream in the P3 JSON metrics:
 
 - current, minimum, maximum, and sample-average occupancy in frames;
 - current target, target increases/decreases, and total adjustments;
@@ -56,4 +56,4 @@ An underrun is counted only when a previously started active stream reaches a re
 
 Core tests exercise bounds, FIFO overflow policy, target growth, target decrease, fixed mode, stream control-message encoding, metrics accounting, and compatibility with metrics reports that predate P6. They do not model audio hardware, TCP delivery timing, subjective interruptions, or device output latency.
 
-The initial defaults remain provisional until the same fixed and adaptive source runs are collected on an iPhone and Mac. See [P6 — buffer evaluation procedure](../testing/p6-buffer-evaluation.md). The P5 success remains intact: iOS-to-Mac audio transmission was previously achieved. P6's new behavior still needs a physical-device run.
+The initial defaults remain provisional until the same fixed and adaptive source runs are collected on an iPhone and Mac. See [P6 — buffer evaluation procedure](../testing/p6-buffer-evaluation.md). P5's iOS-to-Mac audio path was already achieved; P7 now adds the Mac-to-iOS receiver. P6/P7 playback behavior still needs physical-device runs.

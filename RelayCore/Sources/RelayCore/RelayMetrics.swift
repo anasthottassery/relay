@@ -1,8 +1,23 @@
 import Foundation
 
 public enum RelayMetricsEndpoint: String, Codable, Sendable {
+    case iosEndpoint
+    case macEndpoint
+    /// Legacy values retained so existing P3/P6 JSON reports still decode.
     case iosSender
     case macReceiver
+
+    public var deviceRole: RelayMetricsDeviceRole {
+        switch self {
+        case .iosEndpoint, .iosSender: .ios
+        case .macEndpoint, .macReceiver: .mac
+        }
+    }
+}
+
+public enum RelayMetricsDeviceRole: String, Sendable {
+    case ios
+    case mac
 }
 
 /// Playback-buffer measurements are optional so reports written before P6 remain

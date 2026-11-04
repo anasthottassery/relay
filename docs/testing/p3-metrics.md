@@ -20,13 +20,13 @@ P3 adds endpoint-local measurements and a JSON report for each connected session
 | `missingAudioSequences` | Forward sequence numbers inferred to be absent. This is an application-level gap, not a TCP loss count. |
 | `audioBuffersScheduled` / `audioFramesScheduled` | Buffers and PCM frames handed to `AVAudioPlayerNode`. They do not prove those frames reached the output device. |
 | `audioScheduleFailures` | Received audio payloads that RelayAudioPlayer could not convert and schedule. |
-| `playbackBuffer` | Optional P6 group for frame-based occupancy, target changes, arrival intervals, underruns, and audio dropped at the bounded Mac playback queue. It is absent from older reports. Definitions are in [P6 — adaptive playback buffer](../architecture/p6-adaptive-playback.md). |
+| `playbackBuffer` | Optional P6 group for the endpoint's incoming stream: frame-based occupancy, target changes, arrival intervals, underruns, and audio dropped at its bounded playback queue. It is absent from reports written before P6. Definitions are in [P6 — adaptive playback buffer](../architecture/p6-adaptive-playback.md). |
 | `roundTripTime*` | Matched ping/pong samples measured on the initiating endpoint's monotonic clock. Includes framework scheduling and peer processing as well as network time. |
 | `sendFailures`, `receiveFailures`, `connectionFailures` | Failures reported by the respective Network.framework operations. |
 | `durationSeconds` | Monotonic elapsed time since the endpoint marked the connection ready. |
 | `*PerSecond` | Whole-session average: corresponding byte counter divided by `durationSeconds`; not an instantaneous rate. |
 
-The iOS and Mac reports include a shared `peerSessionID` from the Hello Relay request so reports from both sides of one connection can be paired. Each report also records endpoint, app version/build, OS version, transport, and current prototype audio assumptions.
+The iOS and Mac reports include a shared `peerSessionID` from the Hello Relay request so reports from both sides of one connection can be paired. P7 uses `iosEndpoint` and `macEndpoint` roles; legacy `iosSender` and `macReceiver` values remain readable and compare as their matching device roles. Each report also records app version/build, OS version, transport, and the send/receive audio formats when known.
 
 ## Known measurement limits
 
@@ -53,7 +53,7 @@ To compare two saved reports from the same endpoint role, run:
 swift run --package-path RelayCore relay-metrics-compare baseline.json current.json
 ```
 
-The comparison tool rejects reports from different endpoint roles, warns when transport/audio/OS context differs, and prints counter deltas and rates. It intentionally does not decide that a change passes or fails: Relay has no agreed latency or reliability thresholds yet.
+The comparison tool rejects reports from different device roles, warns when transport/audio/OS context differs, and prints counter deltas plus P6 buffer values when present. It intentionally does not decide that a change passes or fails: Relay has no agreed latency or reliability thresholds yet.
 
 ## P3 automated checks
 

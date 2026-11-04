@@ -16,7 +16,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     }
 
     /// Version of the control-message protocol, independent of the packet envelope version.
-    public static let currentProtocolVersion: UInt16 = 3
+    public static let currentProtocolVersion: UInt16 = 4
 
     public let kind: Kind
     public let protocolVersion: UInt16
