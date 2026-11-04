@@ -49,11 +49,24 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
 /// Creating an encoder/decoder per call avoids sharing mutable codec instances across queues.
 public enum RelayControlCodec {
 
+    public static let maximumMessageBytes = 16 * 1024
+
     public static func encode(_ message: RelayControlMessage) throws -> Data {
-        try JSONEncoder().encode(message)
+        let data = try JSONEncoder().encode(message)
+        guard data.count <= maximumMessageBytes else {
+            throw RelayControlCodecError.messageTooLarge
+        }
+        return data
     }
 
     public static func decode(_ data: Data) throws -> RelayControlMessage {
-        try JSONDecoder().decode(RelayControlMessage.self, from: data)
+        guard data.count <= maximumMessageBytes else {
+            throw RelayControlCodecError.messageTooLarge
+        }
+        return try JSONDecoder().decode(RelayControlMessage.self, from: data)
     }
+}
+
+public enum RelayControlCodecError: Error, Equatable {
+    case messageTooLarge
 }

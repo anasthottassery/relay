@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		DAC6656530459FB500215E44 /* RelayCore in Frameworks */ = {isa = PBXBuildFile; productRef = DAC6656430459FB500215E44 /* RelayCore */; };
+		DAC6656630459FB500215E44 /* RelaySecurity in Frameworks */ = {isa = PBXBuildFile; productRef = DAC6656830459FB500215E44 /* RelaySecurity */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -57,6 +58,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DAC6656530459FB500215E44 /* RelayCore in Frameworks */,
+				DAC6656630459FB500215E44 /* RelaySecurity in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -126,6 +128,7 @@
 			name = RelayMac;
 			packageProductDependencies = (
 				DAC6656430459FB500215E44 /* RelayCore */,
+				DAC6656830459FB500215E44 /* RelaySecurity */,
 			);
 			productName = Relay;
 			productReference = DAD849E0302B59E7003F827D /* Relay.app */;
@@ -209,6 +212,9 @@
 			);
 			mainGroup = DAD849D7302B59E7003F827D;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				DAC6656730459FB500215E44 /* XCLocalSwiftPackageReference "../../RelayCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DAD849E1302B59E7003F827D /* Products */;
 			projectDirPath = "";
@@ -614,10 +620,23 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		DAC6656730459FB500215E44 /* XCLocalSwiftPackageReference "../../RelayCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../RelayCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		DAC6656430459FB500215E44 /* RelayCore */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = DAC6656730459FB500215E44 /* XCLocalSwiftPackageReference "../../RelayCore" */;
 			productName = RelayCore;
+		};
+		DAC6656830459FB500215E44 /* RelaySecurity */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DAC6656730459FB500215E44 /* XCLocalSwiftPackageReference "../../RelayCore" */;
+			productName = RelaySecurity;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

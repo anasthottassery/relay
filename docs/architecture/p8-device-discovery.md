@@ -6,7 +6,7 @@ Implementation is present on `feature/relay-v1-roadmap`. Both app targets build.
 
 ## Decision
 
-Relay V1 uses Bonjour over Apple's Network framework to find the Mac host on the local network. The Mac advertises `_relay-audio._tcp` while its TCP listener is active. The iOS app browses for that service and connects to the resolved `NWEndpoint`; it does not construct an IP address from discovery data.
+Relay V1 uses Bonjour over Apple's Network framework to find the Mac host on the local network. The Mac advertises `_relay-audio._tcp` while its TLS-protected TCP listener is active. The iOS app browses for that service and connects to the resolved `NWEndpoint`; it does not construct an IP address from discovery data.
 
 The existing Relay hello exchange remains the session-compatibility check. Discovery means only that a service was advertised. It does not mean the peer is reachable, running a compatible Relay protocol, or ready to stream.
 

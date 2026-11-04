@@ -531,6 +531,37 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertThrowsError(try RelayControlCodec.decode(Data("not-json".utf8)))
     }
 
+    func testUnknownControlKindIsRejected() {
+        let payload = Data(
+            #"{"kind":"unknownCommand","protocolVersion":4,"requestID":"00000000-0000-0000-0000-000000000001"}"#.utf8
+        )
+        XCTAssertThrowsError(try RelayControlCodec.decode(payload))
+    }
+
+    func testOversizedControlMessageIsRejectedBeforeJSONDecoding() {
+        let payload = Data(repeating: 0x20, count: RelayControlCodec.maximumMessageBytes + 1)
+        XCTAssertThrowsError(try RelayControlCodec.decode(payload)) { error in
+            XCTAssertEqual(error as? RelayControlCodecError, .messageTooLarge)
+        }
+    }
+
+    func testControlEncoderRejectsOversizedDeviceName() {
+        let message = RelayControlMessage(
+            kind: .hello,
+            deviceName: String(repeating: "R", count: RelayControlCodec.maximumMessageBytes)
+        )
+        XCTAssertThrowsError(try RelayControlCodec.encode(message)) { error in
+            XCTAssertEqual(error as? RelayControlCodecError, .messageTooLarge)
+        }
+    }
+
+    func testPacketDecoderRejectsTrailingBytesAfterDeclaredPayload() {
+        let packet = RelayPacket(type: .audio, sequence: 7, payload: Data([1, 2]))
+        var encoded = RelayPacketCodec.encode(packet)
+        encoded.append(0xFF)
+        XCTAssertNil(RelayPacketCodec.decode(encoded))
+    }
+
     func testMetricsCollectorKeepsByteBoundariesAndPacketKindsSeparate() {
         let metrics = RelayMetricsCollector(endpoint: .iosSender)
 

@@ -30,7 +30,8 @@ public enum RelayPacketCodec {
     }
 
     public static func decode(_ data: Data) -> RelayPacket? {
-        guard data.count >= headerSize else {
+        guard data.count >= headerSize,
+              data.count <= RelayFramer.maximumFrameSize else {
             return nil
         }
 
@@ -69,7 +70,7 @@ public enum RelayPacketCodec {
         let payloadStart = lengthStart + 4
         let payloadEnd = payloadStart + Int(payloadLength)
 
-        guard data.count >= payloadEnd else {
+        guard data.count == payloadEnd else {
             return nil
         }
 

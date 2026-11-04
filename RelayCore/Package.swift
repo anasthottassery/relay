@@ -11,6 +11,10 @@ let package = Package(
             name: "RelayCore",
             targets: ["RelayCore"]
         ),
+        .library(
+            name: "RelaySecurity",
+            targets: ["RelaySecurity"]
+        ),
         .executable(
             name: "relay-metrics-compare",
             targets: ["RelayMetricsCompare"]
@@ -22,6 +26,13 @@ let package = Package(
         .target(
             name: "RelayCore"
         ),
+        .target(
+            name: "RelaySecurity",
+            dependencies: ["RelayTLSBridge"]
+        ),
+        .target(
+            name: "RelayTLSBridge"
+        ),
         .executableTarget(
             name: "RelayMetricsCompare",
             dependencies: ["RelayCore"]
@@ -29,6 +40,10 @@ let package = Package(
         .testTarget(
             name: "RelayCoreTests",
             dependencies: ["RelayCore"]
+        ),
+        .testTarget(
+            name: "RelaySecurityTests",
+            dependencies: ["RelaySecurity"]
         ),
     ],
     swiftLanguageModes: [.v6]

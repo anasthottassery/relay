@@ -4,7 +4,7 @@
 
 | Decision | Status | V1 contract |
 |---|---|---|
-| Transport connection | **LOCKED** | One bidirectional TCP connection carries control messages and audio packets in both directions. Relay framing keeps each application packet distinct. |
+| Transport connection | **LOCKED** | One TLS 1.2 PSK-protected bidirectional TCP connection carries control messages and audio packets in both directions. Relay framing keeps each application packet distinct. See P9 for the security trade-offs and platform constraint. |
 | Stream ownership | **LOCKED** | iOS→Mac and Mac→iOS have independent negotiated formats, request IDs, sequence numbers, receivers, playback queues, and end-of-stream handling. A change or failure in one direction must not reset the other. |
 | Stream identity | **LOCKED** | The `audioFormatOffer` request ID identifies one stream in the offer's direction. Its matching acceptance/rejection/end message uses the same ID. Audio sequence numbers restart at zero for each direction's stream. |
 | Initial Mac source | **LOCKED** | The Mac sends bundled mono or stereo WAV fixtures, converted to the accepted Float32 interleaved format. System-audio capture is outside this phase. |

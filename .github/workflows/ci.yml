@@ -1,0 +1,23 @@
+name: Relay CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    # Xcode 27 provides the Swift 6.3 toolchain required by RelayCore/Package.swift.
+    runs-on: xcode-27
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run package tests and build both apps
+        run: bash scripts/validate.sh

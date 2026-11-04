@@ -21,6 +21,7 @@ struct ContentView: View {
     @State private var serverStatus = "Starting Relay listener…"
     @State private var peerStatus = "No iPhone connected"
     @State private var isPeerConnected = false
+    @State private var pairingCode = "Generating secure pairing code…"
 
     init() {
         self.transport = RelayTransport(audioPlayer: RelayAudioPlayer())
@@ -35,6 +36,19 @@ struct ContentView: View {
                 .bold()
 
             Text("macOS Host")
+
+            Text("Pairing code · enter this on your trusted iPhone")
+                .font(.caption)
+                .multilineTextAlignment(.center)
+
+            Text(pairingCode)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .multilineTextAlignment(.center)
+
+            Button("Rotate Pairing Code") {
+                transport.rotatePairingCode()
+            }
 
             Text(serverStatus)
                 .font(.caption)
@@ -113,6 +127,11 @@ struct ContentView: View {
                     peerStatus = message
                     isPeerConnected = message.hasPrefix("iPhone connected")
                         || message.hasPrefix("Connected to")
+                }
+            }
+            transport.onPairingCode = { code in
+                DispatchQueue.main.async {
+                    pairingCode = code ?? "Could not create a pairing code"
                 }
             }
             transport.onIncomingAudioStreamState = { isActive, format in

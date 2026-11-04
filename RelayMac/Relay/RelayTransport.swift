@@ -1,10 +1,12 @@
 import Foundation
 import Network
 import RelayCore
+import RelaySecurity
 
 final class RelayTransport {
 
     private var listener: NWListener?
+    private var listenerAwaitingRotation: NWListener?
     private var connection: NWConnection?
     private var streamDecoder = RelayStreamDecoder()
     private var nextControlSequence: UInt32 = 0
@@ -27,11 +29,14 @@ final class RelayTransport {
     private var metricsRunActive = false
     private var pingTimer: DispatchSourceTimer?
     private var pendingPings: [UUID: UInt64] = [:]
+    private var secureHandshakeTimeout: DispatchWorkItem?
+    private var restartAfterListenerCancellation = false
 
     var onIncomingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
     var onMacOutgoingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
     var onServerStatus: ((String) -> Void)?
     var onConnectionStatus: ((String) -> Void)?
+    var onPairingCode: ((String?) -> Void)?
 
     init(audioPlayer: RelayAudioPlayer) {
         let metrics = RelayMetricsCollector(endpoint: .macEndpoint)
@@ -58,6 +63,28 @@ final class RelayTransport {
         guard let connection else { return }
         handleDisconnect(connection)
         connection.cancel()
+    }
+
+    func rotatePairingCode() {
+        do {
+            try RelayPairingSecretStore.delete(for: .macHost)
+        } catch {
+            onServerStatus?("Could not rotate the Relay pairing secret: \(error.localizedDescription)")
+            return
+        }
+
+        guard let listener else {
+            startServer()
+            return
+        }
+        if let connection {
+            handleDisconnect(connection)
+            connection.cancel()
+        }
+        self.listener = nil
+        listenerAwaitingRotation = listener
+        restartAfterListenerCancellation = true
+        listener.cancel()
     }
 
     func startMacTestFixture(
@@ -204,42 +231,69 @@ final class RelayTransport {
     }
 
     func startServer() {
+        guard listener == nil else { return }
         do {
-            let listener = try NWListener(using: .tcp, on: 5001)
+            let pairingSecret = try RelayPairingSecretStore.loadOrCreateHostSecret()
+            onPairingCode?(RelayPairingSecretStore.pairingCode(for: pairingSecret))
+            let parameters = try RelayTLSParameters.make(preSharedKey: pairingSecret)
+            let listener = try NWListener(using: parameters, on: 5001)
             listener.service = NWListener.Service(
                 name: "RelayMac",
                 type: "_relay-audio._tcp"
             )
 
-            listener.stateUpdateHandler = { [weak self] state in
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let self, let listener else { return }
+                if self.listener !== listener {
+                    guard case .cancelled = state,
+                          self.restartAfterListenerCancellation else { return }
+                }
                 print("Listener state:", state)
                 switch state {
                 case .ready:
-                    self?.onServerStatus?("RelayMac is listening for nearby iPhones")
+                    self.onServerStatus?("RelayMac is listening for nearby iPhones")
                 case .waiting(let error):
-                    self?.onServerStatus?("Waiting for network: \(error.localizedDescription)")
+                    self.onServerStatus?("Waiting for network: \(error.localizedDescription)")
                 case .failed(let error):
-                    self?.onServerStatus?("Relay listener failed: \(error.localizedDescription)")
+                    self.onServerStatus?("Relay listener failed: \(error.localizedDescription)")
                 case .cancelled:
-                    self?.onServerStatus?("Relay listener stopped")
+                    self.onServerStatus?("Relay listener stopped")
+                    if self.restartAfterListenerCancellation {
+                        self.restartAfterListenerCancellation = false
+                        self.listenerAwaitingRotation = nil
+                        self.startServer()
+                    }
                 default:
                     break
                 }
             }
 
-            listener.serviceRegistrationUpdateHandler = { [weak self] change in
+            listener.serviceRegistrationUpdateHandler = { [weak self, weak listener] change in
+                guard let self, let listener, self.listener === listener else { return }
                 switch change {
                 case .add(let endpoint):
-                    self?.onServerStatus?("Available as RelayMac · \(endpoint.debugDescription)")
+                    self.onServerStatus?("Available as RelayMac · \(endpoint.debugDescription)")
                 case .remove:
-                    self?.onServerStatus?("RelayMac is not currently discoverable")
+                    self.onServerStatus?("RelayMac is not currently discoverable")
                 @unknown default:
-                    self?.onServerStatus?("RelayMac service availability changed")
+                    self.onServerStatus?("RelayMac service availability changed")
                 }
             }
 
             listener.newConnectionHandler = { [weak self] newConnection in
-                guard let self else { return }
+                guard let self else {
+                    newConnection.cancel()
+                    return
+                }
+
+                // Do not let an unauthenticated inbound socket replace an active
+                // or handshaking peer. The current connection's timeout releases
+                // the slot if TLS pairing never completes.
+                guard self.connection == nil else {
+                    print("Rejected additional peer while Relay is connected or authenticating")
+                    newConnection.cancel()
+                    return
+                }
 
                 print("New connection received")
                 self.onConnectionStatus?("iPhone connected · validating Relay session…")
@@ -250,6 +304,7 @@ final class RelayTransport {
                 self.finishMetricsRun()
                 self.connection?.cancel()
                 self.connection = newConnection
+                self.startSecureHandshakeTimeout(for: newConnection)
                 self.streamDecoder = RelayStreamDecoder()
                 self.nextControlSequence = 0
                 self.activeSessionID = nil
@@ -275,9 +330,11 @@ final class RelayTransport {
 
                     switch state {
                     case .ready:
+                        self.cancelSecureHandshakeTimeout()
                         self.metrics.beginRun()
                         self.metricsRunActive = true
                         self.startPingTimer(for: newConnection)
+                        self.receiveData(from: newConnection)
                     case .failed(let error):
                         if !self.metricsRunActive {
                             self.metrics.beginRun()
@@ -294,11 +351,10 @@ final class RelayTransport {
                 }
 
                 newConnection.start(queue: .main)
-                self.receiveData(from: newConnection)
             }
 
-            listener.start(queue: .main)
             self.listener = listener
+            listener.start(queue: .main)
         } catch {
             print("Failed to start listener:", error)
             onServerStatus?("Could not start Relay listener: \(error.localizedDescription)")
@@ -633,6 +689,30 @@ final class RelayTransport {
         timer.resume()
     }
 
+    private func startSecureHandshakeTimeout(for connection: NWConnection) {
+        cancelSecureHandshakeTimeout()
+        let timeout = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection, self.connection === connection else { return }
+            if !self.metricsRunActive {
+                self.metrics.beginRun()
+                self.metricsRunActive = true
+            }
+            self.metrics.recordConnectionFailure()
+            self.handleDisconnect(
+                connection,
+                status: "Secure connection timed out. Check the iPhone pairing code."
+            )
+            connection.cancel()
+        }
+        secureHandshakeTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+    }
+
+    private func cancelSecureHandshakeTimeout() {
+        secureHandshakeTimeout?.cancel()
+        secureHandshakeTimeout = nil
+    }
+
     private func sendPing(over connection: NWConnection) {
         let now = DispatchTime.now().uptimeNanoseconds
         let timeout: UInt64 = 5_000_000_000
@@ -675,8 +755,8 @@ final class RelayTransport {
         let sendFormat = lastMacSendAudioFormat?.description ?? "not negotiated"
         let receiveFormat = lastNegotiatedAudioFormat?.description ?? "not negotiated"
         var context = [
-            "transport": "Network.framework TCP",
-            "endpoint": "macOS receiver",
+            "transport": "Network.framework TLS 1.2 PSK over TCP",
+            "endpoint": "macOS peer",
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
@@ -727,8 +807,12 @@ final class RelayTransport {
         }
     }
 
-    private func handleDisconnect(_ connection: NWConnection) {
+    private func handleDisconnect(
+        _ connection: NWConnection,
+        status: String = "Disconnected from iPhone"
+    ) {
         guard self.connection === connection else { return }
+        cancelSecureHandshakeTimeout()
         stopMacTestFixture(sendEndMessage: false)
         finishMetricsRun()
         audioReceiver.resetForNewSession()
@@ -745,7 +829,7 @@ final class RelayTransport {
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0
         self.activeSessionID = nil
-        onConnectionStatus?("Disconnected from iPhone")
+        onConnectionStatus?(status)
     }
 }
 

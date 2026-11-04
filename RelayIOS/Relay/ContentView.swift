@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import Combine
 import AVFoundation
 import RelayCore
+import RelaySecurity
 
 private enum AudioSourceSelection: String, CaseIterable, Identifiable {
     case microphone
@@ -35,6 +36,9 @@ struct ContentView: View {
     @State private var connectionStatus = "Disconnected"
     @State private var isBrowsing = false
     @State private var isConnecting = false
+    @State private var pairingCodeInput = ""
+    @State private var isPaired = false
+    @State private var pairingStatus = "Pairing is not configured"
     @State private var sourceSelection: AudioSourceSelection = .microphone
     @State private var selectedAudioURL: URL?
     @State private var isImportingAudio = false
@@ -42,7 +46,7 @@ struct ContentView: View {
     @State private var isNegotiating = false
     @State private var macAudioStatus = "Mac → iPhone audio is stopped"
     @State private var peerAudioFormats: [RelayAudioFormat]?
-    @State private var status = "Connecting to Mac…"
+    @State private var status = "Choose a nearby RelayMac"
     @State private var selectedFormat = "No source selected"
     @State private var metricsSummary = "Waiting for connection metrics"
 
@@ -53,6 +57,34 @@ struct ContentView: View {
                 .bold()
 
             Text("Repeatable Audio Test")
+
+            Text(pairingStatus)
+                .font(.caption)
+                .multilineTextAlignment(.center)
+
+            if isPaired {
+                Button("Forget RelayMac Pairing") {
+                    transport.disconnect()
+                    do {
+                        try RelayPairingSecretStore.delete(for: .iosPeer)
+                        isPaired = false
+                        pairingStatus = "Pairing removed · enter the current code from RelayMac"
+                    } catch {
+                        pairingStatus = "Could not remove the pairing: \(error.localizedDescription)"
+                    }
+                }
+                .disabled(isConnecting || peerAudioFormats != nil)
+            } else {
+                SecureField("Pairing code from RelayMac", text: $pairingCodeInput)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+
+                Button("Save Pairing Code") {
+                    savePairingCode()
+                }
+                .disabled(pairingCodeInput.isEmpty)
+            }
 
             HStack {
                 Button(isBrowsing ? "Stop Discovery" : "Find Relay Mac") {
@@ -82,7 +114,7 @@ struct ContentView: View {
                     Button("Connect to \(peer.name)") {
                         transport.connect(to: peer.endpoint)
                     }
-                    .disabled(isConnecting || peerAudioFormats != nil)
+                    .disabled(!isPaired || isConnecting || peerAudioFormats != nil)
                 }
             }
 
@@ -168,6 +200,14 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            do {
+                isPaired = try RelayPairingSecretStore.load(for: .iosPeer) != nil
+                pairingStatus = isPaired
+                    ? "This iPhone has a secure Relay pairing"
+                    : "Enter the current pairing code shown on RelayMac"
+            } catch {
+                pairingStatus = "Could not read pairing from Keychain: \(error.localizedDescription)"
+            }
             peerBrowser.onState = { message, isActive in
                 discoveryStatus = message
                 isBrowsing = isActive
@@ -337,6 +377,21 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func savePairingCode() {
+        guard let secret = RelayPairingSecretStore.parsePairingCode(pairingCodeInput) else {
+            pairingStatus = "Enter all 64 hexadecimal characters from RelayMac"
+            return
+        }
+        do {
+            try RelayPairingSecretStore.store(secret, for: .iosPeer)
+            isPaired = true
+            pairingCodeInput = ""
+            pairingStatus = "Secure pairing code stored in this iPhone's Keychain"
+        } catch {
+            pairingStatus = "Could not save pairing in Keychain: \(error.localizedDescription)"
         }
     }
 }

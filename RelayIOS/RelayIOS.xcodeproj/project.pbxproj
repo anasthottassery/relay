@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		DA18C6A73043F8B6004DC145 /* RelayCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA18C6A63043F8B6004DC145 /* RelayCore */; };
+		DA18C6AB3043F8B6004DC145 /* RelaySecurity in Frameworks */ = {isa = PBXBuildFile; productRef = DA18C6AA3043F8B6004DC145 /* RelaySecurity */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +71,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DA18C6A73043F8B6004DC145 /* RelayCore in Frameworks */,
+				DA18C6AB3043F8B6004DC145 /* RelaySecurity in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -139,6 +141,7 @@
 			name = RelayIOS;
 			packageProductDependencies = (
 				DA18C6A63043F8B6004DC145 /* RelayCore */,
+				DA18C6AA3043F8B6004DC145 /* RelaySecurity */,
 			);
 			productName = Relay;
 			productReference = DAD84A13302B5A57003F827D /* Relay.app */;
@@ -629,6 +632,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = DA8E13C53043F69900C86E22 /* XCLocalSwiftPackageReference "../../RelayCore" */;
 			productName = RelayCore;
+		};
+		DA18C6AA3043F8B6004DC145 /* RelaySecurity */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA8E13C53043F69900C86E22 /* XCLocalSwiftPackageReference "../../RelayCore" */;
+			productName = RelaySecurity;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

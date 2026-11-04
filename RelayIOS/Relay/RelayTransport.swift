@@ -8,6 +8,7 @@
 import Foundation
 import Network
 import RelayCore
+import RelaySecurity
 
 final class RelayTransport {
 
@@ -32,6 +33,7 @@ final class RelayTransport {
     private var metricsContext: [String: String] = [:]
     private var pingTimer: DispatchSourceTimer?
     private var pendingPings: [UUID: UInt64] = [:]
+    private var secureHandshakeTimeout: DispatchWorkItem?
 
     var onPeerAudioFormats: (([RelayAudioFormat]?) -> Void)?
     var onMacAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
@@ -57,6 +59,26 @@ final class RelayTransport {
 
     func connect(to endpoint: NWEndpoint) {
         onConnectionStatus?("Connecting to RelayMac…")
+
+        let pairingSecret: Data
+        do {
+            guard let savedSecret = try RelayPairingSecretStore.load(for: .iosPeer) else {
+                onConnectionStatus?("Pair with RelayMac before connecting")
+                return
+            }
+            pairingSecret = savedSecret
+        } catch {
+            onConnectionStatus?("Could not load the Relay pairing secret: \(error.localizedDescription)")
+            return
+        }
+
+        let parameters: NWParameters
+        do {
+            parameters = try RelayTLSParameters.make(preSharedKey: pairingSecret)
+        } catch {
+            onConnectionStatus?("Could not configure secure Relay transport: \(error.localizedDescription)")
+            return
+        }
 
         finishMetricsRun()
         if let requestID = pendingAudioFormatRequestID {
@@ -86,9 +108,10 @@ final class RelayTransport {
         pendingPings.removeAll()
         metricsContext = [:]
 
-        let connection = NWConnection(to: endpoint, using: .tcp)
+        let connection = NWConnection(to: endpoint, using: parameters)
 
         self.connection = connection
+        startSecureHandshakeTimeout(for: connection)
 
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             guard let self, let connection, self.connection === connection else {
@@ -99,11 +122,13 @@ final class RelayTransport {
 
             switch state {
             case .ready:
+                self.cancelSecureHandshakeTimeout()
                 self.onConnectionStatus?("Transport connected · validating Relay session…")
                 self.metrics.beginRun()
                 self.metricsRunActive = true
                 self.sendHello()
                 self.startPingTimer(for: connection)
+                self.receiveData(from: connection)
             case .waiting(let error):
                 self.onConnectionStatus?("Waiting for network: \(error.localizedDescription)")
             case .failed(let error):
@@ -125,7 +150,6 @@ final class RelayTransport {
         }
 
         connection.start(queue: .main)
-        receiveData(from: connection)
     }
 
     /// Encodes a typed Relay packet, adds the TCP stream frame, and sends it.
@@ -494,6 +518,30 @@ final class RelayTransport {
         timer.resume()
     }
 
+    private func startSecureHandshakeTimeout(for connection: NWConnection) {
+        cancelSecureHandshakeTimeout()
+        let timeout = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection, self.connection === connection else { return }
+            if !self.metricsRunActive {
+                self.metrics.beginRun()
+                self.metricsRunActive = true
+            }
+            self.metrics.recordConnectionFailure()
+            self.handleDisconnect(
+                connection,
+                status: "Secure connection timed out. Check the pairing code and Mac availability."
+            )
+            connection.cancel()
+        }
+        secureHandshakeTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+    }
+
+    private func cancelSecureHandshakeTimeout() {
+        secureHandshakeTimeout?.cancel()
+        secureHandshakeTimeout = nil
+    }
+
     private func sendPing() {
         let now = DispatchTime.now().uptimeNanoseconds
         let timeout: UInt64 = 5_000_000_000
@@ -528,8 +576,8 @@ final class RelayTransport {
 
     private func writeMetricsReport() -> URL? {
         var context = [
-            "transport": "Network.framework TCP",
-            "endpoint": "iOS sender",
+            "transport": "Network.framework TLS 1.2 PSK over TCP",
+            "endpoint": "iOS peer",
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
@@ -569,6 +617,7 @@ final class RelayTransport {
 
     private func handleDisconnect(_ connection: NWConnection, status: String = "Disconnected") {
         guard self.connection === connection else { return }
+        cancelSecureHandshakeTimeout()
         finishMetricsRun()
         audioReceiver.resetForNewSession()
         self.connection = nil
