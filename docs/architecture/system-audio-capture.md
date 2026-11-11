@@ -13,6 +13,12 @@ then a private aggregate with that tap as input. No screen stream is created.
 `NSAudioCaptureUsageDescription` explains system-audio access. This is an input
 capture graph, not a virtual output driver exposed in Audio MIDI Setup.
 
+The Mac target enables Audio Input resource access in Debug and Release so its
+signed hardened/sandboxed binary declares the audio-input entitlement. This is
+an app capability, not a bypass of the user's System Audio Recording consent.
+Inspect the signed app with `codesign -d --entitlements :- <app-path>` after
+building; a plist usage message alone is not a capability declaration.
+
 The HAL callback copies into 16 preallocated slots of up to 4096 frames. A single
 producer and a single consumer use acquire/release atomic indices to transfer
 ownership. Overflow fails explicitly. Conversion and packet creation run on a
