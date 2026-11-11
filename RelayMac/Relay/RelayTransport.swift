@@ -50,6 +50,7 @@ final class RelayTransport {
     var onServerStatus: ((String) -> Void)?
     var onConnectionStatus: ((String) -> Void)?
     var onPairingCode: ((String?) -> Void)?
+    var onPeerReady: ((Bool) -> Void)?
 
     init(audioPlayer: RelayAudioPlayer) {
         let metrics = RelayMetricsCollector(endpoint: .macEndpoint)
@@ -528,6 +529,7 @@ final class RelayTransport {
         switch message.kind {
         case .hello:
             activeSessionID = message.requestID
+            onPeerReady?(true)
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")
             onConnectionStatus?("Connected to \(message.deviceName ?? "Relay iPhone")")
@@ -898,6 +900,7 @@ final class RelayTransport {
         self.nextControlSequence = 0
         self.activeSessionID = nil
         onConnectionStatus?(status)
+        onPeerReady?(false)
     }
 }
 

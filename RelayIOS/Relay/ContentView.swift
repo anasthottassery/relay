@@ -49,14 +49,27 @@ struct ContentView: View {
     @State private var status = "Choose a nearby RelayMac"
     @State private var selectedFormat = "No source selected"
     @State private var metricsSummary = "Waiting for connection metrics"
+    @State private var isReceiving = false
+    @State private var reportURL: URL?
+    @State private var configured = false
 
     var body: some View {
-        VStack(spacing: 16) {
+        ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
             Text("Relay")
                 .font(.largeTitle)
                 .bold()
 
-            Text("Repeatable Audio Test")
+            Label("Listen to your Mac", systemImage: "hifispeaker.fill").font(.title2.bold())
+            Text("Connect on the same Wi-Fi, then choose Share Mac Audio on your Mac.").foregroundStyle(.secondary)
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(isReceiving ? "Receiving Mac audio" : peerAudioFormats != nil ? "Ready to listen" : "Waiting for your Mac",
+                          systemImage: isReceiving ? "waveform" : "iphone").font(.headline)
+                    Text(isReceiving ? "Use your iPhone volume buttons to adjust listening volume." : "Audio starts here when your Mac begins sharing.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            }
 
             Text(pairingStatus)
                 .font(.caption)
@@ -128,6 +141,7 @@ struct ContentView: View {
                 }
             }
 
+            DisclosureGroup("Developer audio sources") {
             Text(selectedFormat)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -169,13 +183,17 @@ struct ContentView: View {
                     || (!isStreaming && sourceSelection == .audioFile && selectedAudioURL == nil)
             )
 
+            }
+            DisclosureGroup("Diagnostics") {
             Button("Save Metrics Report") {
-                guard transport.exportMetricsReport() != nil else {
+                guard let url = transport.exportMetricsReport() else {
                     status = "Connect to a Mac before saving a metrics report"
                     return
                 }
-                status = "Metrics report saved; see the app log for its path"
+                reportURL = url
+                status = "Metrics report ready to share"
             }
+            if let reportURL { ShareLink("Share Metrics Report", item: reportURL) }
 
             Text(status)
                 .font(.footnote)
@@ -184,8 +202,10 @@ struct ContentView: View {
             Text(metricsSummary)
                 .font(.caption.monospacedDigit())
                 .multilineTextAlignment(.center)
+            }
         }
         .padding()
+        }
         .fileImporter(
             isPresented: $isImportingAudio,
             allowedContentTypes: [.audio],
@@ -200,6 +220,11 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            guard !configured else {
+                if peerAudioFormats == nil { peerBrowser.startBrowsing() }
+                return
+            }
+            configured = true
             do {
                 isPaired = try RelayPairingSecretStore.load(for: .iosPeer) != nil
                 pairingStatus = isPaired
@@ -223,6 +248,7 @@ struct ContentView: View {
             }
             transport.onMacAudioStreamState = { isActive, format in
                 DispatchQueue.main.async {
+                    isReceiving = isActive
                     if isActive, let format {
                         macAudioStatus = "Mac → iPhone: \(format.description)"
                     } else {
@@ -242,12 +268,30 @@ struct ContentView: View {
                 }
                 status = formats.isEmpty
                     ? "Connected, but Mac advertised no supported audio formats"
-                    : "Connected to Mac · choose a source to negotiate its format"
+                    : "Connected · choose Share Mac Audio on your Mac"
             }
             peerBrowser.startBrowsing()
         }
         .onDisappear {
             peerBrowser.stopBrowsing()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
+            guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+            audioEngine.stop()
+            transport.disconnect()
+            isStreaming = false
+            isReceiving = false
+            connectionStatus = "Listening interrupted. Reconnect after your call or other audio session ends."
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
+            guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+            audioEngine.stop()
+            transport.disconnect()
+            isStreaming = false
+            isReceiving = false
+            connectionStatus = "Audio device disconnected. Reconnect when you are ready to listen."
         }
         .onReceive(metricsTicker) { _ in
             let snapshot = transport.currentMetricsSnapshot()

@@ -44,9 +44,6 @@ final class RelayAudioSessionCoordinator {
             try session.setActive(true)
         }
         updateCount()
-        if captureLeaseCount == 0, playbackLeaseCount > 0 {
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        }
     }
 
     private func release(updateCount: () -> Void) {
@@ -54,6 +51,9 @@ final class RelayAudioSessionCoordinator {
         defer { lock.unlock() }
 
         updateCount()
+        if captureLeaseCount == 0, playbackLeaseCount > 0 {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        }
         guard captureLeaseCount + playbackLeaseCount == 0 else { return }
         try? AVAudioSession.sharedInstance().setActive(
             false,

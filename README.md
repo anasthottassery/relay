@@ -1,20 +1,20 @@
 # Relay
 
-Relay streams audio between an iPhone and a Mac on the same local network. It is a native Swift project with a shared protocol package and separate platform audio pipelines.
+Relay lets you listen to permitted Mac system audio on an iPhone on the same local network. It is a native Swift project with a shared protocol package and separate platform audio pipelines.
 
 The first iPhone-to-Mac audio proof of concept was completed before this V1 roadmap work. The current branch preserves that working direction and adds repeatable testing, format negotiation, buffering, reverse-direction audio, discovery, and authenticated transport.
 
 ## V1 scope
 
 - **iOS source:** microphone, bundled mono/stereo fixtures, generated tone, or a user-selected audio file.
-- **Mac source:** bundled mono or stereo fixture sent to the iPhone for testing.
+- **Primary Mac source:** live system audio through ScreenCaptureKit, converted to 48 kHz stereo PCM. Bundled fixtures remain available in the source code for diagnostics.
 - **Audio formats:** Float32 little-endian interleaved PCM; 44.1 kHz or 48 kHz; mono or stereo.
 - **Transport:** Bonjour discovery followed by TLS 1.2 PSK with a 256-bit key over TCP. Network.framework's PSK API does not support TLS 1.3.
 - **Session:** Hello/ack protocol validation and negotiated stream formats.
 - **Playback:** bounded fixed or adaptive buffers, with independent state and metrics for both directions.
 - **Peer count:** one Mac host and one active iPhone peer at a time.
 
-V1 does not capture unrestricted audio from other iOS apps, capture Mac system audio, run as an always-on background service, or connect devices over the internet. Simultaneous speaker-to-microphone operation has no echo cancellation.
+This branch is a development candidate, not a certified production release. It does not register a virtual macOS sound device, capture protected content, run an always-on Mac service, or connect over the internet. ScreenCaptureKit mirrors audio; Mac local output and movie lip-sync require device evaluation. Simultaneous diagnostic speaker-to-microphone operation has no echo cancellation.
 
 ## Requirements
 
@@ -36,15 +36,20 @@ The validation script runs the Swift package tests and builds both app schemes w
 
 ## Pair and connect
 
-1. Launch RelayMac. It creates a random pairing secret in the Mac Keychain and displays a grouped 64-character code.
+1. Launch RelayMac and expand **Pair an iPhone**. Copy the pairing code stored in the Mac Keychain.
 2. Enter that code in RelayIOS and save it. The iPhone stores the same secret in its Keychain.
 3. Use **Find Relay Mac**, select the Mac, and confirm the Relay hello exchange completes.
-4. Start either audio direction. Run both together to check full-duplex behavior.
-5. Use **Rotate Pairing Code** on the Mac to revoke the shared key. Enter the new code on the iPhone before reconnecting.
+4. Select **Share Mac Audio** on the Mac and grant macOS capture permission. Play a music file or video. Adjust listening volume on the iPhone. Use **Stop Sharing** to end capture.
+5. Use **Reset Pairing** on the Mac to revoke the shared key. Enter the new code on the iPhone before reconnecting.
 
 The pairing code is a secret. Share it only with the device being paired. Relay does not accept plaintext connections.
 
 ## Architecture and test docs
+
+- [Corrected product contract and learning sequence](docs/architecture/mac-to-iphone-product.md)
+- [System audio capture and concurrency](docs/architecture/system-audio-capture.md)
+- [Listening interface and lifecycle](docs/architecture/listening-experience.md)
+- [Playback session checks](docs/testing/listening-playback.md)
 
 - [P5 audio format and negotiation](docs/architecture/p5-audio-format.md)
 - [P6 adaptive playback](docs/architecture/p6-adaptive-playback.md)
@@ -61,6 +66,6 @@ The pairing code is a secret. Share it only with the device being paired. Relay 
 - `RelayCore` — platform-independent packets, framing, PCM format, buffering, and metrics.
 - `RelaySecurity` — pairing-code validation, Keychain storage, and TLS parameter construction.
 - `RelayIOS` — iOS capture, playback, peer discovery, and session UI.
-- `RelayMac` — Bonjour host, file-based test source, playback, and session UI.
+- `RelayMac` — Bonjour host, system audio capture, diagnostic file source, playback, and session UI.
 
 The app protocol version is independent of the packet-envelope version. V1 currently requires control protocol version 4 and a matching TLS pairing secret on both peers.
