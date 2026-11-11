@@ -8,7 +8,8 @@ import RelayCore
 nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     private let worker = DispatchQueue(label: "relay.mac.tap-conversion", qos: .userInitiated)
     private let stopped = Atomic<Bool>(false)
-    private let overflowed = Atomic<Bool>(false)
+    // HAL publishes a small code; the worker constructs the error off the callback.
+    private let captureFailure = Atomic<Int>(0)
     private let written = Atomic<Int>(0)
     private let read = Atomic<Int>(0)
     private let handoff = DispatchSemaphore(value: 1)
@@ -104,35 +105,27 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
         guard !stopped.load(ordering: .relaxed) else { return }
         let writeIndex = written.load(ordering: .relaxed)
         guard writeIndex &- read.load(ordering: .acquiring) < slotCount else {
-            overflowed.store(true, ordering: .releasing); return
+            captureFailure.store(1, ordering: .releasing); return
         }
         let slot = slots[writeIndex % slotCount]
-        // Swift exposes the variable-length ABL collection through this wrapper;
-        // the input list is borrowed and is only read here.
-        let source = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
-        let destination = UnsafeMutableAudioBufferListPointer(slot.mutableAudioBufferList)
-        let bytesPerFrame = Int(slot.format.streamDescription.pointee.mBytesPerFrame)
-        guard bytesPerFrame > 0, source.count == destination.count,
-              let first = source.first, first.mDataByteSize > 0 else { return }
-        let frameCount = Int(first.mDataByteSize) / bytesPerFrame
-        guard frameCount > 0, frameCount <= Int(slotCapacity) else {
-            overflowed.store(true, ordering: .releasing); return
+        switch RelayCaptureBufferCopier.copy(input, to: slot) {
+        case .copied: written.store(writeIndex &+ 1, ordering: .releasing)
+        case .empty: return
+        case .formatMismatch: captureFailure.store(2, ordering: .releasing)
+        case .tooLarge: captureFailure.store(3, ordering: .releasing)
         }
-        slot.frameLength = AVAudioFrameCount(frameCount)
-        for index in source.indices {
-            guard let from = source[index].mData, let to = destination[index].mData,
-                  source[index].mDataByteSize == destination[index].mDataByteSize else {
-                overflowed.store(true, ordering: .releasing); return
-            }
-            memcpy(to, from, Int(source[index].mDataByteSize))
-        }
-        written.store(writeIndex &+ 1, ordering: .releasing)
     }
 
     private func drain() {
         guard !stopped.load(ordering: .acquiring) else { return }
-        if overflowed.load(ordering: .acquiring) {
-            fail("Audio capture fell behind or changed format. Stop sharing and retry."); return
+        switch captureFailure.load(ordering: .acquiring) {
+        case 1:
+            fail("Audio capture queue filled before conversion could keep up. Stop sharing and retry."); return
+        case 2:
+            fail("Captured audio buffers do not match the tap format. Stop sharing and retry."); return
+        case 3:
+            fail("The Mac supplied more than 4096 audio frames in one callback. Stop sharing and retry."); return
+        default: break
         }
         guard let converter, let output else { return }
         var index = read.load(ordering: .relaxed)
