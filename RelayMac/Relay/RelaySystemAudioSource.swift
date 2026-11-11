@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import Synchronization
+import OSLog
 import RelayCore
 
 /// HAL callback: bounded copies into a preallocated SPSC ring only. Worker:
@@ -27,6 +28,7 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     @MainActor private var deviceStarted = false
     private let onPackets: @MainActor @Sendable ([RelayPacket]) -> Void
     private let onFailure: @MainActor @Sendable (String) -> Void
+    private let logger = Logger(subsystem: "mdat.Relay", category: "Capture")
 
     init(onPackets: @escaping @MainActor @Sendable ([RelayPacket]) -> Void,
          onFailure: @escaping @MainActor @Sendable (String) -> Void) {
@@ -96,6 +98,7 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             timer.resume()
             try check(AudioDeviceStart(deviceID, ioProc), "Start system audio capture")
             deviceStarted = true
+            logger.info("System audio tap started at \(format.sampleRate) Hz, \(format.channelCount) channels")
         } catch {
             stop()
             throw error
@@ -130,6 +133,11 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
         default: break
         }
         guard let converter, let output else { return }
+        // If MainActor is still handling the previous batch, leave captured data
+        // in the bounded ring. A busy handoff is backpressure, not a failure.
+        guard handoff.wait(timeout: .now()) == .success else { return }
+        var handedOff = false
+        defer { if !handedOff { handoff.signal() } }
         var index = read.load(ordering: .relaxed)
         let available = written.load(ordering: .acquiring)
         var packets: [RelayPacket] = []
@@ -152,10 +160,8 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             }
         }
         guard !packets.isEmpty else { return }
-        guard handoff.wait(timeout: .now()) == .success else {
-            fail("Relay's sender cannot keep up with live audio. Retry after reducing Mac load."); return
-        }
         let batch = packets
+        handedOff = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             defer { self.handoff.signal() }
@@ -189,6 +195,7 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
 
     private func fail(_ message: String) {
         guard !stopped.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        logger.error("Capture stopped: \(message, privacy: .public)")
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.stop()

@@ -45,6 +45,10 @@ public enum RelayTLSParameters {
                 )
             }
         }
-        return NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
+        let tcpOptions = NWProtocolTCP.Options()
+        // Audio packets already have an application cadence. Do not add TCP's
+        // small-write coalescing delay; this does not remove loss/retransmit delay.
+        tcpOptions.noDelay = true
+        return NWParameters(tls: tlsOptions, tcp: tcpOptions)
     }
 }

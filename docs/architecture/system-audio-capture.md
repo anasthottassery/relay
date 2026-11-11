@@ -35,6 +35,12 @@ ownership. Overflow fails explicitly. Conversion and packet creation run on a
 worker queue, and a bounded handoff sends batches to the transport. The tap's
 actual format determines the converter input; wire PCM remains 48 kHz stereo.
 
+A busy MainActor handoff now pauses conversion until the next worker tick, leaving
+data in the bounded ring. The sender drains a separate bounded FIFO as local sends
+complete. See [send backpressure](../testing/send-backpressure.md) for ownership,
+limits, diagnostics and regression tests. Brief scheduling contention is not
+treated as evidence of weak Wi-Fi.
+
 Stop is idempotent: mark stopped, stop IO, destroy IOProc, drain the conversion
 worker, destroy aggregate, destroy tap. Partial startup failures follow the same
 cleanup. This removes the duplicate SCStream shutdown that caused error -3808.

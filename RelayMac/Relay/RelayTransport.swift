@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import OSLog
 import RelayCore
 import RelaySecurity
 
@@ -24,7 +25,12 @@ final class RelayTransport {
     private var macTestFileSource: RelayMacTestFileSource?
     private var systemAudioSource: RelaySystemAudioSource?
     private var useSystemAudio = false
-    private var audioSendBudget = RelayAudioSendBudget()
+    private var audioSendQueue = RelayAudioSendQueue()
+    private var onAudioQueueDrained: (() -> Void)?
+    private var audioSendQueueHighWaterPackets = 0
+    private var audioSendQueueOverflowCount = 0
+    private var maximumAudioSendCompletionNanoseconds: UInt64 = 0
+    private let logger = Logger(subsystem: "mdat.Relay", category: "Transport")
     var onSharingError: ((String) -> Void)?
 
     func startSystemAudio(completion: @escaping (Result<RelayAudioFormat, Error>) -> Void) {
@@ -163,6 +169,8 @@ final class RelayTransport {
     }
 
     private func stopMacTestFixture(sendEndMessage: Bool) {
+        onAudioQueueDrained = nil
+        audioSendQueue.discardPending()
         if let requestID = pendingMacStreamRequestID {
             if sendEndMessage, let connection {
                 sendControlMessage(
@@ -227,17 +235,26 @@ final class RelayTransport {
     ) {
         guard activeMacStreamRequestID == requestID else { return }
         macTestFileSource = nil
-        endMacOutgoingStream(requestID: requestID, over: connection)
         switch result {
         case .success:
-            print("Mac test fixture completed")
+            // A file may end with packets still queued locally. Send stream-end
+            // only after those packets have completed local submission.
+            onAudioQueueDrained = { [weak self, weak connection] in
+                guard let self, let connection, self.connection === connection else { return }
+                self.endMacOutgoingStream(requestID: requestID, over: connection)
+                print("Mac test fixture completed")
+            }
+            finishAudioDrainIfNeeded()
         case .failure(let error):
+            endMacOutgoingStream(requestID: requestID, over: connection)
             print("Mac test fixture failed:", error.localizedDescription)
         }
     }
 
     private func endMacOutgoingStream(requestID: UUID, over connection: NWConnection) {
         guard activeMacStreamRequestID == requestID else { return }
+        onAudioQueueDrained = nil
+        audioSendQueue.discardPending()
         systemAudioSource?.stop()
         systemAudioSource = nil
         if self.connection === connection {
@@ -329,6 +346,9 @@ final class RelayTransport {
                 self.finishMetricsRun()
                 self.connection?.cancel()
                 self.connection = newConnection
+                self.audioSendQueueHighWaterPackets = 0
+                self.audioSendQueueOverflowCount = 0
+                self.maximumAudioSendCompletionNanoseconds = 0
                 self.startSecureHandshakeTimeout(for: newConnection)
                 self.streamDecoder = RelayStreamDecoder()
                 self.nextControlSequence = 0
@@ -388,24 +408,52 @@ final class RelayTransport {
 
     private func send(_ packet: RelayPacket, over connection: NWConnection) {
         guard self.connection === connection else { return }
-        let encodedPacket = RelayPacketCodec.encode(packet)
-        guard encodedPacket.count <= RelayFramer.maximumFrameSize else { return }
-        var sendToken: UUID?
-        // Cap local submissions. TCP completion is local processing, not proof of
-        // peer playback; a stalled path is terminated rather than accumulating delay.
         if packet.type == .audio {
-            guard let token = audioSendBudget.reserve() else {
-                onSharingError?("The network cannot keep up. Reconnect and try a stronger Wi-Fi signal.")
+            guard audioSendQueue.enqueue(packet) else {
+                audioSendQueueOverflowCount += 1
+                logger.error("Audio send queue full: pending=\(self.audioSendQueue.pendingCount) inFlight=\(self.audioSendQueue.inFlightCount) maxLocalCompletionNs=\(self.maximumAudioSendCompletionNanoseconds)")
+                onSharingError?("Relay's audio send queue filled before sends completed. Sharing stopped to avoid accumulating delay. Reconnect and retry.")
                 disconnectPeer()
                 return
             }
-            sendToken = token
+            audioSendQueueHighWaterPackets = max(audioSendQueueHighWaterPackets, audioSendQueue.count)
+            drainAudioSends(over: connection)
+        } else {
+            submit(packet, over: connection, sendToken: nil)
         }
+    }
 
+    private func drainAudioSends(over connection: NWConnection) {
+        guard self.connection === connection else { return }
+        while let submission = audioSendQueue.nextSubmission() {
+            submit(submission.packet, over: connection, sendToken: submission.token)
+        }
+        finishAudioDrainIfNeeded()
+    }
+
+    private func finishAudioDrainIfNeeded() {
+        guard audioSendQueue.count == 0 else { return }
+        let completion = onAudioQueueDrained
+        onAudioQueueDrained = nil
+        completion?()
+    }
+
+    private func submit(_ packet: RelayPacket, over connection: NWConnection, sendToken: UUID?) {
+        let encodedPacket = RelayPacketCodec.encode(packet)
+        guard encodedPacket.count <= RelayFramer.maximumFrameSize else {
+            if let sendToken { audioSendQueue.complete(sendToken) }
+            return
+        }
         let framedData = RelayFramer.frame(encodedPacket)
+        let submittedAt = DispatchTime.now().uptimeNanoseconds
         connection.send(content: framedData, completion: .contentProcessed { [weak self, sendToken] error in
             guard let self, self.connection === connection else { return }
-            if let sendToken { self.audioSendBudget.complete(sendToken) }
+            if let sendToken {
+                self.audioSendQueue.complete(sendToken)
+                self.maximumAudioSendCompletionNanoseconds = max(
+                    self.maximumAudioSendCompletionNanoseconds,
+                    DispatchTime.now().uptimeNanoseconds - submittedAt)
+            }
             if let error {
                 self.metrics.recordSendFailure()
                 self.onSharingError?("Connection failed: \(error.localizedDescription). Reconnect your iPhone.")
@@ -418,6 +466,7 @@ final class RelayTransport {
                     encodedPacketBytes: encodedPacket.count,
                     framedBytes: framedData.count
                 )
+                if sendToken != nil { self.drainAudioSends(over: connection) }
             }
         })
     }
@@ -606,6 +655,9 @@ final class RelayTransport {
                 let requestID = message.requestID
                 let source = RelaySystemAudioSource(onPackets: { [weak self, weak connection] packets in
                     guard let self, let connection else { return }
+                    if packets.count > 12 {
+                        self.logger.notice("Capture delivered a batch of \(packets.count) audio packets")
+                    }
                     for packet in packets {
                         self.sendMacAudioPacket(packet, streamRequestID: requestID, over: connection)
                     }
@@ -834,7 +886,11 @@ final class RelayTransport {
             "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
             "audioFormat": "send: \(sendFormat); receive: \(receiveFormat)",
             "macSendAudioFormat": sendFormat,
-            "macReceiveAudioFormat": receiveFormat
+            "macReceiveAudioFormat": receiveFormat,
+            "audioSendQueueCapacityPackets": String(audioSendQueue.capacity),
+            "audioSendQueueHighWaterPackets": String(audioSendQueueHighWaterPackets),
+            "audioSendQueueOverflowCount": String(audioSendQueueOverflowCount),
+            "maximumAudioSendCompletionNanoseconds": String(maximumAudioSendCompletionNanoseconds)
         ]
         if let activeSessionID {
             context["peerSessionID"] = activeSessionID.uuidString
@@ -898,7 +954,7 @@ final class RelayTransport {
         activeMacStreamRequestID = nil
         peerAudioFormats = []
         self.connection = nil
-        audioSendBudget.reset()
+        audioSendQueue.reset()
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0
         self.activeSessionID = nil
