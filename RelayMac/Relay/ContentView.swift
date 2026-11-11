@@ -57,7 +57,7 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent).controlSize(.large)
                         .disabled(!connected)
                         if starting { ProgressView("Requesting capture access and starting audio…") }
-                        Text("Play music or a video on your Mac, then listen on your iPhone. macOS will ask for screen and system audio recording access. Relay transmits audio only.")
+                        Text("Play music or a video on your Mac, then listen on your iPhone. Allow System Audio Recording when macOS asks. Relay captures audio only.")
                             .font(.callout).foregroundStyle(.secondary)
                         if connected {
                             Button("Disconnect iPhone", role: .destructive) { transport.disconnectPeer() }
@@ -73,7 +73,7 @@ struct ContentView: View {
                                 NSWorkspace.shared.open(url)
                             }
                         }
-                        Text("If access was denied, enable Relay in System Settings and restart Relay before retrying.").font(.caption)
+                        Text("In Privacy & Security → Screen & System Audio Recording, allow Relay under system audio. Restart Relay after changing access.").font(.caption)
                     }.padding().background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                 }
                 DisclosureGroup("Pair an iPhone", isExpanded: $showPairing) {

@@ -1,5 +1,38 @@
 # Mac system audio capture
 
+## Current source: audio-only Core Audio tap
+
+The ScreenCaptureKit implementation below is historical and has been superseded.
+The failed device run produced 241 audio packets, six underruns, 75 dropped
+playback chunks, and a maximum receive interval of 298.86 ms. There were no decode
+errors or missing sequence numbers. This proves timing disruption, not its entire
+cause. A 120 ms receiver cannot absorb a 299 ms arrival gap.
+
+Relay now creates a private stereo process tap excluding its own audio process,
+then a private aggregate with that tap as input. No screen stream is created.
+`NSAudioCaptureUsageDescription` explains system-audio access. This is an input
+capture graph, not a virtual output driver exposed in Audio MIDI Setup.
+
+The HAL callback copies into 16 preallocated slots of up to 4096 frames. A single
+producer and a single consumer use acquire/release atomic indices to transfer
+ownership. Overflow fails explicitly. Conversion and packet creation run on a
+worker queue, and a bounded handoff sends batches to the transport. The tap's
+actual format determines the converter input; wire PCM remains 48 kHz stereo.
+
+Stop is idempotent: mark stopped, stop IO, destroy IOProc, drain the conversion
+worker, destroy aggregate, destroy tap. Partial startup failures follow the same
+cleanup. This removes the duplicate SCStream shutdown that caused error -3808.
+The callback is bounded, but Swift/AVFoundation callback overhead still requires
+profiling; no claim of measured real-time performance follows from code inspection.
+
+Study: APIs should fit the product boundary. A screen-oriented capture graph was
+unnecessary for this audio-only product. A virtual output driver would be another
+architecture with additional installation and lifecycle obligations.
+
+Reference: https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps
+
+## Historical ScreenCaptureKit attempt
+
 ScreenCaptureKit supplies permitted system audio after macOS capture consent.
 Only audio output is registered; no images are encoded, stored, or transmitted.
 Relay excludes its own process to avoid capturing its diagnostic receiver.

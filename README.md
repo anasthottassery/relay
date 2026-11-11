@@ -7,14 +7,14 @@ The first iPhone-to-Mac audio proof of concept was completed before this V1 road
 ## V1 scope
 
 - **iOS source:** microphone, bundled mono/stereo fixtures, generated tone, or a user-selected audio file.
-- **Primary Mac source:** live system audio through ScreenCaptureKit, converted to 48 kHz stereo PCM. Bundled fixtures remain available in the source code for diagnostics.
+- **Primary Mac source:** an audio-only Core Audio process tap, converted to 48 kHz stereo PCM. Bundled fixtures remain available in the source code for diagnostics.
 - **Audio formats:** Float32 little-endian interleaved PCM; 44.1 kHz or 48 kHz; mono or stereo.
 - **Transport:** Bonjour discovery followed by TLS 1.2 PSK with a 256-bit key over TCP. Network.framework's PSK API does not support TLS 1.3.
 - **Session:** Hello/ack protocol validation and negotiated stream formats.
 - **Playback:** bounded fixed or adaptive buffers, with independent state and metrics for both directions.
 - **Peer count:** one Mac host and one active iPhone peer at a time.
 
-This branch is a development candidate, not a certified production release. It does not register a virtual macOS sound device, capture protected content, run an always-on Mac service, or connect over the internet. ScreenCaptureKit mirrors audio; Mac local output and movie lip-sync require device evaluation. Simultaneous diagnostic speaker-to-microphone operation has no echo cancellation.
+This branch is a development candidate, not a certified production release. It does not register a selectable virtual macOS output device, guarantee protected-content capture, run an always-on Mac service, or connect over the internet. The private audio tap mirrors audio; Mac local output and movie lip-sync require device evaluation. Simultaneous diagnostic speaker-to-microphone operation has no echo cancellation.
 
 ## Requirements
 

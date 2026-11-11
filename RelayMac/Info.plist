@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Relay captures your Mac's system audio to play it on your paired iPhone.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_relay-audio._tcp</string>
