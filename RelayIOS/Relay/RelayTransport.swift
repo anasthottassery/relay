@@ -347,6 +347,11 @@ final class RelayTransport {
     }
 
     private func processReceivedData(_ data: Data) {
+        let began = DispatchTime.now().uptimeNanoseconds
+        defer {
+            metrics.recordTiming(.receiveProcessing,
+                nanoseconds: DispatchTime.now().uptimeNanoseconds - began)
+        }
         // TCP reads are arbitrary byte chunks. RelayStreamDecoder owns all outer-frame parsing.
         for encodedPacket in streamDecoder.append(data) {
             guard let packet = RelayPacketCodec.decode(encodedPacket) else {

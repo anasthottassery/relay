@@ -450,9 +450,11 @@ final class RelayTransport {
             guard let self, self.connection === connection else { return }
             if let sendToken {
                 self.audioSendQueue.complete(sendToken)
+                let elapsed = DispatchTime.now().uptimeNanoseconds - submittedAt
+                self.metrics.recordTiming(.audioSendCompletion, nanoseconds: elapsed)
                 self.maximumAudioSendCompletionNanoseconds = max(
                     self.maximumAudioSendCompletionNanoseconds,
-                    DispatchTime.now().uptimeNanoseconds - submittedAt)
+                    elapsed)
             }
             if let error {
                 self.metrics.recordSendFailure()
@@ -669,6 +671,8 @@ final class RelayTransport {
                     self.finishMacStreamNegotiation(requestID: requestID,
                         result: .failure(NSError(domain: "RelayCapture", code: 1,
                             userInfo: [NSLocalizedDescriptionKey: message])))
+                }, onTiming: { [metrics = self.metrics] stage, nanoseconds in
+                    metrics.recordTiming(stage, nanoseconds: nanoseconds)
                 })
                 systemAudioSource = source
                 Task { @MainActor [weak self, weak connection] in
@@ -871,6 +875,12 @@ final class RelayTransport {
         pendingPings.removeAll()
         guard metricsRunActive else { return }
         metricsRunActive = false
+
+        if let timings = metrics.snapshot().counters.pipelineTimings,
+           let json = try? JSONEncoder().encode(timings),
+           let text = String(data: json, encoding: .utf8) {
+            logger.notice("Pipeline timings at disconnect: \(text, privacy: .public)")
+        }
 
         _ = writeMetricsReport()
     }

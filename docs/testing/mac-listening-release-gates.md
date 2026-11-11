@@ -39,6 +39,7 @@ these complete from build results or from the test fixture alone.
 | First pairing and reconnect | Correct Mac selected; wrong secret rejected; saved pairing reused | Manual pending |
 | Capture consent | Clear denial/recovery; stop while prompt is open; retry works | Manual pending |
 | Music, browser video, movie | Mac source audible on iPhone; correct L/R channels | Manual pending |
+| Wireless-headphone routing | iPhone plays; Mac silent during sharing; Mac sound returns on Stop | User confirmed 2026-11-11; sustained playback still fails |
 | Quiet source and pause/resume | Resume without stuck session or unexpected burst | Manual pending |
 | 30-minute stream | No persistent breakup or increasing lag; inspect metrics | Manual pending |
 | Wi-Fi interruption | Visible failure, bounded work, successful reconnect | Manual pending |
@@ -46,6 +47,10 @@ these complete from build results or from the test fixture alone.
 | Headphones removed | Disconnect instead of unexpected speaker playback | Manual pending |
 | Accessibility | Large text, VoiceOver labels, usable controls on small screen | Manual pending |
 | Movie lip-sync | Measure audio/video offset and decide acceptable product target | Manual pending |
+
+See [listening timing investigation](listening-timing-investigation.md) for the
+same-router run with 155 underruns and the next diagnostic experiment. The routing
+confirmation does not certify every media source, stereo order or failure path.
 
 ## Release blockers and limitations
 

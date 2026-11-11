@@ -76,6 +76,9 @@ public struct RelayMetricsCounters: Codable, Equatable, Sendable {
     public fileprivate(set) var audioScheduleFailures: UInt64 = 0
     /// Absent in older report files; populated by the Mac receiver in P6.
     public fileprivate(set) var playbackBuffer: RelayPlaybackMetrics?
+    /// Optional for backward compatibility with earlier schema-v1 reports.
+    /// Keys are RelayTimingStage raw values; timings never contain PCM samples.
+    public fileprivate(set) var pipelineTimings: [String: RelayTimingSummary]?
 
     public fileprivate(set) var sequenceDiscontinuities: UInt64 = 0
     public fileprivate(set) var missingAudioSequences: UInt64 = 0
@@ -184,6 +187,16 @@ public final class RelayMetricsCollector: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         add(1, to: &counters.sendFailures)
+    }
+
+    /// Call only outside HAL/render callbacks: this collector takes a lock.
+    public func recordTiming(_ stage: RelayTimingStage, nanoseconds: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        if counters.pipelineTimings == nil { counters.pipelineTimings = [:] }
+        var summary = counters.pipelineTimings?[stage.rawValue] ?? RelayTimingSummary()
+        summary.record(nanoseconds: nanoseconds)
+        counters.pipelineTimings?[stage.rawValue] = summary
     }
 
     /// Counts raw bytes handed to Relay's stream decoder by Network.framework.

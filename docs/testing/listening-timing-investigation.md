@@ -51,3 +51,50 @@ lip-sync; it is not a substitute for finding the delay.
 
 The original iPhone-to-Mac proof of concept remains achieved. The current product
 direction is Mac audio on iPhone with wireless-headphone routing.
+
+## Diagnostic build, 2026-11-12
+
+The optional `snapshot.counters.pipelineTimings` object adds these endpoint-local
+durations to schema-v1 JSON. Existing reports without it still decode. Each stage
+stores sample count, total and maximum nanoseconds, plus nine fixed histogram bins
+with inclusive upper bounds of 1, 5, 10, 20, 50, 100, 250 and 500 ms; the last bin
+is above 500 ms. The histogram supports approximate distribution comparisons,
+not exact percentiles or raw trace reconstruction. Memory does not grow with run
+duration. These diagnostic fields do not change the wire protocol.
+
+| Stage | Owner and precise boundary |
+| --- | --- |
+| `captureCallbackInterval` | Mac worker: interval between timestamps of successfully copied HAL callbacks; reset between source instances |
+| `captureToConversion` | Mac: callback timestamp before copy to worker dequeue; includes copy, ring waiting and a blocked main handoff |
+| `conversion` | Mac worker: one AVAudioConverter call, excluding metric collection |
+| `packetization` | Mac worker: PCM frameization and packet-array append |
+| `captureHandoff` | Mac: dispatch of a completed batch to start of its MainActor closure |
+| `audioSendCompletion` | Mac: immediately before socket send to current-connection completion callback, successful or failed; includes callback scheduling |
+| `receiveProcessing` | iPhone: one received byte chunk's decode and playback-enqueue work, including any control handling in that chunk |
+
+The HAL callback records only a monotonic timestamp alongside the existing
+preallocated audio slot. Release/acquire publication protects both the timestamp
+and audio; the worker reads them before releasing that slot back to the callback.
+Histogram collection takes place on the worker or transport queue, never inside
+the HAL or render callback. Mac disconnect writes timing summaries to OSLog and
+the existing report. It logs no PCM data, pairing codes or media titles.
+
+### Next run
+
+1. Install the diagnostic builds and connect on the same router.
+2. Play the same local clip for 30–60 seconds, keeping the setup comparable.
+3. If sharing stops automatically, preserve that run. Otherwise disconnect once
+   after listening so both endpoint reports and the Mac timing summary are saved.
+4. Compare the new stage distributions with playback arrival gaps and underruns.
+   A large capture callback interval implicates the capture cadence; a large ring
+   wait with regular callbacks implicates conversion/handoff; a large handoff
+   delay implicates main-queue scheduling. Small local stages with large receive
+   gaps narrow the investigation toward delivery or receiver scheduling. None of
+   these alone proves radio loss or one-way latency.
+
+Validation: 74 core tests, two TLS handshake tests and four security tests passed;
+Mac capture tests passed. Histogram boundary tests, report round-trip, old-report
+compatibility, per-run reset and overflow-safe totals cover the measurement code.
+The signed Mac test build and signed physical-iPhone build passed. Xcode refreshed
+the iPhone development provisioning profile before the latter build succeeded.
+Queue capacity, playback target policy and PCM format are unchanged for comparison.

@@ -14,7 +14,9 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     private let written = Atomic<Int>(0)
     private let read = Atomic<Int>(0)
     private let handoff = DispatchSemaphore(value: 1)
-    private var slots: [AVAudioPCMBuffer] = []
+    // Each slot's timestamp and samples have the same release/acquire ownership.
+    private var slots: [CaptureSlot] = []
+    private var previousCaptureTime: UInt64?
     private let slotCount = 16
     private let slotCapacity: AVAudioFrameCount = 4096
     private var converter: AVAudioConverter?
@@ -28,12 +30,15 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     @MainActor private var deviceStarted = false
     private let onPackets: @MainActor @Sendable ([RelayPacket]) -> Void
     private let onFailure: @MainActor @Sendable (String) -> Void
+    private let onTiming: @Sendable (RelayTimingStage, UInt64) -> Void
     private let logger = Logger(subsystem: "mdat.Relay", category: "Capture")
 
     init(onPackets: @escaping @MainActor @Sendable ([RelayPacket]) -> Void,
-         onFailure: @escaping @MainActor @Sendable (String) -> Void) {
+         onFailure: @escaping @MainActor @Sendable (String) -> Void,
+         onTiming: @escaping @Sendable (RelayTimingStage, UInt64) -> Void = { _, _ in }) {
         self.onPackets = onPackets
         self.onFailure = onFailure
+        self.onTiming = onTiming
     }
 
     @MainActor func start() async throws {
@@ -75,7 +80,7 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: slotCapacity) else {
                     throw CaptureError(message: "Could not allocate the capture buffers.")
                 }
-                return buffer
+                return CaptureSlot(buffer: buffer)
             }
             let aggregate: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "Relay Private Audio Capture",
@@ -113,8 +118,11 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             captureFailure.store(1, ordering: .releasing); return
         }
         let slot = slots[writeIndex % slotCount]
-        switch RelayCaptureBufferCopier.copy(input, to: slot) {
-        case .copied: written.store(writeIndex &+ 1, ordering: .releasing)
+        let capturedAt = DispatchTime.now().uptimeNanoseconds
+        switch RelayCaptureBufferCopier.copy(input, to: slot.buffer) {
+        case .copied:
+            slot.capturedAt = capturedAt
+            written.store(writeIndex &+ 1, ordering: .releasing)
         case .empty: return
         case .formatMismatch: captureFailure.store(2, ordering: .releasing)
         case .tooLarge: captureFailure.store(3, ordering: .releasing)
@@ -142,30 +150,45 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
         let available = written.load(ordering: .acquiring)
         var packets: [RelayPacket] = []
         while index != available {
-            let input = slots[index % slotCount]
+            let slot = slots[index % slotCount]
+            let input = slot.buffer
+            let dequeuedAt = DispatchTime.now().uptimeNanoseconds
+            if let previousCaptureTime {
+                onTiming(.captureCallbackInterval, slot.capturedAt - previousCaptureTime)
+            }
+            previousCaptureTime = slot.capturedAt
+            onTiming(.captureToConversion, dequeuedAt - slot.capturedAt)
             var supplied = false
             var error: NSError?
+            let conversionStarted = DispatchTime.now().uptimeNanoseconds
             let result = converter.convert(to: output, error: &error) { _, state in
                 if supplied { state.pointee = .noDataNow; return nil }
                 supplied = true; state.pointee = .haveData; return input
             }
+            onTiming(.conversion, DispatchTime.now().uptimeNanoseconds - conversionStarted)
             index &+= 1
             read.store(index, ordering: .releasing)
             guard result != .error else { fail(error?.localizedDescription ?? "Audio conversion failed."); return }
             guard output.frameLength > 0, let data = output.audioBufferList.pointee.mBuffers.mData else { continue }
             let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(output.frameLength) * 2)
+            let packetizationStarted = DispatchTime.now().uptimeNanoseconds
             packets += frameizer.process(interleavedSamples: samples).map { payload in
                 defer { sequence &+= 1 }
                 return RelayPacket(type: .audio, sequence: sequence, payload: payload)
             }
+            onTiming(.packetization, DispatchTime.now().uptimeNanoseconds - packetizationStarted)
         }
         guard !packets.isEmpty else { return }
         let batch = packets
         handedOff = true
+        let handoffStarted = DispatchTime.now().uptimeNanoseconds
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             defer { self.handoff.signal() }
-            if !self.stopped.load(ordering: .acquiring) { self.onPackets(batch) }
+            if !self.stopped.load(ordering: .acquiring) {
+                self.onTiming(.captureHandoff, DispatchTime.now().uptimeNanoseconds - handoffStarted)
+                self.onPackets(batch)
+            }
         }
     }
 
@@ -216,5 +239,11 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     private struct CaptureError: LocalizedError {
         let message: String
         var errorDescription: String? { message }
+    }
+
+    private final class CaptureSlot {
+        let buffer: AVAudioPCMBuffer
+        var capturedAt: UInt64 = 0
+        init(buffer: AVAudioPCMBuffer) { self.buffer = buffer }
     }
 }

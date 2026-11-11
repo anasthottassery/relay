@@ -24,6 +24,7 @@ P3 adds endpoint-local measurements and a JSON report for each connected session
 | `roundTripTime*` | Matched ping/pong samples measured on the initiating endpoint's monotonic clock. Includes framework scheduling and peer processing as well as network time. |
 | `sendFailures`, `receiveFailures`, `connectionFailures` | Failures reported by the respective Network.framework operations. |
 | `durationSeconds` | Monotonic elapsed time since the endpoint marked the connection ready. |
+| `pipelineTimings` | Optional bounded histograms of endpoint-local pipeline durations. Added for the capture/transport breakup investigation; absent in older schema-v1 reports. Exact stage definitions and histogram bounds are in [listening timing investigation](listening-timing-investigation.md). |
 | `*PerSecond` | Whole-session average: corresponding byte counter divided by `durationSeconds`; not an instantaneous rate. |
 
 The iOS and Mac reports include a shared `peerSessionID` from the Hello Relay request so reports from both sides of one connection can be paired. P7 uses `iosEndpoint` and `macEndpoint` roles; legacy `iosSender` and `macReceiver` values remain readable and compare as their matching device roles. Each report also records app version/build, OS version, transport, and the send/receive audio formats when known.
@@ -43,7 +44,7 @@ The iOS and Mac reports include a shared `peerSessionID` from the Hello Relay re
 1. Build and run the Mac app, then connect the iOS app to it on the same local network.
 2. Confirm the Hello Relay exchange in the app logs. Leave the connection up for the same chosen test duration on each run; both endpoints exchange one-second ping/pong probes.
 3. For a repeatable audio path, follow the bundled mono fixture procedure in [P4 — audio test harness and baseline](p4-audio-harness.md). Keep the same devices, network, route, and source for each comparison run.
-4. Tap **Save Metrics Report** on each connected app near the end of the run. Reports are written atomically into each app's Documents directory. Disconnecting also writes a final report automatically.
+4. Use the metrics export action in each app's diagnostics near the end of the run. Reports are written atomically into each app's Documents directory. Disconnecting also writes a final report automatically.
 5. Pair the iOS and Mac JSON files by `context.peerSessionID`. Compare reports only when duration, app build, devices, OS versions, audio route, and network conditions match.
 6. For protocol code changes, run `swift test --package-path RelayCore`. The metrics and sequence tests use fixed inputs and verify exact counters, JSON serialization, concurrency-safe aggregation, gaps, duplicates, sequence wraparound, and P6 buffer behavior.
 
