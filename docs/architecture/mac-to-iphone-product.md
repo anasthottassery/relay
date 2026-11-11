@@ -1,0 +1,30 @@
+# Relay: Mac audio on iPhone
+
+The primary product journey is: pair a nearby iPhone, connect, start sharing Mac
+system audio, and listen on the iPhone. Microphone streaming and WAV fixtures are
+development diagnostics. The original iPhone-to-Mac proof of concept remains an
+achieved milestone, but it did not implement this primary journey.
+
+## Implementation boundaries
+
+Use ScreenCaptureKit to capture permitted Mac system audio with user consent,
+exclude Relay's own playback to avoid feedback, packetize 48 kHz stereo PCM, and
+reuse the authenticated transport and format negotiation. The iPhone receives and
+plays the stream. ScreenCaptureKit capture does not register a virtual sound
+device in macOS Sound settings. DRM-protected content may not be capturable.
+Mac local output and movie lip-sync require real-device evaluation; no promise
+of automatic Mac muting or video delay compensation is made by this implementation.
+
+## Study sequence
+
+1. Product contract: distinguish user outcome, capture API, and virtual device.
+2. Playback correctness: preserve queue state and use playback-only iOS sessions.
+3. Capture: integrate system audio, own start/stop/cancellation, bound sender work.
+4. User experience: prioritize pairing, listening, clear errors and diagnostics.
+5. Verification: package tests, platform builds, then physical-device acceptance.
+
+Every change is committed on `scratch/relay-v1-roadmap` with study notes. Other
+branches are preserved. Production readiness requires the device checklist in
+the testing documentation; builds alone cannot certify smooth sound.
+
+Reference: https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos
