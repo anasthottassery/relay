@@ -49,6 +49,10 @@ public enum RelayTLSParameters {
         // Audio packets already have an application cadence. Do not add TCP's
         // small-write coalescing delay; this does not remove loss/retransmit delay.
         tcpOptions.noDelay = true
-        return NWParameters(tls: tlsOptions, tcp: tcpOptions)
+        let parameters = NWParameters(tls: tlsOptions, tcp: tcpOptions)
+        // Live remote speaker audio has a low-latency requirement. This is a
+        // scheduling request to the OS/network, not a delivery guarantee.
+        parameters.serviceClass = .interactiveVoice
+        return parameters
     }
 }

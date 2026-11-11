@@ -366,7 +366,10 @@ final class RelayTransport {
             case .control:
                 handleControlPacket(packet)
             case .audio:
+                let began = DispatchTime.now().uptimeNanoseconds
                 audioReceiver.receive(packet)
+                metrics.recordTiming(.audioPlaybackEnqueue,
+                    nanoseconds: DispatchTime.now().uptimeNanoseconds - began)
             }
         }
     }
@@ -582,6 +585,7 @@ final class RelayTransport {
     private func writeMetricsReport() -> URL? {
         var context = [
             "transport": "Network.framework TLS 1.2 PSK over TCP",
+            "networkServiceClass": connection.map { String(describing: $0.parameters.serviceClass) } ?? "disconnected",
             "endpoint": "iOS peer",
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",

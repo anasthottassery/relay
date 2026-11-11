@@ -98,3 +98,61 @@ compatibility, per-run reset and overflow-safe totals cover the measurement code
 The signed Mac test build and signed physical-iPhone build passed. Xcode refreshed
 the iPhone development provisioning profile before the latter build succeeded.
 Queue capacity, playback target policy and PCM format are unchanged for comparison.
+
+## Diagnostic result and network scheduling experiment
+
+The 02:37 run on 2026-11-12 used the new measurements. Mac maxima were:
+
+| Stage | Maximum |
+| --- | ---: |
+| Capture callback interval | 10.923 ms |
+| Capture-to-conversion wait | 5.925 ms |
+| Conversion | 0.375 ms |
+| Packetization | 1.397 ms |
+| MainActor handoff | 0.095 ms |
+| Completed audio send | 170.094 ms |
+
+The iPhone report `E5B86428-8C27-43CF-92D1-DA5EF5C57CFD` recorded 1,558 audio
+packets, 591 dropped chunks, 34 underruns and a maximum arrival gap of 897.20 ms.
+Decoding, scheduling and sequence-gap error counts were zero. The largest
+receive-processing sample was 277.72 ms, but this measurement includes control
+messages and engine startup. It must not be presented as an audio-only cost.
+A second short run again showed regular capture but a send-queue failure.
+
+This evidence localizes the observed large delays downstream of capture and the
+Mac handoff. It does not distinguish radio scheduling, TCP retransmission, receiver
+scheduling, or the interaction of these. The slowest outstanding sends are still
+unfinished when the queue fills, so completed-send maxima omit those operations.
+
+**EXPERIMENTAL:** request `NWParameters.ServiceClass.interactiveVoice` for Relay's
+live audio connection, matching its latency-sensitive remote-speaker requirement.
+Previously the connection used the default best-effort service class. This is an
+OS/network scheduling hint; its effect depends on the network. It does not turn
+TCP into a real-time protocol, reserve bandwidth or remove head-of-line blocking.
+The authenticated TCP stream, PCM format and both queue capacities stay fixed.
+Both endpoints record `networkServiceClass` in their JSON context for comparison.
+
+The Mac also starts a Network.framework transfer report when the connection is
+ready and collects it once on disconnect. OSLog records per-path sent/retransmitted
+transport bytes, received duplicates/out-of-order bytes and TCP RTT, tagged with
+the old metrics run and peer-session IDs. An asynchronous report cannot update a
+later connection's counters. This diagnostic is in the Mac log, not embedded in
+the synchronous endpoint JSON. TCP retransmissions are distinct from unobservable
+Wi-Fi link-layer retries and from Relay sequence discontinuities.
+
+The iPhone adds `audioPlaybackEnqueue`: sequence/payload validation and synchronous
+playback enqueue for one audio packet. It excludes format negotiation and engine
+startup, allowing comparison with the broader `receiveProcessing` measurement.
+
+Repeat the same local clip on the same router. Assess audible continuity, dropped
+frames, underruns, send timing and the new TCP report. If the scheduling request
+does not improve those results, do not describe it as a fix or increase buffers
+without revisiting the latency/transport contract.
+
+Validation for this experiment: all 80 package tests (including real TLS
+handshakes) passed, and both signed Mac and physical-iPhone builds passed.
+Improvement in real-device listening is still pending the comparison run.
+
+References:
+- [Network service class](https://developer.apple.com/documentation/network/nwparameters/serviceclass-swift.property)
+- [TCP path report](https://developer.apple.com/documentation/network/nwconnection/datatransferreport/pathreport)

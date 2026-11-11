@@ -9,6 +9,7 @@ public enum RelayTimingStage: String, Sendable {
     case captureHandoff
     case audioSendCompletion
     case receiveProcessing
+    case audioPlaybackEnqueue
 }
 
 /// Fixed-memory histogram. Bucket bounds are inclusive; the final bucket is >500 ms.

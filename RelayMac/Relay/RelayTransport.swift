@@ -31,6 +31,7 @@ final class RelayTransport {
     private var audioSendQueueOverflowCount = 0
     private var maximumAudioSendCompletionNanoseconds: UInt64 = 0
     private let logger = Logger(subsystem: "mdat.Relay", category: "Transport")
+    private var transferReport: NWConnection.PendingDataTransferReport?
     var onSharingError: ((String) -> Void)?
 
     func startSystemAudio(completion: @escaping (Result<RelayAudioFormat, Error>) -> Void) {
@@ -376,6 +377,7 @@ final class RelayTransport {
                     switch state {
                     case .ready:
                         self.cancelSecureHandshakeTimeout()
+                        self.transferReport = newConnection.startDataTransferReport()
                         self.metrics.beginRun()
                         self.metricsRunActive = true
                         self.startPingTimer(for: newConnection)
@@ -890,6 +892,7 @@ final class RelayTransport {
         let receiveFormat = lastNegotiatedAudioFormat?.description ?? "not negotiated"
         var context = [
             "transport": "Network.framework TLS 1.2 PSK over TCP",
+            "networkServiceClass": connection.map { String(describing: $0.parameters.serviceClass) } ?? "disconnected",
             "endpoint": "macOS peer",
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
@@ -951,6 +954,7 @@ final class RelayTransport {
     ) {
         guard self.connection === connection else { return }
         cancelSecureHandshakeTimeout()
+        collectTransferReport()
         stopMacTestFixture(sendEndMessage: false)
         finishMetricsRun()
         audioReceiver.resetForNewSession()
@@ -970,6 +974,21 @@ final class RelayTransport {
         self.activeSessionID = nil
         onConnectionStatus?(status)
         onPeerReady?(false)
+    }
+
+    private func collectTransferReport() {
+        guard let report = transferReport else { return }
+        transferReport = nil
+        // Capture the old run's identity. A late diagnostic must never be
+        // attributed to a new connection or mutate its live counters.
+        let run = metrics.snapshot().runID.uuidString
+        let session = activeSessionID?.uuidString ?? "not-negotiated"
+        let logger = self.logger
+        report.collect(queue: .global(qos: .utility)) { report in
+            for path in report.pathReports {
+                logger.notice("TCP report run=\(run, privacy: .public) session=\(session, privacy: .public) durationSeconds=\(report.duration) interface=\(path.interface.name, privacy: .public) sentBytes=\(path.sentTransportByteCount) retransmittedBytes=\(path.retransmittedTransportByteCount) duplicateReceivedBytes=\(path.receivedTransportDuplicateByteCount) outOfOrderReceivedBytes=\(path.receivedTransportOutOfOrderByteCount) smoothedRTTSeconds=\(path.transportSmoothedRTT) minimumRTTSeconds=\(path.transportMinimumRTT)")
+            }
+        }
     }
 }
 
