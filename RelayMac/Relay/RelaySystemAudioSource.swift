@@ -48,7 +48,9 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             description.name = "Relay System Audio"
             description.uuid = UUID()
             description.isPrivate = true
-            description.muteBehavior = .unmuted
+            // Suppress the tapped applications' local output only while our
+            // capture device reads the tap. Stopping/destroying it restores output.
+            description.muteBehavior = .mutedWhenTapped
             try check(AudioHardwareCreateProcessTap(description, &tapID), "Create system audio tap")
 
             var asbd = AudioStreamBasicDescription()

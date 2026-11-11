@@ -95,7 +95,7 @@ struct ContentView: View {
                         Text(serverStatus).font(.caption).textSelection(.enabled)
                         Button("Export Metrics") { reportURL = transport.exportMetricsReport() }
                         if let reportURL { ShareLink("Share Metrics Report", item: reportURL) }
-                        Text("Capture mirrors permitted Mac audio. It does not add an output device to Sound settings. Local Mac sound and movie lip-sync may need adjustment.")
+                        Text("While sharing, captured Mac audio plays on your iPhone and is silenced on the Mac. Stop sharing to restore Mac playback. Relay does not add an output device to Sound settings; movie lip-sync still needs evaluation.")
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(.top, 8)
                 }

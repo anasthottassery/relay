@@ -14,7 +14,7 @@ The first iPhone-to-Mac audio proof of concept was completed before this V1 road
 - **Playback:** bounded fixed or adaptive buffers, with independent state and metrics for both directions.
 - **Peer count:** one Mac host and one active iPhone peer at a time.
 
-This branch is a development candidate, not a certified production release. It does not register a selectable virtual macOS output device, guarantee protected-content capture, run an always-on Mac service, or connect over the internet. The private audio tap mirrors audio; Mac local output and movie lip-sync require device evaluation. Simultaneous diagnostic speaker-to-microphone operation has no echo cancellation.
+This branch is a development candidate, not a certified production release. It does not register a selectable virtual macOS output device, guarantee protected-content capture, run an always-on Mac service, or connect over the internet. The private audio tap suppresses captured applications' Mac output while sharing so the iPhone acts as wireless headphones. Local silence, restoration after stop/failure, and movie lip-sync require device evaluation. Simultaneous diagnostic speaker-to-microphone operation has no echo cancellation.
 
 ## Requirements
 

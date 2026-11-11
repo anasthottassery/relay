@@ -12,8 +12,17 @@ exclude Relay's own playback to avoid feedback, packetize 48 kHz stereo PCM, and
 reuse the authenticated transport and format negotiation. The iPhone receives and
 plays the stream. The private capture aggregate does not register a selectable output
 device in macOS Sound settings. DRM-protected content may not be capturable.
-Mac local output and movie lip-sync require real-device evaluation; no promise
-of automatic Mac muting or video delay compensation is made by this implementation.
+
+**LOCKED product behavior:** the iPhone acts as wireless headphones. During
+sharing, captured application audio must be silent on the Mac; stopping sharing
+or losing the connection must restore local output. This corrects the earlier
+mirroring-only interpretation of the product requirement.
+
+**PROVISIONAL implementation:** the tap uses `mutedWhenTapped`, tying suppression
+to active capture rather than changing the user's system volume. Relay's own
+audio process remains excluded. This does not register a virtual Sound/MIDI output.
+Verify local silence and restoration on actual devices; video lip-sync, protected
+content and route changes remain **EXPERIMENTAL** acceptance work.
 
 ## Study sequence
 

@@ -51,12 +51,15 @@ these complete from build results or from the test fixture alone.
 
 This is a development candidate. Continuous clock-drift compensation, automatic
 reconnection, polished QR pairing, full route-change recovery, and a macOS virtual
-audio output device are not implemented by these commits. Capture mirrors permitted
-system audio and does not guarantee capture of DRM-protected content or automatically
-mute the Mac. Local send completion is not remote playout acknowledgement.
+audio output device are not implemented by these commits. The audio tap now uses
+`mutedWhenTapped` to suppress captured applications' local output during sharing.
+Verify Mac silence during playback and restoration after Stop, disconnect, capture
+failure and app termination. DRM-protected content capture is not guaranteed.
+Local send completion is not remote playout acknowledgement.
 
-The reported sound breakup has not yet been reproduced with a measured device
-run. Do not label it fixed based on session configuration or bounded sends alone.
+Device evidence now includes arrival gaps, playback underruns/overflows, a fixed
+capture-buffer metadata defect, and the sender hitting its local submission cap.
+Do not label smooth listening fixed based on builds or bounded sends alone.
 If it persists, correlate underruns/overflows, captured format, arrival intervals,
 CPU load, and duration, then isolate capture, transport, and playback with fixtures.
 Changing buffer sizes without that evidence can hide a fault by adding delay.

@@ -13,6 +13,16 @@ then a private aggregate with that tap as input. No screen stream is created.
 `NSAudioCaptureUsageDescription` explains system-audio access. This is an input
 capture graph, not a virtual output driver exposed in Audio MIDI Setup.
 
+The tap uses `mutedWhenTapped` for the wireless-headphone product behavior:
+captured applications stop playing locally while the aggregate reads the tap.
+The same teardown used by Stop, capture errors and disconnect releases that
+suppression. Relay does not change or save the Mac's volume or selected output.
+Device acceptance must check normal stop, failure, disconnect and app termination
+restore Mac audio. The earlier `.unmuted` implementation mirrored sound and did
+not meet the user's requirement.
+
+Reference: https://developer.apple.com/documentation/coreaudio/catapmutebehavior
+
 The Mac target enables Audio Input resource access in Debug and Release so its
 signed hardened/sandboxed binary declares the audio-input entitlement. This is
 an app capability, not a bypass of the user's System Audio Recording consent.
