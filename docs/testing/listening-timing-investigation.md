@@ -153,6 +153,22 @@ Validation for this experiment: all 80 package tests (including real TLS
 handshakes) passed, and both signed Mac and physical-iPhone builds passed.
 Improvement in real-device listening is still pending the comparison run.
 
+### Comparison outcome: priority experiment failed
+
+The same-router run at 02:46 on 2026-11-12 still exhausted the send queue. The
+iPhone report confirms `networkServiceClass: interactiveVoice`, so the intended
+setting was present. TCP reported 14,032 retransmitted transport bytes, 1,681,114
+sent transport bytes, 59 ms smoothed RTT and 25 ms minimum RTT over 13.326 seconds.
+The iPhone received 449 audio packets, dropped 128 playback chunks and recorded
+12 underruns; its maximum arrival gap was 234.63 ms. Audio-only enqueue peaked at
+21.27 ms (659.12 ms total across 449 packets), excluding engine startup.
+
+This failed the requested listening outcome. The service-class override is removed;
+timing and TCP diagnostics remain. The next work is the staged
+[media transport revision](../architecture/audio-datagram-plan.md), beginning with
+a separately tested encrypted datagram foundation. No claim that DTLS alone fixes
+playback follows from this evidence.
+
 References:
 - [Network service class](https://developer.apple.com/documentation/network/nwparameters/serviceclass-swift.property)
 - [TCP path report](https://developer.apple.com/documentation/network/nwconnection/datatransferreport/pathreport)

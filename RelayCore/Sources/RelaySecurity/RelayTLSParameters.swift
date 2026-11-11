@@ -50,9 +50,8 @@ public enum RelayTLSParameters {
         // small-write coalescing delay; this does not remove loss/retransmit delay.
         tcpOptions.noDelay = true
         let parameters = NWParameters(tls: tlsOptions, tcp: tcpOptions)
-        // Live remote speaker audio has a low-latency requirement. This is a
-        // scheduling request to the OS/network, not a delivery guarantee.
-        parameters.serviceClass = .interactiveVoice
+        // Keep the default service class. The interactiveVoice experiment did
+        // not resolve the measured queue exhaustion on the test network.
         return parameters
     }
 }
