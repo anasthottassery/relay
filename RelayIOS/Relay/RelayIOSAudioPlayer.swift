@@ -44,7 +44,7 @@ final class RelayIOSAudioPlayer: @unchecked Sendable {
                 commonFormat: .pcmFormatFloat32,
                 sampleRate: Double(format.sampleRateHz),
                 channels: AVAudioChannelCount(format.channelCount),
-                interleaved: true
+                interleaved: false
               ) else {
             throw RelayAudioPlaybackError.invalidFormat
         }
@@ -330,17 +330,17 @@ final class RelayIOSAudioPlayer: @unchecked Sendable {
         }
         buffer.frameLength = AVAudioFrameCount(frameCount)
 
-        let audioBuffers = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
-        guard audioBuffers.count == 1,
-              Int(audioBuffers[0].mNumberChannels) == Int(wireFormat.channelCount),
-              let destination = audioBuffers[0].mData,
-              data.count == frameCount * wireFormat.bytesPerFrame else {
+        guard data.count == frameCount * wireFormat.bytesPerFrame,
+              let destination = buffer.floatChannelData,
+              let channels = RelayPCMDeinterleaver.channels(from: data,
+                  channelCount: Int(wireFormat.channelCount)) else {
             return nil
         }
-
-        data.copyBytes(
-            to: UnsafeMutableRawBufferPointer(start: destination, count: data.count)
-        )
+        for channel in channels.indices {
+            channels[channel].withUnsafeBufferPointer { samples in
+                destination[channel].update(from: samples.baseAddress!, count: frameCount)
+            }
+        }
         return buffer
     }
 }
