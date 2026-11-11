@@ -13,11 +13,11 @@ final class RelayAudioSessionCoordinator {
     private init() {}
 
     func acquireCapture() throws {
-        try acquire { captureLeaseCount += 1 }
+        try acquire(capturing: true) { captureLeaseCount += 1 }
     }
 
     func acquirePlayback() throws {
-        try acquire { playbackLeaseCount += 1 }
+        try acquire(capturing: false) { playbackLeaseCount += 1 }
     }
 
     func releaseCapture() {
@@ -28,20 +28,25 @@ final class RelayAudioSessionCoordinator {
         release { playbackLeaseCount = max(0, playbackLeaseCount - 1) }
     }
 
-    private func acquire(updateCount: () -> Void) throws {
+    private func acquire(capturing: Bool, updateCount: () -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
 
         let session = AVAudioSession.sharedInstance()
-        if captureLeaseCount + playbackLeaseCount == 0 {
+        if capturing || captureLeaseCount == 0 {
             try session.setCategory(
-                .playAndRecord,
+                capturing ? .playAndRecord : .playback,
                 mode: .default,
-                options: [.defaultToSpeaker]
+                options: capturing ? [.defaultToSpeaker] : []
             )
+        }
+        if captureLeaseCount + playbackLeaseCount == 0 {
             try session.setActive(true)
         }
         updateCount()
+        if captureLeaseCount == 0, playbackLeaseCount > 0 {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        }
     }
 
     private func release(updateCount: () -> Void) {
