@@ -1,8 +1,8 @@
 import Foundation
 
-public struct RelayPacket {
+public struct RelayPacket: Sendable {
 
-    public enum PacketType: UInt8 {
+    public enum PacketType: UInt8, Sendable {
         case control = 1
         case audio = 2
     }

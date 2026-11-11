@@ -22,6 +22,19 @@ final class RelayTransport {
     private var activeMacStreamRequestID: UUID?
     private var activeMacStreamFormat: RelayAudioFormat?
     private var macTestFileSource: RelayMacTestFileSource?
+    private var systemAudioSource: RelaySystemAudioSource?
+    private var useSystemAudio = false
+    private var pendingAudioSends = 0
+    var onSharingError: ((String) -> Void)?
+
+    func startSystemAudio(completion: @escaping (Result<RelayAudioFormat, Error>) -> Void) {
+        guard pendingMacStreamRequestID == nil, activeMacStreamRequestID == nil else {
+            completion(.failure(RelayMacTransportError.streamAlreadyActive)); return
+        }
+        startMacTestFixture(format: RelayAudioFormat(sampleRateHz: 48_000,
+            channelCount: 2, channelLayout: .stereoLeftRight, framesPerPacket: 480),
+            systemAudio: true, completion: completion)
+    }
     private var playbackBufferConfiguration = RelayPlaybackBufferConfiguration.relayV1Default
     private var lastStreamBufferConfiguration: RelayPlaybackBufferConfiguration?
     private let metrics: RelayMetricsCollector
@@ -89,6 +102,7 @@ final class RelayTransport {
 
     func startMacTestFixture(
         format: RelayAudioFormat,
+        systemAudio: Bool = false,
         completion: @escaping (Result<RelayAudioFormat, Error>) -> Void
     ) {
         guard activeSessionID != nil,
@@ -105,6 +119,7 @@ final class RelayTransport {
             return
         }
 
+        useSystemAudio = systemAudio
         let requestID = UUID()
         pendingMacStreamRequestID = requestID
         pendingMacStreamFormat = format
@@ -118,8 +133,13 @@ final class RelayTransport {
             ),
             over: connection
         )
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             guard let self, self.pendingMacStreamRequestID == requestID else { return }
+            self.systemAudioSource?.stop()
+            self.systemAudioSource = nil
+            self.activeMacStreamRequestID = nil
+            self.activeMacStreamFormat = nil
+            self.onMacOutgoingAudioStreamState?(false, nil)
             if let connection = self.connection {
                 self.sendControlMessage(
                     RelayControlMessage(
@@ -164,6 +184,8 @@ final class RelayTransport {
         }
         macTestFileSource?.stop()
         macTestFileSource = nil
+        systemAudioSource?.stop()
+        systemAudioSource = nil
         guard let requestID = activeMacStreamRequestID else { return }
         if sendEndMessage, let connection {
             endMacOutgoingStream(requestID: requestID, over: connection)
@@ -215,6 +237,8 @@ final class RelayTransport {
 
     private func endMacOutgoingStream(requestID: UUID, over connection: NWConnection) {
         guard activeMacStreamRequestID == requestID else { return }
+        systemAudioSource?.stop()
+        systemAudioSource = nil
         if self.connection === connection {
             sendControlMessage(
                 RelayControlMessage(
@@ -362,6 +386,16 @@ final class RelayTransport {
     }
 
     private func send(_ packet: RelayPacket, over connection: NWConnection) {
+        // Cap local submissions. TCP completion is local processing, not proof of
+        // peer playback; a stalled path is terminated rather than accumulating delay.
+        if packet.type == .audio {
+            guard pendingAudioSends < 12 else {
+                onSharingError?("The network cannot keep up. Reconnect and try a stronger Wi-Fi signal.")
+                disconnectPeer()
+                return
+            }
+            pendingAudioSends += 1
+        }
         let encodedPacket = RelayPacketCodec.encode(packet)
         guard encodedPacket.count <= RelayFramer.maximumFrameSize else {
             print("Encoded Relay packet exceeds maximum frame size")
@@ -370,6 +404,9 @@ final class RelayTransport {
 
         let framedData = RelayFramer.frame(encodedPacket)
         connection.send(content: framedData, completion: .contentProcessed { [weak self] error in
+            if packet.type == .audio, self?.connection === connection {
+                self?.pendingAudioSends = max(0, (self?.pendingAudioSends ?? 1) - 1)
+            }
             if let error {
                 self?.metrics.recordSendFailure()
                 print("Send error:", error)
@@ -563,6 +600,36 @@ final class RelayTransport {
             activeMacStreamRequestID = message.requestID
             activeMacStreamFormat = format
             lastMacSendAudioFormat = format
+            if useSystemAudio {
+                let requestID = message.requestID
+                let source = RelaySystemAudioSource(onPackets: { [weak self, weak connection] packets in
+                    guard let self, let connection else { return }
+                    for packet in packets {
+                        self.sendMacAudioPacket(packet, streamRequestID: requestID, over: connection)
+                    }
+                }, onFailure: { [weak self, weak connection] message in
+                    guard let self, let connection,
+                          self.activeMacStreamRequestID == requestID else { return }
+                    self.onSharingError?(message)
+                    self.endMacOutgoingStream(requestID: requestID, over: connection)
+                })
+                systemAudioSource = source
+                Task { @MainActor [weak self, weak connection] in
+                    do {
+                        try await source.start()
+                        guard let self, let connection, self.connection === connection,
+                              self.activeMacStreamRequestID == requestID else { source.stop(); return }
+                        self.onMacOutgoingAudioStreamState?(true, format)
+                        self.finishMacStreamNegotiation(requestID: requestID, result: .success(format))
+                    } catch {
+                        guard let self, let connection,
+                              self.activeMacStreamRequestID == requestID else { return }
+                        self.endMacOutgoingStream(requestID: requestID, over: connection)
+                        self.finishMacStreamNegotiation(requestID: requestID, result: .failure(error))
+                    }
+                }
+                return
+            }
             onMacOutgoingAudioStreamState?(true, format)
             guard let fixtureURL = macFixtureURL(for: format) else {
                 endMacOutgoingStream(requestID: message.requestID, over: connection)
@@ -826,6 +893,7 @@ final class RelayTransport {
         activeMacStreamRequestID = nil
         peerAudioFormats = []
         self.connection = nil
+        pendingAudioSends = 0
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0
         self.activeSessionID = nil
