@@ -48,6 +48,38 @@ or solve late network arrivals, clock drift, or packet loss.
 Pure regression tests cover a cycle larger than 40 ms, a small cycle, cap limits,
 invalid/extreme durations and resampling between hardware and wire rates.
 
+## iPhone integration and next device check
+
+The DTLS player observes `AVAudioSession.ioBufferDuration` at startup and at most
+four times a second while accepting playout data. This happens on the playback
+worker, never inside an audio render callback. The effective scheduling target
+is the larger of the existing controller target and the hardware-derived budget.
+The largest observed requirement is retained until stream stop to avoid repeated
+shrink/refill cycles when switching app states. The next stream starts fresh.
+Reports show the effective target and count its increases. The 120 ms total
+pending-plus-scheduled cap remains unchanged. Legacy TCP diagnostics retain their
+existing adaptive behavior.
+
+Three fixed-memory timing histograms separate the observations:
+
+| Timing field | Meaning |
+| --- | --- |
+| audioHardwareIOBufferDuration | Sampled hardware I/O cycle duration; not processing cost or end-to-end delay |
+| audioRenderCompletionInterval | Interval between processed player completion callbacks on the playback worker; batching can produce near-zero samples |
+| mediaPacketArrivalInterval | Interval between complete reassembled audio packets; excludes synthetic silence |
+
+All 94 shared tests passed: 83 core XCTest cases, seven transport XCTest cases and
+four Swift Testing security cases. The signed physical-iPhone build passed.
+These checks establish policy and build correctness, not a screen-off listening
+result. The actual hardware duration during lock still needs the new report.
+
+Use the same clip: listen awake for 20 seconds, turn the display off for 60 seconds,
+then wake it for 20 seconds. Stop sharing and disconnect to save the report.
+Compare audible continuity, actual I/O durations, effective scheduling target,
+local overflow and late/concealed media. If local overflow improves but concealment
+remains high, investigate media delivery separately. Do not relabel this as a
+Wi-Fi fix or declare lock-screen playback complete until that run passes.
+
 References:
 - [Apple: actual I/O duration](https://developer.apple.com/documentation/avfaudio/avaudiosession/iobufferduration)
 - [Apple: I/O cycles and preferred duration](https://developer.apple.com/documentation/avfaudio/avaudiosession/setpreferrediobufferduration(_:))

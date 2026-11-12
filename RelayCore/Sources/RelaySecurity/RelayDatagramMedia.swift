@@ -168,6 +168,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                         self.metrics.recordPacketDecoded(type: .audio, payloadBytes: packet.payload.count)
                         if let last = self.lastArrival {
                             self.metrics.recordPlaybackArrivalInterval(nanoseconds: now - last, jitterEstimateNanoseconds: 0)
+                            self.metrics.recordTiming(.mediaPacketArrivalInterval, nanoseconds: now - last)
                         }
                         self.lastArrival = now
                         switch self.playout.insert(packet, now: now) {

@@ -2,7 +2,8 @@
 
 Status: **PROVISIONAL direction**, with an **EXPERIMENTAL** DTLS implementation.
 The scratch branch now integrates this candidate for Mac system audio. It is not
-release-qualified; the first cross-device listening and metrics run is pending.
+release-qualified. The first device run improved awake playback, but screen-off
+breakup remains under [investigation](../testing/screen-off-playback.md).
 
 ## Problem and evidence
 
@@ -82,8 +83,10 @@ it discards new audio and records the drop instead of stopping sharing. The
 receiver keeps at most 24 partial packets for 120 ms, then uses an 80 ms initial
 deadline buffer with a 32-packet reorder window. Each missing deadline produces
 10 ms of silence. Late audio is discarded. The audio player has a separate fixed
-40 ms initial scheduling target and a 120 ms cap. These are software buffer
-settings, not a measured end-to-end latency claim.
+40 ms base scheduling target, raised when the observed hardware I/O cycle requires
+more scheduled audio, with a 120 ms total cap. The per-stream hardware requirement
+is retained until stop. These are software buffer settings, not a measured
+end-to-end latency claim.
 
 Quality under loss remains experimental. A large forward sequence jump reanchors
 playout; continuous clock-drift compensation and recovery from prolonged capture
