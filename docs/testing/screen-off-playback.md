@@ -1,0 +1,55 @@
+# Screen-off playback investigation
+
+## Observation and evidence, 2026-11-12
+
+After `2d1c898`, the user reports substantially smoother Mac-to-iPhone audio while
+the display is awake. Audio breaks up when the display sleeps and improves when
+it wakes, even without unlocking. This validates an improvement, not the complete
+wireless-headphone acceptance test. Screen-off playback is required for V1.
+
+The installed plist already contains `UIBackgroundModes: audio`, and the player
+holds an active `.playback` audio session. There is no deliberate stop-on-lock.
+Keeping the display awake is not the proposed solution.
+
+The saved iPhone run `F9429FC4-D4DB-4BE6-8669-139AA2EF9BB9` lasted 457.10 seconds
+(connection duration). It contains 43,930 reassembled audio packets, 44,805 playout
+outputs, 2,545 playback-queue overflow chunks, zero recorded underruns, zero audio
+scheduling failures, 1,906 late packets, 646 expired reassemblies and 2,793 concealed
+packets. The deadline worker skipped only 13 intervals. The run has no display-state
+timestamps; its aggregates cannot identify exactly when each dropout occurred.
+
+There are both delivery losses and a local playback scheduling problem to examine.
+Regular deadline output does not prevent the downstream player queue filling.
+Zero reported underruns does not prove continuous hardware output: completion
+callbacks can refill the software queue after an output cycle already lacked data.
+
+## Scheduling contract correction
+
+The DTLS player's fixed 40 ms scheduling target was independent of hardware I/O
+duration. This is unsafe when the output cycle is longer than the queued audio.
+For example, at 48 kHz four 480-frame packets provide 1,920 frames, insufficient
+for a 2,048-frame cycle. Refilling from asynchronous rendered-completion callbacks
+cannot retroactively supply the missing 128 frames. This example explains the
+code defect; the old report did not record the device's actual hardware duration,
+so it is not proof that this was the specific cycle size during the user's test.
+
+`RelayPlaybackSchedulingBudget` converts the observed I/O duration into wire-rate
+frames, rounds up to whole packets, and adds two packets of refill margin. It
+preserves the 40 ms base and the existing 120 ms maximum. A 2,048-frame cycle at
+48 kHz therefore requires a 70 ms scheduling target. Small cycles retain 40 ms.
+An unusually large cycle that cannot fit within the cap remains unsupported by
+this policy; the cap must not silently become unbounded.
+
+The two-packet margin is **PROVISIONAL**, subject to device measurements. Respecting
+the actual render quantum and bounding queued memory are **LOCKED** requirements.
+This corrects device scheduling; it does not increase the 80 ms network deadline
+or solve late network arrivals, clock drift, or packet loss.
+
+Pure regression tests cover a cycle larger than 40 ms, a small cycle, cap limits,
+invalid/extreme durations and resampling between hardware and wire rates.
+
+References:
+- [Apple: actual I/O duration](https://developer.apple.com/documentation/avfaudio/avaudiosession/iobufferduration)
+- [Apple: I/O cycles and preferred duration](https://developer.apple.com/documentation/avfaudio/avaudiosession/setpreferrediobufferduration(_:))
+- [Apple: session preferences are hints](https://developer.apple.com/library/archive/qa/qa1631/_index.html)
+- [Apple: playback during screen lock](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
