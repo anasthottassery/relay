@@ -1,0 +1,131 @@
+import Foundation
+import Synchronization
+
+/// One producer and one render consumer. Storage is allocated once; rendering
+/// uses only bounded copies, zero fill and lock-free integer atomics.
+@available(macOS 15, iOS 18, *)
+public final class RelayPCMRenderRing: @unchecked Sendable {
+    public let channelCount: Int
+    public let maximumFrames: Int
+    private let framesPerPacket: Int
+    private let baseTargetFrames: Int
+    private let storageMask: UInt64
+    private let samples: UnsafeMutablePointer<Float>
+    private let written = Atomic<UInt64>(0)
+    private let read = Atomic<UInt64>(0)
+    private let rendered = Atomic<UInt64>(0)
+    private let silence = Atomic<UInt64>(0)
+    private let underruns = Atomic<UInt64>(0)
+    private let quantum = Atomic<Int>(0)
+    private let target: Atomic<Int>
+    // Consumer-only state; neither the producer nor UI reads these directly.
+    private var primed = false
+    private var renderTarget: Int
+
+    public init(channelCount: Int, framesPerPacket: Int, targetPackets: Int = 4,
+                maximumPackets: Int = 12) {
+        precondition((1...2).contains(channelCount) && framesPerPacket > 0 && framesPerPacket <= 480)
+        precondition(targetPackets > 0 && maximumPackets >= targetPackets && maximumPackets <= 64)
+        self.channelCount = channelCount
+        self.framesPerPacket = framesPerPacket
+        maximumFrames = framesPerPacket * maximumPackets
+        baseTargetFrames = framesPerPacket * targetPackets
+        renderTarget = baseTargetFrames
+        target = Atomic(baseTargetFrames)
+        var storageFrames = 1
+        while storageFrames < maximumFrames { storageFrames *= 2 }
+        storageMask = UInt64(storageFrames - 1)
+        samples = .allocate(capacity: storageFrames * channelCount)
+        samples.initialize(repeating: 0, count: storageFrames * channelCount)
+    }
+
+    deinit { samples.deallocate() }
+
+    /// Producer only. A full ring refuses the entire new packet; it never moves
+    /// the consumer cursor or overwrites samples that the audio thread may read.
+    public func write(_ interleaved: Data) -> Bool {
+        let bytesPerFrame = channelCount * MemoryLayout<Float>.size
+        guard !interleaved.isEmpty, interleaved.count % bytesPerFrame == 0 else { return false }
+        let frameCount = interleaved.count / bytesPerFrame
+        guard frameCount <= framesPerPacket else { return false }
+        let head = written.load(ordering: .relaxed)
+        let occupied = head &- read.load(ordering: .acquiring)
+        guard occupied <= UInt64(maximumFrames - frameCount) else { return false }
+        interleaved.withUnsafeBytes { bytes in
+            for frame in 0..<frameCount {
+                let offset = Int((head &+ UInt64(frame)) & storageMask) * channelCount
+                for channel in 0..<channelCount {
+                    samples[offset + channel] = bytes.loadUnaligned(
+                        fromByteOffset: (frame * channelCount + channel) * 4, as: Float.self)
+                }
+            }
+        }
+        written.store(head &+ UInt64(frameCount), ordering: .releasing)
+        return true
+    }
+
+    /// Consumer only. Caller provides planar Float32 output with frameCount
+    /// capacity in each channel. No allocation, locks, logging or dispatch here.
+    @discardableResult
+    public func render(frameCount: Int, left: UnsafeMutablePointer<Float>,
+                       right: UnsafeMutablePointer<Float>? = nil) -> Int {
+        guard frameCount > 0 else { return 0 }
+        left.update(repeating: 0, count: frameCount)
+        right?.update(repeating: 0, count: frameCount)
+        quantum.store(max(quantum.load(ordering: .relaxed), frameCount), ordering: .relaxed)
+        let desired = frameCount >= maximumFrames ? maximumFrames
+            : min(maximumFrames, ((frameCount + framesPerPacket - 1) / framesPerPacket + 2) * framesPerPacket)
+        renderTarget = max(renderTarget, desired)
+        target.store(renderTarget, ordering: .relaxed)
+        let tail = read.load(ordering: .relaxed)
+        let available = Int(written.load(ordering: .acquiring) &- tail)
+        if !primed {
+            guard available >= renderTarget else {
+                silence.wrappingAdd(UInt64(frameCount), ordering: .relaxed)
+                return 0
+            }
+            primed = true
+        }
+        let count = min(frameCount, available)
+        for frame in 0..<count {
+            let offset = Int((tail &+ UInt64(frame)) & storageMask) * channelCount
+            left[frame] = samples[offset]
+            if channelCount == 2 { right?[frame] = samples[offset + 1] }
+        }
+        read.store(tail &+ UInt64(count), ordering: .releasing)
+        rendered.wrappingAdd(UInt64(count), ordering: .relaxed)
+        if count < frameCount {
+            silence.wrappingAdd(UInt64(frameCount - count), ordering: .relaxed)
+            underruns.wrappingAdd(1, ordering: .relaxed)
+            primed = false
+        }
+        return count
+    }
+
+    /// Approximate cross-thread snapshot. Read only on a non-realtime worker.
+    public func snapshot() -> RelayPCMRenderSnapshot {
+        let head = written.load(ordering: .acquiring)
+        let tail = read.load(ordering: .acquiring)
+        return RelayPCMRenderSnapshot(renderedFrames: rendered.load(ordering: .relaxed),
+            silenceFrames: silence.load(ordering: .relaxed), underruns: underruns.load(ordering: .relaxed),
+            maximumQuantumFrames: quantum.load(ordering: .relaxed),
+            targetFrames: target.load(ordering: .relaxed),
+            queuedFrames: Int(min(UInt64(maximumFrames), head &- tail)))
+    }
+}
+
+public struct RelayPCMRenderSnapshot: Sendable {
+    public var renderedFrames: UInt64 = 0
+    public var silenceFrames: UInt64 = 0
+    public var underruns: UInt64 = 0
+    public var maximumQuantumFrames: Int = 0
+    public var targetFrames: Int = 0
+    public var queuedFrames: Int = 0
+    public init() {}
+    fileprivate init(renderedFrames: UInt64, silenceFrames: UInt64, underruns: UInt64,
+                     maximumQuantumFrames: Int, targetFrames: Int, queuedFrames: Int) {
+        self.renderedFrames = renderedFrames; self.silenceFrames = silenceFrames
+        self.underruns = underruns; self.maximumQuantumFrames = maximumQuantumFrames
+        self.targetFrames = targetFrames; self.queuedFrames = queuedFrames
+    }
+}
