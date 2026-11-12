@@ -2,7 +2,7 @@ import Foundation
 import Network
 import RelayTLSBridge
 
-/// Experimental datagram transport factory. Not selected by either application.
+/// Authenticated datagram transport for the negotiated live-media connection.
 /// DTLS authenticates/encrypts individual messages without TCP's ordered stream.
 public enum RelayDTLSParameters {
     public static func make(preSharedKey: Data) throws -> NWParameters {
@@ -17,7 +17,7 @@ public enum RelayDTLSParameters {
         // PSK authenticates the peer; no certificate authentication is requested.
         sec_protocol_options_set_peer_authentication_required(options.securityProtocolOptions, false)
         let key = [UInt8](preSharedKey)
-        let identity = [UInt8]("relay-audio-dtls-probe-v1".utf8)
+        let identity = [UInt8]("relay-media-v1".utf8)
         key.withUnsafeBufferPointer { keyBytes in
             identity.withUnsafeBufferPointer { identityBytes in
                 RelayTLSBridgeAddPreSharedKey(options.securityProtocolOptions,

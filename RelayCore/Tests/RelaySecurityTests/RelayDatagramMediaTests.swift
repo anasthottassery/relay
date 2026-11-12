@@ -1,0 +1,88 @@
+import Foundation
+import Network
+import XCTest
+import RelayCore
+@testable import RelaySecurity
+
+final class RelayDatagramMediaTests: XCTestCase {
+    func testEncryptedMediaReassemblesReordersAndConcealsWithoutBlocking() throws {
+        let stream = UUID()
+        let key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState()
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let port = try XCTUnwrap(state.port)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first {
+            $0.sampleRateHz == 48_000 && $0.channelCount == 2
+        })
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: port, key: key,
+            streamID: stream, format: format, metrics: received)
+        defer { receiver.stop() }
+        receiver.start(onReady: { state.clientReady.signal() }, onPacket: { state.append($0) },
+                       onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(state.clientReady.wait(timeout: .now() + 5), .success)
+        let packets: [RelayPacket] = (0..<3).map { sequence in
+            RelayPacket(type: .audio, sequence: UInt32(sequence),
+                payload: Data((0..<3840).map { UInt8(($0 + sequence) % 251) }))
+        }
+        // Packet 3 is deliberately absent. It must produce silence, not stall.
+        sender.send([packets[0], packets[2], packets[1]])
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 5), .success)
+        receiver.stop()
+        sender.stop()
+        let outputs = state.packets
+        XCTAssertGreaterThanOrEqual(outputs.count, 4)
+        XCTAssertEqual(Array(outputs.prefix(3)).map(\.sequence), [0, 1, 2])
+        XCTAssertEqual(Array(outputs.prefix(3)).map(\.payload), packets.map(\.payload))
+        XCTAssertEqual(outputs.dropFirst(3).first?.payload, Data(repeating: 0, count: 3840))
+        XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: "; "))
+        let events = received.snapshot().counters.mediaEvents ?? [:]
+        XCTAssertEqual(events[RelayMediaEvent.datagramsReceived.rawValue], 12)
+        XCTAssertGreaterThanOrEqual(events[RelayMediaEvent.concealedPackets.rawValue] ?? 0, 1)
+        XCTAssertNil(events[RelayMediaEvent.invalidDatagrams.rawValue])
+        XCTAssertNil(sent.snapshot().counters.mediaEvents?[RelayMediaEvent.senderDroppedPackets.rawValue])
+        // stop() is synchronous and idempotent; no callbacks can extend this run.
+        XCTAssertEqual(state.packets.count, outputs.count)
+    }
+
+    func testMediaOfferRoundTripAndValidation() throws {
+        let offer = RelayMediaOffer(port: 45_678, key: RelayMediaKey.generate())
+        let message = RelayControlMessage(kind: .audioFormatOffer, mediaOffer: offer)
+        XCTAssertEqual(try RelayControlCodec.decode(RelayControlCodec.encode(message)), message)
+        XCTAssertEqual(message.protocolVersion, 5)
+        XCTAssertTrue(offer.isValid)
+        XCTAssertFalse(RelayMediaOffer(port: 0, key: offer.key).isValid)
+        XCTAssertFalse(RelayMediaOffer(port: 1, key: Data(repeating: 0, count: 16)).isValid)
+    }
+}
+
+private final class MediaTestState: @unchecked Sendable {
+    private let lock = NSLock()
+    let portReady = DispatchSemaphore(value: 0)
+    let serverReady = DispatchSemaphore(value: 0)
+    let clientReady = DispatchSemaphore(value: 0)
+    let outputsReady = DispatchSemaphore(value: 0)
+    private var storedPort: UInt16?
+    private var storedPackets: [RelayPacket] = []
+    private var storedErrors: [String] = []
+    var port: UInt16? { lock.withLock { storedPort } }
+    var packets: [RelayPacket] { lock.withLock { storedPackets } }
+    var errors: [String] { lock.withLock { storedErrors } }
+    func setPort(_ port: UInt16) {
+        lock.withLock { storedPort = port }
+        portReady.signal()
+    }
+    func append(_ packet: RelayPacket) {
+        lock.withLock {
+            storedPackets.append(packet)
+            if storedPackets.count == 4 { outputsReady.signal() }
+        }
+    }
+    func fail(_ error: String) { lock.withLock { storedErrors.append(error) } }
+}

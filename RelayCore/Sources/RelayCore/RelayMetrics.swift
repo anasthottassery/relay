@@ -79,6 +79,7 @@ public struct RelayMetricsCounters: Codable, Equatable, Sendable {
     /// Optional for backward compatibility with earlier schema-v1 reports.
     /// Keys are RelayTimingStage raw values; timings never contain PCM samples.
     public fileprivate(set) var pipelineTimings: [String: RelayTimingSummary]?
+    public fileprivate(set) var mediaEvents: [String: UInt64]?
 
     public fileprivate(set) var sequenceDiscontinuities: UInt64 = 0
     public fileprivate(set) var missingAudioSequences: UInt64 = 0
@@ -199,7 +200,17 @@ public final class RelayMetricsCollector: @unchecked Sendable {
         counters.pipelineTimings?[stage.rawValue] = summary
     }
 
-    /// Counts raw bytes handed to Relay's stream decoder by Network.framework.
+    public func recordMediaEvent(_ event: RelayMediaEvent, count: UInt64 = 1) {
+        lock.lock()
+        defer { lock.unlock() }
+        if counters.mediaEvents == nil { counters.mediaEvents = [:] }
+        var value = counters.mediaEvents?[event.rawValue] ?? 0
+        add(count, to: &value)
+        counters.mediaEvents?[event.rawValue] = value
+    }
+
+    /// Counts application bytes delivered by Network.framework after decryption,
+    /// including stream framing or media datagram headers, excluding TLS/DTLS/IP overhead.
     public func recordTransportBytesReceived(_ bytes: Int) {
         lock.lock()
         defer { lock.unlock() }

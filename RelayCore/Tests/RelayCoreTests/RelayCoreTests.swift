@@ -358,7 +358,7 @@ final class RelayCoreTests: XCTestCase {
 
         let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(original))
         XCTAssertEqual(decoded, original)
-        XCTAssertEqual(decoded.protocolVersion, 4)
+        XCTAssertEqual(decoded.protocolVersion, 5)
         XCTAssertEqual(decoded.supportedAudioFormats?.count, 4)
         XCTAssertTrue(decoded.supportedAudioFormats?.allSatisfy(\.isValidForRelayV1) ?? false)
     }

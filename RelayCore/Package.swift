@@ -28,7 +28,7 @@ let package = Package(
         ),
         .target(
             name: "RelaySecurity",
-            dependencies: ["RelayTLSBridge"]
+            dependencies: ["RelayTLSBridge", "RelayCore"]
         ),
         .target(
             name: "RelayTLSBridge"
@@ -43,7 +43,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RelaySecurityTests",
-            dependencies: ["RelaySecurity"]
+            dependencies: ["RelaySecurity", "RelayCore"]
         ),
     ],
     swiftLanguageModes: [.v6]

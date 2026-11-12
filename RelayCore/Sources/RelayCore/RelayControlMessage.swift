@@ -16,7 +16,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     }
 
     /// Version of the control-message protocol, independent of the packet envelope version.
-    public static let currentProtocolVersion: UInt16 = 4
+    public static let currentProtocolVersion: UInt16 = 5
 
     public let kind: Kind
     public let protocolVersion: UInt16
@@ -25,6 +25,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     public let supportedAudioFormats: [RelayAudioFormat]?
     public let audioFormat: RelayAudioFormat?
     public let rejectionReason: String?
+    /// Only transmitted inside the paired TLS control stream. Never log this key.
+    public let mediaOffer: RelayMediaOffer?
 
     public init(
         kind: Kind,
@@ -33,7 +35,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         deviceName: String? = nil,
         supportedAudioFormats: [RelayAudioFormat]? = nil,
         audioFormat: RelayAudioFormat? = nil,
-        rejectionReason: String? = nil
+        rejectionReason: String? = nil,
+        mediaOffer: RelayMediaOffer? = nil
     ) {
         self.kind = kind
         self.protocolVersion = protocolVersion
@@ -42,7 +45,15 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         self.supportedAudioFormats = supportedAudioFormats
         self.audioFormat = audioFormat
         self.rejectionReason = rejectionReason
+        self.mediaOffer = mediaOffer
     }
+}
+
+public struct RelayMediaOffer: Codable, Equatable, Sendable {
+    public let port: UInt16
+    public let key: Data
+    public init(port: UInt16, key: Data) { self.port = port; self.key = key }
+    public var isValid: Bool { port > 0 && key.count == 32 }
 }
 
 /// JSON encoding for the initial Relay control-message payload format.
