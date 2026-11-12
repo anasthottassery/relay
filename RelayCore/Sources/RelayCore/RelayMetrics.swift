@@ -322,14 +322,14 @@ public final class RelayMetricsCollector: @unchecked Sendable {
         counters.playbackBuffer = playback
     }
 
-    public func recordPlaybackUnderrun() {
+    public func recordPlaybackUnderrun(count: UInt64 = 1) {
         lock.lock()
         defer { lock.unlock() }
         if counters.playbackBuffer == nil {
             counters.playbackBuffer = RelayPlaybackMetrics(targetFrames: 0)
         }
         guard var playback = counters.playbackBuffer else { return }
-        add(1, to: &playback.underruns)
+        add(count, to: &playback.underruns)
         counters.playbackBuffer = playback
     }
 

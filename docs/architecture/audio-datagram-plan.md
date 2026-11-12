@@ -82,11 +82,11 @@ The sender allows at most 16 submitted datagrams and one queued handoff. When fu
 it discards new audio and records the drop instead of stopping sharing. The
 receiver keeps at most 24 partial packets for 120 ms, then uses an 80 ms initial
 deadline buffer with a 32-packet reorder window. Each missing deadline produces
-10 ms of silence. Late audio is discarded. The audio player has a separate fixed
-40 ms base scheduling target, raised when the observed hardware I/O cycle requires
-more scheduled audio, with a 120 ms total cap. The per-stream hardware requirement
-is retained until stop. These are software buffer settings, not a measured
-end-to-end latency claim.
+10 ms of silence. Late audio is discarded. Live playback now uses a separate
+[render-driven ring](render-driven-playback.md), with a 40 ms base prebuffer,
+raised to cover the actual render callback quantum plus two packets, capped at
+120 ms. The largest per-stream requirement is retained until stop. These are
+software buffer settings, not a measured end-to-end latency claim.
 
 Quality under loss remains experimental. A large forward sequence jump reanchors
 playout; continuous clock-drift compensation and recovery from prolonged capture

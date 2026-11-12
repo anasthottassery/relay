@@ -85,6 +85,20 @@ Sanitizer, including simultaneous production and rendering; no races were report
 The physical-iPhone integration build also passed. These results do not establish
 screen-off listening quality.
 
+The iPhone integration routes only live DTLS PCM to `RelayIOSLiveAudioPlayer`.
+The receiver is stopped before the renderer at stream end, connection failure or
+reconnect, preventing writes into a stopped stream. The audio session lease is
+released after engine stop. Final metric export samples the renderer first and
+retains its configuration in report context. Background audio capability stays
+enabled; display wakefulness is not required by the implementation.
+
+Validation for this integration: 99 shared tests passed (88 core XCTest, seven
+transport XCTest and four Swift Testing security cases); the device-targeted iOS
+build succeeded. The five ring tests also passed with Thread Sanitizer enabled.
+The next physical run must compare awake and screen-off listening, local ring
+overflow/underruns, network concealment and actual render quantum. Keep the Mac,
+router, clip, transport and network deadline settings unchanged for that comparison.
+
 References:
 - [Apple: source-node rendering](https://developer.apple.com/documentation/avfaudio/avaudiosourcenode/init(format:renderblock:))
 - [Apple: render block parameters and constraints](https://developer.apple.com/documentation/avfaudio/avaudiosourcenoderenderblock)

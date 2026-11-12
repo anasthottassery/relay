@@ -29,7 +29,7 @@ final class RelayTransport {
     private var pendingAudioFormatCompletion: ((Result<RelayAudioFormat, Error>) -> Void)?
     private let metrics: RelayMetricsCollector
     private let audioReceiver: RelayIOSAudioPacketReceiver
-    private let mediaPlayer: RelayIOSAudioPlayer
+    private let mediaPlayer: RelayIOSLiveAudioPlayer
     private var mediaReceiver: RelayDatagramReceiver?
     private var metricsRunActive = false
     private var metricsContext: [String: String] = [:]
@@ -45,7 +45,7 @@ final class RelayTransport {
         let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
         self.metrics = metrics
         let player = RelayIOSAudioPlayer(metrics: metrics)
-        self.mediaPlayer = player
+        self.mediaPlayer = RelayIOSLiveAudioPlayer(metrics: metrics)
         self.audioReceiver = RelayIOSAudioPacketReceiver(
             audioPlayer: player,
             metrics: metrics
@@ -85,6 +85,7 @@ final class RelayTransport {
         }
 
         mediaReceiver?.stop(); mediaReceiver = nil
+        mediaPlayer.stop()
         audioReceiver.resetForNewSession()
         finishMetricsRun()
         if let requestID = pendingAudioFormatRequestID {
@@ -446,11 +447,7 @@ final class RelayTransport {
                           case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint else {
                         throw RelayTransportError.peerRejectedFormat("Invalid audio endpoint or stream key.")
                     }
-                    try mediaPlayer.start(format: format,
-                        bufferConfiguration: RelayPlaybackBufferConfiguration(minimumTargetPackets: 2,
-                            initialTargetPackets: 4, maximumTargetPackets: 12,
-                            stableIntervalsBeforeDecrease: 200, adaptationEnabled: false),
-                        measureArrival: false)
+                    try mediaPlayer.start(format: format)
                     let receiver = try RelayDatagramReceiver(host: host, port: offer.port, key: offer.key,
                         streamID: message.requestID, format: format, metrics: metrics)
                     mediaReceiver = receiver
@@ -458,6 +455,7 @@ final class RelayTransport {
                     activeMacAudioStreamRequestID = message.requestID
                     lastIOSReceiveAudioFormat = format
                     metricsContext["mediaTransport"] = "DTLS 1.2 PSK / UDP; 80 ms deadline buffer"
+                    metricsContext["playbackImplementation"] = "AVAudioSourceNode / bounded SPSC PCM ring"
                     receiver.start(onReady: { [weak self] in
                         DispatchQueue.main.async {
                             guard let self, self.activeMacAudioStreamRequestID == message.requestID else { return }
@@ -539,7 +537,7 @@ final class RelayTransport {
             }
             if let mediaReceiver {
                 mediaReceiver.stop(); self.mediaReceiver = nil
-                mediaPlayer.endStream()
+                mediaPlayer.stop()
             } else { audioReceiver.endStream() }
             activeMacAudioFormat = nil
             activeMacAudioStreamRequestID = nil
@@ -651,6 +649,9 @@ final class RelayTransport {
             context["peerSessionID"] = activeSessionID.uuidString
         }
         context.merge(metricsContext) { _, newValue in newValue }
+        if metricsContext["playbackImplementation"] != nil {
+            context.merge(mediaPlayer.diagnosticContext()) { _, newValue in newValue }
+        }
         let report = metrics.makeReport(context: context)
         let snapshot = report.snapshot
         let filename = "relay-metrics-ios-\(snapshot.runID.uuidString).json"
@@ -681,6 +682,7 @@ final class RelayTransport {
         guard self.connection === connection else { return }
         cancelSecureHandshakeTimeout()
         mediaReceiver?.stop(); mediaReceiver = nil
+        mediaPlayer.stop()
         audioReceiver.resetForNewSession()
         finishMetricsRun()
         self.connection = nil

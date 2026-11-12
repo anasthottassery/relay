@@ -1,5 +1,13 @@
 # Screen-off playback investigation
 
+**Latest result:** the hardware-budget correction did not improve the user's
+screen-off test. The next report showed a constant 21.333 ms reported I/O duration,
+342 local overflow chunks and completion processing gaps up to 163.93 ms. Live
+playback now uses a [render-driven PCM ring](../architecture/render-driven-playback.md)
+instead of AVAudioPlayerNode completion-led replenishment. The following sections
+preserve the earlier hypothesis and its test procedure for learning; they are not
+a claim that the hardware-budget experiment fixed screen-off audio.
+
 ## Observation and evidence, 2026-11-12
 
 After `2d1c898`, the user reports substantially smoother Mac-to-iPhone audio while
