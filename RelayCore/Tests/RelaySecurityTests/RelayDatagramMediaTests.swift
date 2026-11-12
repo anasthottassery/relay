@@ -46,6 +46,12 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertEqual(events[RelayMediaEvent.datagramsReceived.rawValue], 12)
         XCTAssertGreaterThanOrEqual(events[RelayMediaEvent.concealedPackets.rawValue] ?? 0, 1)
         XCTAssertNil(events[RelayMediaEvent.invalidDatagrams.rawValue])
+        let timestamped = events[RelayMediaEvent.timestampedDatagrams.rawValue] ?? 0
+        let untimestamped = events[RelayMediaEvent.datagramsWithoutReceiveTimestamp.rawValue] ?? 0
+        XCTAssertEqual(timestamped + untimestamped, 12)
+        XCTAssertEqual(received.snapshot().counters.pipelineTimings?[RelayTimingStage.mediaIPToCallback.rawValue]?.sampleCount ?? 0,
+            timestamped)
+        print("DTLS timestamp coverage: \(timestamped) available, \(untimestamped) unavailable")
         XCTAssertNil(sent.snapshot().counters.mediaEvents?[RelayMediaEvent.senderDroppedPackets.rawValue])
         // stop() is synchronous and idempotent; no callbacks can extend this run.
         XCTAssertEqual(state.packets.count, outputs.count)

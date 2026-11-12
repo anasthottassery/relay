@@ -4,6 +4,9 @@ Status: **PROVISIONAL direction**, with an **EXPERIMENTAL** DTLS implementation.
 The scratch branch now integrates this candidate for Mac system audio. It is not
 release-qualified. The first device run improved awake playback, but screen-off
 breakup remains under [investigation](../testing/screen-off-playback.md).
+The verified render-ring run narrowed the dominant failures to late media delivery;
+the current [media scheduling experiment](../testing/media-delivery-scheduling.md)
+is separately identified and is not yet a validated network fix.
 
 ## Problem and evidence
 

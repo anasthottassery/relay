@@ -5,6 +5,9 @@ import RelayTLSBridge
 /// Authenticated datagram transport for the negotiated live-media connection.
 /// DTLS authenticates/encrypts individual messages without TCP's ordered stream.
 public enum RelayDTLSParameters {
+    /// Raw stereo PCM is a moderate-rate, constant real-time flow. This requests
+    /// low-delay scheduling; it neither reserves Wi-Fi airtime nor guarantees it.
+    public static let mediaServiceClass: NWParameters.ServiceClass = .interactiveVideo
     public static func make(preSharedKey: Data) throws -> NWParameters {
         guard preSharedKey.count == RelayPairingSecretStore.secretLength else {
             throw RelayPairingSecretError.invalidSecretLength
@@ -25,6 +28,11 @@ public enum RelayDTLSParameters {
                     identityBytes.baseAddress, identityBytes.count)
             }
         }
-        return NWParameters(dtls: options, udp: NWProtocolUDP.Options())
+        let parameters = NWParameters(dtls: options, udp: NWProtocolUDP.Options())
+        parameters.serviceClass = mediaServiceClass
+        if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
+            ip.shouldCalculateReceiveTime = true
+        }
+        return parameters
     }
 }

@@ -3,4 +3,5 @@ public enum RelayMediaEvent: String, Sendable {
     case latePackets, duplicatePackets, concealedPackets, resynchronizations
     case senderDroppedPackets, skippedDeadlines
     case renderedFrames, renderSilenceFrames
+    case timestampedDatagrams, datagramsWithoutReceiveTimestamp
 }

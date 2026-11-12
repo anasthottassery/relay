@@ -925,6 +925,7 @@ final class RelayTransport {
             "implementationID": RelayBuildIdentity.current,
             "transport": "Network.framework TLS 1.2 PSK over TCP",
             "mediaTransport": usedDatagramMedia ? "DTLS 1.2 PSK / UDP; 80 ms deadline buffer" : "TCP diagnostics",
+            "mediaServiceClass": usedDatagramMedia ? String(describing: RelayDTLSParameters.mediaServiceClass) : "not used",
             "networkServiceClass": connection.map { String(describing: $0.parameters.serviceClass) } ?? "disconnected",
             "endpoint": "macOS peer",
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,

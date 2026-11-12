@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import CryptoKit
+import Darwin
 import RelayCore
 
 /// One fresh key per stream, sent only over the paired TLS control connection.
@@ -116,6 +117,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var stopped = false
     private var lastArrival: UInt64?
+    private var lastIPArrival: UInt64?
+    private var lastCallbackArrival: UInt64?
     private var expired: UInt64 = 0
     private var skipped: UInt64 = 0
     private var ready = false
@@ -156,9 +159,26 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         }
     }
     private func receive(onFailure: @escaping @Sendable (String) -> Void) {
-        connection.receiveMessage { [weak self] data, _, complete, error in
+        connection.receiveMessage { [weak self] data, context, complete, error in
             guard let self, !self.stopped else { return }
             if let data, complete {
+                // Network's IP timestamps use MONOTONIC_RAW, not DispatchTime's
+                // uptime clock. Never subtract timestamps from different clocks.
+                let rawNow = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+                if let last = self.lastCallbackArrival, rawNow >= last {
+                    self.metrics.recordTiming(.mediaDatagramCallbackInterval, nanoseconds: rawNow - last)
+                }
+                self.lastCallbackArrival = rawNow
+                if let ip = context?.protocolMetadata(definition: NWProtocolIP.definition) as? NWProtocolIP.Metadata,
+                   ip.receiveTime > 0, rawNow >= ip.receiveTime {
+                    let receivedAt = ip.receiveTime
+                    self.metrics.recordMediaEvent(.timestampedDatagrams)
+                    self.metrics.recordTiming(.mediaIPToCallback, nanoseconds: rawNow - receivedAt)
+                    if let last = self.lastIPArrival, receivedAt >= last {
+                        self.metrics.recordTiming(.mediaIPArrivalInterval, nanoseconds: receivedAt - last)
+                    }
+                    self.lastIPArrival = receivedAt
+                } else { self.metrics.recordMediaEvent(.datagramsWithoutReceiveTimestamp) }
                 self.metrics.recordMediaEvent(.datagramsReceived)
                 self.metrics.recordTransportBytesReceived(data.count)
                 let now = DispatchTime.now().uptimeNanoseconds

@@ -456,6 +456,7 @@ final class RelayTransport {
                     activeMacAudioStreamRequestID = message.requestID
                     lastIOSReceiveAudioFormat = format
                     metricsContext["mediaTransport"] = "DTLS 1.2 PSK / UDP; 80 ms deadline buffer"
+                    metricsContext["mediaServiceClass"] = String(describing: RelayDTLSParameters.mediaServiceClass)
                     metricsContext["playbackImplementation"] = "AVAudioSourceNode / bounded SPSC PCM ring"
                     receiver.start(onReady: { [weak self] in
                         DispatchQueue.main.async {
