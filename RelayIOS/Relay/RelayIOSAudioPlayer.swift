@@ -5,8 +5,9 @@ import RelayCore
 /// Owns one bounded playback stream. All mutable state and AVAudioEngine operations
 /// are serialized on `playbackQueue`; the render completion only enqueues a small
 /// state update onto that queue.
-final class RelayIOSAudioPlayer: @unchecked Sendable {
-    private let playbackQueue = DispatchQueue(label: "relay.ios.playback")
+nonisolated final class RelayIOSAudioPlayer: @unchecked Sendable {
+    private let playbackQueue = DispatchQueue(label: "relay.ios.playback", qos: .userInitiated)
+    private var measurePacketArrival = true
 
     private var audioEngine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
@@ -36,7 +37,8 @@ final class RelayIOSAudioPlayer: @unchecked Sendable {
 
     func start(
         format: RelayAudioFormat,
-        bufferConfiguration: RelayPlaybackBufferConfiguration = .relayV1Default
+        bufferConfiguration: RelayPlaybackBufferConfiguration = .relayV1Default,
+        measureArrival: Bool = true
     ) throws {
         guard format.isValidForRelayV1,
               bufferConfiguration.isValid,
@@ -51,6 +53,7 @@ final class RelayIOSAudioPlayer: @unchecked Sendable {
 
         try playbackQueue.sync {
             stopLocked()
+            measurePacketArrival = measureArrival
             try RelayAudioSessionCoordinator.shared.acquirePlayback()
             ownsAudioSessionLease = true
             let engine = AVAudioEngine()
@@ -115,7 +118,7 @@ final class RelayIOSAudioPlayer: @unchecked Sendable {
 
             let frameCount = data.count / wireFormat.bytesPerFrame
             let now = DispatchTime.now().uptimeNanoseconds
-            if let previousArrival = lastPacketArrivalNanoseconds, now >= previousArrival {
+            if measurePacketArrival, let previousArrival = lastPacketArrivalNanoseconds, now >= previousArrival {
                 let interval = now - previousArrival
                 let adjustment = controller.observeArrival(
                     intervalNanoseconds: interval,

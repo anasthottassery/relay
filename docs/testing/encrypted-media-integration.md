@@ -69,3 +69,19 @@ sender drops, late packets, concealment, underruns and format failures. Compare
 with the saved TCP baseline; follow with longer and interruption tests only after
 the basic run passes. Cross-device audio quality and drift are not proven by the
 local tests.
+
+## 2026-11-12 implementation check
+
+- Shared package: 80 RelayCore XCTest cases, seven transport XCTest cases and
+  four Swift Testing security cases passed (91 total).
+- Mac capture regression: three tests passed, including a parameterized test
+  with two cases (four executions); no reported runtime warnings.
+- Signed RelayMac and device-targeted RelayIOS builds succeeded.
+- The matching iPhone build was installed. Physical listening results remain
+  pending; installation and loopback integrity do not establish audio quality.
+
+The platform integration waits for both DTLS readiness and format acceptance
+before starting Mac capture. Stream stop, failure and disconnect tear down the
+media association; the phone quiesces media/playback before its final metrics
+snapshot. The established iPhone-to-Mac proof of concept and TCP fixture path
+remain available as diagnostics.

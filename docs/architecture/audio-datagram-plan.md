@@ -1,7 +1,8 @@
 # Live audio delivery: transport revision
 
 Status: **PROVISIONAL direction**, with an **EXPERIMENTAL** DTLS implementation.
-This is a staged migration plan, not a description of the current shipping path.
+The scratch branch now integrates this candidate for Mac system audio. It is not
+release-qualified; the first cross-device listening and metrics run is pending.
 
 ## Problem and evidence
 
@@ -32,7 +33,7 @@ would trade more latency for tolerance; priority hints did not solve this test.
 | Require encryption and authenticated peers on every audio path | LOCKED | No plaintext fallback or trust-all certificate callback |
 | Bound memory, queued audio age and unauthenticated work | LOCKED | A slow or hostile peer must not create unbounded allocation or delay |
 | Use Network.framework DTLS 1.2 PSK as the first datagram candidate | EXPERIMENTAL | Local handshake and payload tests precede cross-device validation |
-| Bind a fresh media key and media connection to one negotiated stream | PROVISIONAL | Specify key derivation, fresh salt, stream identity and teardown before integration |
+| Bind a fresh media key and media connection to one negotiated stream | PROVISIONAL | Protocol v5 sends a random 256-bit stream key over the paired TLS connection; see implementation contract below |
 | Keep Float32 PCM initially for comparison | PROVISIONAL | Isolate transport behavior before codec changes; bandwidth is still approximately 3.07 Mbit/s for stereo at 48 kHz |
 | Datagram application payload ceiling of 1,152 bytes | PROVISIONAL | Leaves space for UDP/IP and DTLS framing; validate real paths and IPv6 |
 | Render by a sample timeline; expire late audio and conceal gaps | LOCKED behavior | Datagram delivery alone does not provide usable playback |
@@ -40,17 +41,19 @@ would trade more latency for tolerance; priority hints did not solve this test.
 
 RelayCore owns strict media envelope parsing, bounded reassembly and deterministic
 deadline/reordering policy. It owns no sockets, AVAudioEngine or permission APIs.
-RelaySecurity owns platform network-security configuration and media-key derivation.
+RelaySecurity owns platform network-security configuration, random media keys and
+the bounded DTLS sender/receiver. Its receiver composes RelayCore's pure policies.
 macOS owns system capture and paced, bounded media submission. iOS owns the audio
 session, deadline-driven playout and hardware clock. UI state remains on MainActor;
 media processing must have explicit queue ownership and bounded handoffs.
 
-## Required media contract before connecting apps
+## Implemented media contract (protocol v5)
 
-Define a versioned datagram envelope containing stream identity, audio packet
-sequence/sample position and fragment index/count. A 3,840-byte stereo 10 ms PCM
-packet cannot fit in one small datagram. Fragment it at the application boundary
-or negotiate a smaller audio quantum; do not depend on IP fragmentation.
+The RLYD v1 envelope contains stream UUID, UInt32 audio sequence and fragment
+index/count. Each sequence represents 10 ms of negotiated PCM. A 3,840-byte stereo
+packet uses four fragments, each with 960 PCM bytes and a 32-byte header. This
+keeps application datagrams at 992 bytes, below the provisional 1,152-byte ceiling.
+See [the parser and deadline contract](../testing/media-deadlines.md).
 
 Authenticate before parsing. Reject wrong streams, invalid lengths, inconsistent
 fragment counts, duplicates and stale data. Reassembly storage must be bounded
@@ -58,18 +61,34 @@ both by count and age. A missing fragment expires that audio packet; it must not
 hold later audio indefinitely. The receiver schedules by audio sample position,
 not by comparing unsynchronized device wall clocks.
 
-Specify a fresh media key derived with a standard KDF from the paired secret and
-fresh negotiated session/stream context over the existing authenticated channel.
-Never log that key. Authenticate the datagram association and confirm receiver
-readiness before muting/capturing. On disconnect, destroy the association, erase
-its pending state and restore Mac output. Limit concurrent handshakes and timeouts.
-The current transport probe does not yet implement this session binding.
+Each stream generates a fresh CryptoKit 256-bit symmetric key. The earlier KDF
+proposal is superseded: a random key sent only inside the existing authenticated
+TLS connection is simpler and avoids a custom derivation protocol. The offer
+includes the UDP port and key; its request UUID is the media stream UUID. The
+iPhone uses the authenticated control connection's remote host, not an arbitrary
+host supplied in JSON. Neither keys nor control payloads are logged or reported.
+This PSK design does not claim forward secrecy or secure erasure of Swift Data.
 
-Loss handling must output the expected number of frames and advance the timeline.
-Initial bounded silence/fade concealment can establish correctness; quality under
-loss remains experimental. Recover to fresh audio after an outage instead of
-replaying accumulated old samples. Report expired, missing, concealed and rendered
-frames separately. Clock drift remains a release gate even on a loss-free network.
+Both endpoints complete DTLS authentication before the iPhone acknowledges the
+format and the Mac starts muted capture. One peer may handshake per listener,
+with an eight-second readiness timeout. Disconnect/stop destroys the association,
+discards queued media and restores Mac output. A new stream uses a new key and UUID.
+The envelope version remains separate from the new control version 5; both apps
+must be updated together. TCP remains available for the existing diagnostic
+fixtures and microphone proof of concept.
+
+The sender allows at most 16 submitted datagrams and one queued handoff. When full,
+it discards new audio and records the drop instead of stopping sharing. The
+receiver keeps at most 24 partial packets for 120 ms, then uses an 80 ms initial
+deadline buffer with a 32-packet reorder window. Each missing deadline produces
+10 ms of silence. Late audio is discarded. The audio player has a separate fixed
+40 ms initial scheduling target and a 120 ms cap. These are software buffer
+settings, not a measured end-to-end latency claim.
+
+Quality under loss remains experimental. A large forward sequence jump reanchors
+playout; continuous clock-drift compensation and recovery from prolonged capture
+pauses remain release gates. Report expired, concealed, late and rendered audio
+separately. Silence concealment preserves time but cannot restore lost sound.
 
 ## Small commit sequence
 

@@ -29,6 +29,8 @@ final class RelayTransport {
     private var pendingAudioFormatCompletion: ((Result<RelayAudioFormat, Error>) -> Void)?
     private let metrics: RelayMetricsCollector
     private let audioReceiver: RelayIOSAudioPacketReceiver
+    private let mediaPlayer: RelayIOSAudioPlayer
+    private var mediaReceiver: RelayDatagramReceiver?
     private var metricsRunActive = false
     private var metricsContext: [String: String] = [:]
     private var pingTimer: DispatchSourceTimer?
@@ -42,8 +44,10 @@ final class RelayTransport {
     init() {
         let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
         self.metrics = metrics
+        let player = RelayIOSAudioPlayer(metrics: metrics)
+        self.mediaPlayer = player
         self.audioReceiver = RelayIOSAudioPacketReceiver(
-            audioPlayer: RelayIOSAudioPlayer(metrics: metrics),
+            audioPlayer: player,
             metrics: metrics
         )
     }
@@ -80,6 +84,8 @@ final class RelayTransport {
             return
         }
 
+        mediaReceiver?.stop(); mediaReceiver = nil
+        audioReceiver.resetForNewSession()
         finishMetricsRun()
         if let requestID = pendingAudioFormatRequestID {
             finishAudioFormatNegotiation(
@@ -99,6 +105,7 @@ final class RelayTransport {
         activeMacAudioFormat = nil
         activeMacAudioStreamRequestID = nil
         lastIOSReceiveAudioFormat = nil
+        mediaReceiver?.stop(); mediaReceiver = nil
         audioReceiver.resetForNewSession()
         onMacAudioStreamState?(false, nil)
         pendingAudioFormatRequestID = nil
@@ -433,6 +440,46 @@ final class RelayTransport {
             }
 
             do {
+                if let offer = message.mediaOffer {
+                    guard offer.isValid,
+                          let connection,
+                          case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint else {
+                        throw RelayTransportError.peerRejectedFormat("Invalid audio endpoint or stream key.")
+                    }
+                    try mediaPlayer.start(format: format,
+                        bufferConfiguration: RelayPlaybackBufferConfiguration(minimumTargetPackets: 2,
+                            initialTargetPackets: 4, maximumTargetPackets: 12,
+                            stableIntervalsBeforeDecrease: 200, adaptationEnabled: false),
+                        measureArrival: false)
+                    let receiver = try RelayDatagramReceiver(host: host, port: offer.port, key: offer.key,
+                        streamID: message.requestID, format: format, metrics: metrics)
+                    mediaReceiver = receiver
+                    activeMacAudioFormat = format
+                    activeMacAudioStreamRequestID = message.requestID
+                    lastIOSReceiveAudioFormat = format
+                    metricsContext["mediaTransport"] = "DTLS 1.2 PSK / UDP; 80 ms deadline buffer"
+                    receiver.start(onReady: { [weak self] in
+                        DispatchQueue.main.async {
+                            guard let self, self.activeMacAudioStreamRequestID == message.requestID else { return }
+                            self.sendControlMessage(RelayControlMessage(kind: .audioFormatAccepted,
+                                requestID: message.requestID, deviceName: "RelayIOS", audioFormat: format))
+                            self.onMacAudioStreamState?(true, format)
+                        }
+                    }, onPacket: { [player = self.mediaPlayer, metrics = self.metrics] packet in
+                        let began = DispatchTime.now().uptimeNanoseconds
+                        player.enqueue(packet.payload)
+                        metrics.recordTiming(.audioPlaybackEnqueue,
+                            nanoseconds: DispatchTime.now().uptimeNanoseconds - began)
+                    }, onFailure: { [weak self] error in
+                        DispatchQueue.main.async {
+                            guard let self, self.activeMacAudioStreamRequestID == message.requestID,
+                                  let connection = self.connection else { return }
+                            self.handleDisconnect(connection, status: "Audio connection failed: \(error)")
+                            connection.cancel()
+                        }
+                    })
+                    return
+                }
                 try audioReceiver.beginStream(format: format)
                 activeMacAudioFormat = format
                 activeMacAudioStreamRequestID = message.requestID
@@ -448,6 +495,9 @@ final class RelayTransport {
                 onMacAudioStreamState?(true, format)
                 print("Accepted Mac audio stream:", format.description)
             } catch {
+                mediaReceiver?.stop(); mediaReceiver = nil
+                mediaPlayer.stop()
+                activeMacAudioFormat = nil; activeMacAudioStreamRequestID = nil
                 sendControlMessage(
                     RelayControlMessage(
                         kind: .audioFormatRejected,
@@ -487,7 +537,10 @@ final class RelayTransport {
                 print("Ignoring unmatched or stale Mac audio-stream end")
                 return
             }
-            audioReceiver.endStream()
+            if let mediaReceiver {
+                mediaReceiver.stop(); self.mediaReceiver = nil
+                mediaPlayer.endStream()
+            } else { audioReceiver.endStream() }
             activeMacAudioFormat = nil
             activeMacAudioStreamRequestID = nil
             onMacAudioStreamState?(false, nil)
@@ -627,8 +680,9 @@ final class RelayTransport {
     private func handleDisconnect(_ connection: NWConnection, status: String = "Disconnected") {
         guard self.connection === connection else { return }
         cancelSecureHandshakeTimeout()
-        finishMetricsRun()
+        mediaReceiver?.stop(); mediaReceiver = nil
         audioReceiver.resetForNewSession()
+        finishMetricsRun()
         self.connection = nil
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0

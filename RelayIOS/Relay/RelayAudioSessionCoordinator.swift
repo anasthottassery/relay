@@ -3,7 +3,7 @@ import Foundation
 
 /// Keeps the shared iOS audio session active while either capture or Relay playback
 /// is in use. This prevents stopping one direction from deactivating the other.
-final class RelayAudioSessionCoordinator {
+nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
     static let shared = RelayAudioSessionCoordinator()
 
     private let lock = NSLock()
