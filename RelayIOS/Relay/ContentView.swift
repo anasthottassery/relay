@@ -185,6 +185,7 @@ struct ContentView: View {
 
             }
             DisclosureGroup("Diagnostics") {
+            Text("Test build: \(RelayBuildIdentity.current)").font(.caption).textSelection(.enabled)
             Button("Save Metrics Report") {
                 guard let url = transport.exportMetricsReport() else {
                     status = "Connect to a Mac before saving a metrics report"

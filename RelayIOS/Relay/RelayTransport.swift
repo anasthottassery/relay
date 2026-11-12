@@ -42,6 +42,7 @@ final class RelayTransport {
     var onConnectionStatus: ((String) -> Void)?
 
     init() {
+        print("Relay implementation:", RelayBuildIdentity.current)
         let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
         self.metrics = metrics
         let player = RelayIOSAudioPlayer(metrics: metrics)
@@ -471,9 +472,11 @@ final class RelayTransport {
                     }, onFailure: { [weak self] error in
                         DispatchQueue.main.async {
                             guard let self, self.activeMacAudioStreamRequestID == message.requestID,
-                                  let connection = self.connection else { return }
-                            self.handleDisconnect(connection, status: "Audio connection failed: \(error)")
-                            connection.cancel()
+                                  self.connection != nil else { return }
+                            // DTLS may close before the TLS stream-end arrives.
+                            // A media association ending does not end the paired session.
+                            print("Media connection ended:", error)
+                            self.endMacAudioStream(requestID: message.requestID, notifyPeer: true)
                         }
                     })
                     return
@@ -535,13 +538,7 @@ final class RelayTransport {
                 print("Ignoring unmatched or stale Mac audio-stream end")
                 return
             }
-            if let mediaReceiver {
-                mediaReceiver.stop(); self.mediaReceiver = nil
-                mediaPlayer.stop()
-            } else { audioReceiver.endStream() }
-            activeMacAudioFormat = nil
-            activeMacAudioStreamRequestID = nil
-            onMacAudioStreamState?(false, nil)
+            endMacAudioStream(requestID: message.requestID, notifyPeer: false)
 
         case .ping:
             sendControlMessage(
@@ -562,6 +559,23 @@ final class RelayTransport {
                 metrics.recordRoundTripTime(nanoseconds: now - startedAt)
             }
         }
+    }
+
+    private func endMacAudioStream(requestID: UUID, notifyPeer: Bool) {
+        guard activeMacAudioStreamRequestID == requestID else { return }
+        // Invalidate first so already-queued DTLS callbacks cannot end a later stream.
+        activeMacAudioStreamRequestID = nil
+        activeMacAudioFormat = nil
+        if let mediaReceiver {
+            mediaReceiver.stop(); self.mediaReceiver = nil
+            mediaPlayer.stop()
+        } else { audioReceiver.endStream() }
+        onMacAudioStreamState?(false, nil)
+        if notifyPeer {
+            sendControlMessage(RelayControlMessage(kind: .audioStreamEnded,
+                requestID: requestID, deviceName: "RelayIOS"))
+        }
+        if metricsRunActive { _ = writeMetricsReport() }
     }
 
     private func startPingTimer(for connection: NWConnection) {
@@ -635,6 +649,7 @@ final class RelayTransport {
 
     private func writeMetricsReport() -> URL? {
         var context = [
+            "implementationID": RelayBuildIdentity.current,
             "transport": "Network.framework TLS 1.2 PSK over TCP",
             "networkServiceClass": connection.map { String(describing: $0.parameters.serviceClass) } ?? "disconnected",
             "endpoint": "iOS peer",

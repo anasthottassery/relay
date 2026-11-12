@@ -162,7 +162,15 @@ final class RelayTransport {
                     self.onSharingError?(message)
                     self.finishMacStreamNegotiation(requestID: requestID, result: .failure(
                         NSError(domain: "RelayMedia", code: 1, userInfo: [NSLocalizedDescriptionKey: message])))
-                    self.disconnectPeer()
+                    if let connection = self.connection, self.activeMacStreamRequestID == requestID {
+                        self.endMacOutgoingStream(requestID: requestID, over: connection)
+                    } else {
+                        self.stopMediaTransport()
+                        if let connection = self.connection {
+                            self.sendControlMessage(RelayControlMessage(kind: .audioStreamEnded,
+                                requestID: requestID, deviceName: "RelayMac"), over: connection)
+                        }
+                    }
                 }
             })
         } else {
@@ -768,6 +776,14 @@ final class RelayTransport {
             )
 
         case .audioStreamEnded:
+            // Either endpoint can end one identified stream. DTLS closure may
+            // reach the receiver before the reliable stream-end control message.
+            if activeMacStreamRequestID == message.requestID || pendingMacStreamRequestID == message.requestID {
+                finishMacStreamNegotiation(requestID: message.requestID,
+                    result: .failure(RelayMacTransportError.peerRejectedFormat("The iPhone stopped this audio stream.")))
+                stopMacTestFixture(sendEndMessage: false)
+                return
+            }
             guard activeAudioStreamRequestID == message.requestID,
                   activeAudioFormat != nil else {
                 print("Ignoring an unmatched or stale audio stream end")
@@ -906,6 +922,7 @@ final class RelayTransport {
         let sendFormat = lastMacSendAudioFormat?.description ?? "not negotiated"
         let receiveFormat = lastNegotiatedAudioFormat?.description ?? "not negotiated"
         var context = [
+            "implementationID": RelayBuildIdentity.current,
             "transport": "Network.framework TLS 1.2 PSK over TCP",
             "mediaTransport": usedDatagramMedia ? "DTLS 1.2 PSK / UDP; 80 ms deadline buffer" : "TCP diagnostics",
             "networkServiceClass": connection.map { String(describing: $0.parameters.serviceClass) } ?? "disconnected",

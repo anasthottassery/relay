@@ -92,6 +92,7 @@ struct ContentView: View {
                 }
                 DisclosureGroup("Diagnostics") {
                     VStack(alignment: .leading, spacing: 10) {
+                        Text("Test build: \(RelayBuildIdentity.current)").font(.caption).textSelection(.enabled)
                         Text(serverStatus).font(.caption).textSelection(.enabled)
                         Button("Export Metrics") { reportURL = transport.exportMetricsReport() }
                         if let reportURL { ShareLink("Share Metrics Report", item: reportURL) }
