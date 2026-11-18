@@ -27,7 +27,7 @@ media deadlines dominate the observed failures. This does not prove which radio,
 network or app scheduling layer caused the delivery gaps. Renderer silence includes
 initial priming across several streams, so do not treat all of it as dropout time.
 
-## Next bounded experiment
+## Bounded experiment (listening acceptance failed)
 
 **EXPERIMENTAL:** request `NWParameters.ServiceClass.interactiveVideo` on the DTLS
 media connection at both endpoints. Despite its name, this choice describes the
@@ -77,3 +77,106 @@ References:
 - [Apple: network service classes](https://developer.apple.com/documentation/network/nwparameters/serviceclass-swift.enum)
 - [Apple: IP receive timestamp clock](https://developer.apple.com/documentation/network/nwprotocolip/metadata/receivetime)
 - [Apple DTS: isolating network latency](https://developer.apple.com/forums/thread/45210)
+
+## Device result — 2026-11-18
+
+The user still hears breakup both awake and with the display off. The scheduling
+hint has **not** solved the problem. It remains experimental in the build to keep
+the next trace comparable; retaining it is not an endorsement of its effectiveness.
+
+Saved iPhone run `4140B0C6-BCE8-4788-972F-F897F53C66B4`, snapshot file suffix
+`FEA736BF-CE01-485E-B628-ED03F8C032FD`, identifies
+`render-ring-media-qos-20261112` on iOS 26.7.3. Connection duration is 40.68 seconds;
+complete-packet intervals cover about 32.23 seconds of media. Do not calculate a
+media throughput using the entire connection duration.
+
+| Measurement | Observed value |
+| --- | ---: |
+| Complete received audio packets | 3,181 |
+| Concealed output packets | 710 |
+| Late packets | 667 |
+| Expired partial packets | 47 |
+| Maximum datagram callback interval | 704.74 ms |
+| Maximum complete-packet interval | 705.53 ms |
+| Renderer underruns / overflow chunks | 0 / 0 |
+| Maximum playback enqueue delay | 2.50 ms |
+| Datagrams with IP receive timestamps | 0 of 12,841 |
+
+Zero renderer underruns does not mean uninterrupted audible content: the network
+deadline layer supplies synthetic silence that keeps the renderer fed. The 710
+concealed packets represent 7.10 seconds of substituted PCM in this snapshot.
+Late, expired and concealed counts are related observations, not disjoint losses;
+do not add them to estimate a loss percentage.
+
+A **separate live Mac capture** on the same build collected 12,000 outgoing DTLS
+application records over 30.005 seconds, restricted to the negotiated media UDP
+port. All records had 1,029-byte UDP payloads. Record sequence numbers were
+consecutive; maximum inter-record gap was 24.503 ms, p95 10.585 ms and p99 14.995 ms.
+Three gaps exceeded 20 ms; none exceeded the 80 ms deadline buffer. tcpdump reported
+zero kernel capture drops. These are per-datagram intervals, not audio-packet
+intervals: each audio packet has four fragments. Header-only capture used a
+128-byte snapshot; no decrypted audio or media keys were collected.
+
+This establishes regular submission at the Mac capture point for that run. It
+does **not** measure over-the-air delivery, establish the iPhone's receipt time,
+or correlate individual gaps with the earlier saved phone report. The original
+temporary trace/report are local diagnostic artifacts, not repository fixtures.
+Repeatable paired traces are still needed before attributing the delay to the
+driver, access point, iPhone networking stack or receive callback scheduling.
+
+### Next measurement gate
+
+Apple's RVI capture requires a USB-connected iPhone. On this attempt, devicectl
+reported a `localNetwork` development connection, the capture daemon reported no
+available devices, and no RVI interface appeared. Administrator authentication
+alone cannot supply that missing connection. Keep Wi-Fi enabled for Relay media
+while attaching USB for diagnostics. See
+[Apple's packet trace procedure](https://developer.apple.com/documentation/network/recording-a-packet-trace).
+
+Capture both endpoints over the same interval, filtered to the negotiated media
+port. Match direction, DTLS epoch and record sequence; do not subtract unsynchronized
+device timestamps to claim absolute one-way latency. First establish timestamp
+clock provenance, then compare spacing and delay variation. Verify capture-drop
+counts and correlate the resulting run with its implementation ID and report.
+Keep format, buffering and scheduling unchanged during that measurement.
+
+### Paired capture result (USB attached, same Wi-Fi audio path)
+
+After USB attachment, RVI started successfully. A simultaneous 30-second capture
+used the active media port at both endpoints, keeping both apps unchanged. The
+phone metadata identifies incoming `en0` packets for the Relay process.
+
+| Measurement | Mac capture | iPhone RVI capture |
+| --- | ---: | ---: |
+| DTLS application records | 11,644 | 11,064 |
+| First-to-last captured record | 29.111 s | 27.710 s |
+| Maximum inter-record gap | 23.056 ms | 257.318 ms |
+| Gaps above 80 ms | 0 | 61 |
+| Capture-buffer drops reported | 0 | 0 |
+
+Matched 10,901 records by DTLS epoch and sequence within the filtered flow.
+Subtracting the minimum observed timestamp difference removes a constant clock
+offset: relative delay variation was p50 19.688 ms, p95 125.102 ms, p99 195.487 ms,
+maximum 263.399 ms. This is **delay variation**, not absolute one-way latency.
+The capture windows differ at their edges; subtracting their total packet counts
+would give an invalid network-loss estimate. RVI capture timestamps also need
+careful interpretation; no claim is made about an exact radio/driver boundary or
+about sub-millisecond clock synchronization.
+
+The evidence places substantial batching before application delivery. It does not
+isolate the Mac driver, access point, iPhone radio/driver or their interactions.
+The Mac link observation was 2.4 GHz channel 1 (20 MHz), 65 Mbit/s negotiated link
+rate, signal -63 dBm, noise -96 dBm. Link rate is not measured throughput; signal
+strength alone cannot establish the cause.
+
+A follow-up with small 20 Hz ICMPv6 probes to the phone **failed to improve** the
+result. The Mac's maximum record gap was 19.258 ms, but the phone's was 2,540.319 ms;
+relative delay variation p95 was 412.960 ms. This does not establish that probes
+caused the deterioration, since wireless conditions were uncontrolled. It does
+reject this run as evidence for a keepalive fix. All probes and captures stopped
+automatically. No keepalive behavior was added to Relay.
+
+Next compare the same application build on 5 GHz without extra probes. A good
+5 GHz result would identify a useful environmental comparison, not qualify Relay
+for release or remove the need for bounded recovery, drift handling and a latency
+policy on less stable links.
