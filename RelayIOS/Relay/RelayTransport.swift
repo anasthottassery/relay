@@ -40,6 +40,7 @@ final class RelayTransport {
     private var audioObservers: [NSObjectProtocol] = []
     private(set) var listeningState = RelayListeningState()
     var onListeningState: ((RelayListeningState, String?) -> Void)?
+    var onSourcePlaybackStatus: ((String?) -> Void)?
 
     var onPeerAudioFormats: (([RelayAudioFormat]?) -> Void)?
     var onMacAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
@@ -91,6 +92,11 @@ final class RelayTransport {
             }
         }
         onListeningState?(listeningState, failure)
+        if let streamID = activeMacAudioStreamRequestID {
+            onSourcePlaybackStatus?(listeningState.phase == .paused ? "Pausing your Mac’s player…" : "Resuming your Mac’s player…")
+            sendControlMessage(RelayControlMessage(kind: .listeningState, requestID: streamID,
+                deviceName: "RelayIOS", playbackPaused: listeningState.phase == .paused))
+        }
     }
 
     private func observeAudioLifecycle() {
@@ -491,6 +497,12 @@ final class RelayTransport {
         }
 
         switch message.kind {
+        case .listeningState:
+            break // Only the receiving iPhone can request Mac source controls.
+        case .sourcePlaybackStatus:
+            guard message.requestID == activeMacAudioStreamRequestID,
+                  message.playbackPaused == (listeningState.phase == .paused) else { return }
+            onSourcePlaybackStatus?(message.playbackStatus.map { String($0.prefix(300)) })
         case .hello:
             print("Received Hello Relay from:", message.deviceName ?? "unknown peer")
             sendControlMessage(

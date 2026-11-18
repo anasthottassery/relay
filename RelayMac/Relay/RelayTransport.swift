@@ -25,6 +25,8 @@ final class RelayTransport {
     private var macTestFileSource: RelayMacTestFileSource?
     private var systemAudioSource: RelaySystemAudioSource?
     private var mediaSender: RelayDatagramSender?
+    private let playbackController = RelayMacPlaybackController()
+    var onRemotePlaybackStatus: ((String?) -> Void)?
     private var mediaReady = false
     private var pendingMediaStart: (() -> Void)?
     private var usedDatagramMedia = false
@@ -627,6 +629,20 @@ final class RelayTransport {
         }
 
         switch message.kind {
+        case .listeningState:
+            guard message.requestID == activeMacStreamRequestID,
+                  mediaSender != nil, let paused = message.playbackPaused else { return }
+            onRemotePlaybackStatus?(paused ? "iPhone listening paused · Mac output stays muted" : "iPhone listening resumed")
+            playbackController.setPaused(paused, streamID: message.requestID) { [weak self, weak connection] paused, status in
+                guard let self, let connection, self.connection === connection,
+                      self.activeMacStreamRequestID == message.requestID else { return }
+                self.onRemotePlaybackStatus?(status)
+                self.sendControlMessage(RelayControlMessage(kind: .sourcePlaybackStatus,
+                    requestID: message.requestID, deviceName: "RelayMac",
+                    playbackPaused: paused, playbackStatus: status), over: connection)
+            }
+        case .sourcePlaybackStatus:
+            break
         case .hello:
             activeSessionID = message.requestID
             onPeerReady?(true)
@@ -1063,6 +1079,8 @@ final class RelayTransport {
     }
 
     private func stopMediaTransport() {
+        playbackController.end()
+        onRemotePlaybackStatus?(nil)
         pendingMediaStart = nil; mediaReady = false
         mediaSender?.stop(); mediaSender = nil
     }

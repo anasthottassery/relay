@@ -11,12 +11,14 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         case audioFormatAccepted
         case audioFormatRejected
         case audioStreamEnded
+        case listeningState
+        case sourcePlaybackStatus
         case ping
         case pong
     }
 
     /// Version of the control-message protocol, independent of the packet envelope version.
-    public static let currentProtocolVersion: UInt16 = 5
+    public static let currentProtocolVersion: UInt16 = 6
 
     public let kind: Kind
     public let protocolVersion: UInt16
@@ -27,6 +29,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     public let rejectionReason: String?
     /// Only transmitted inside the paired TLS control stream. Never log this key.
     public let mediaOffer: RelayMediaOffer?
+    public let playbackPaused: Bool?
+    public let playbackStatus: String?
 
     public init(
         kind: Kind,
@@ -36,7 +40,9 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         supportedAudioFormats: [RelayAudioFormat]? = nil,
         audioFormat: RelayAudioFormat? = nil,
         rejectionReason: String? = nil,
-        mediaOffer: RelayMediaOffer? = nil
+        mediaOffer: RelayMediaOffer? = nil,
+        playbackPaused: Bool? = nil,
+        playbackStatus: String? = nil
     ) {
         self.kind = kind
         self.protocolVersion = protocolVersion
@@ -46,6 +52,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         self.audioFormat = audioFormat
         self.rejectionReason = rejectionReason
         self.mediaOffer = mediaOffer
+        self.playbackPaused = playbackPaused
+        self.playbackStatus = playbackStatus
     }
 }
 

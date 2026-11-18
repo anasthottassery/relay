@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Relay pauses and resumes supported Mac players when you use your iPhone's playback controls or receive a call.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Relay captures your Mac's system audio to play it on your paired iPhone.</string>
 	<key>NSBonjourServices</key>

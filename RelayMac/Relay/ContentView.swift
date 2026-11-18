@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var sharing = false
     @State private var starting = false
     @State private var configured = false
+    @State private var remotePlaybackStatus: String?
     @State private var peerStatus = "Open Relay on your iPhone to connect"
     @State private var serverStatus = "Starting nearby discovery…"
     @State private var pairingCode = ""
@@ -57,6 +58,7 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent).controlSize(.large)
                         .disabled(!connected)
                         if starting { ProgressView("Requesting capture access and starting audio…") }
+                        if let remotePlaybackStatus { Text(remotePlaybackStatus).font(.callout) }
                         Text("Play music or a video on your Mac, then listen on your iPhone. Allow System Audio Recording when macOS asks. Relay captures audio only.")
                             .font(.callout).foregroundStyle(.secondary)
                         if connected {
@@ -100,6 +102,18 @@ struct ContentView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(.top, 8)
                 }
+                DisclosureGroup("iPhone playback controls") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Pause on your iPhone also tries to pause VLC, Chrome video/audio and Music. Other sources stay muted while listening is paused.")
+                        Text("Allow Relay to control these apps when macOS asks. For Chrome, enable View → Developer → Allow JavaScript from Apple Events if you want webpage playback controls.")
+                        Text("Resume only targets playback Relay paused. If you change the track, tab or playback position, resume that source on your Mac. Stopping sharing leaves paused players paused.")
+                        Button("Open Automation Permissions") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }.font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+                }
             }.padding(28).frame(maxWidth: 620)
         }
         .frame(minWidth: 480, minHeight: 600)
@@ -111,6 +125,7 @@ struct ContentView: View {
             transport.onPeerReady = { connected = $0 }
             transport.onPairingCode = { pairingCode = $0 ?? "" }
             transport.onSharingError = { errorMessage = $0 }
+            transport.onRemotePlaybackStatus = { remotePlaybackStatus = $0 }
             transport.onMacOutgoingAudioStreamState = { active, _ in sharing = active }
             transport.startServer()
         }

@@ -52,6 +52,7 @@ struct ContentView: View {
     @State private var isReceiving = false
     @State private var listeningState = RelayListeningState()
     @State private var listeningError: String?
+    @State private var sourcePlaybackStatus: String?
     @State private var reportURL: URL?
     @State private var configured = false
 
@@ -82,6 +83,9 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(listeningState.phase == .paused && !listeningState.canResume)
                         .accessibilityIdentifier("relay.listening.pauseResume")
+                        if let sourcePlaybackStatus {
+                            Text(sourcePlaybackStatus).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
@@ -275,7 +279,9 @@ struct ContentView: View {
             transport.onListeningState = { state, error in
                 listeningState = state
                 listeningError = error
+                if state.phase == .stopped { sourcePlaybackStatus = nil }
             }
+            transport.onSourcePlaybackStatus = { sourcePlaybackStatus = $0 }
             transport.onPeerAudioFormats = { formats in
                 peerAudioFormats = formats
                 guard let formats else {
