@@ -77,4 +77,52 @@ final class RelayMediaTests: XCTestCase {
         XCTAssertEqual(playout.insert(packet(200_000, bytes: 8), now: 2_000_000_000_000), .resynchronized)
         XCTAssertEqual(playout.queuedPackets, 1)
     }
+
+    func testCapturePauseRecoversWithoutReplayingPreviouslyPlayedAudio() throws {
+        var playout = RelayDeadlinePlayout(payloadBytes: 8, targetPackets: 2, capacity: 8)
+        _ = playout.insert(packet(0, bytes: 8), now: 0)
+        XCTAssertFalse(try XCTUnwrap(playout.pop(now: 20_000_000)).concealed)
+        // Capture stops producing sequences; the receiver keeps its clock moving.
+        for tick in 3...50 { XCTAssertTrue(try XCTUnwrap(playout.pop(now: UInt64(tick) * 10_000_000)).concealed) }
+        XCTAssertEqual(playout.insert(packet(0, bytes: 8), now: 500_000_000), .late)
+        XCTAssertEqual(playout.insert(packet(1, bytes: 8), now: 510_000_000), .late)
+        XCTAssertEqual(playout.insert(packet(2, bytes: 8), now: 520_000_000), .late)
+        XCTAssertEqual(playout.insert(packet(3, bytes: 8), now: 530_000_000), .resynchronized)
+        XCTAssertNil(playout.pop(now: 549_999_999))
+        let recovered = try XCTUnwrap(playout.pop(now: 550_000_000))
+        XCTAssertFalse(recovered.concealed)
+        XCTAssertEqual(recovered.packet.sequence, 3)
+        XCTAssertEqual(recovered.packet.payload, packet(3, bytes: 8).payload)
+    }
+
+    func testStaleBurstAndDuplicatesCannotImmediatelyReanchorStarvedClock() throws {
+        var playout = RelayDeadlinePlayout(payloadBytes: 8, targetPackets: 2, capacity: 8)
+        _ = playout.insert(packet(100, bytes: 8), now: 0)
+        _ = playout.pop(now: 20_000_000)
+        for tick in 3...50 { _ = playout.pop(now: UInt64(tick) * 10_000_000) }
+        for sequence: UInt32 in 90...100 {
+            XCTAssertEqual(playout.insert(packet(sequence, bytes: 8), now: 510_000_000), .late)
+        }
+        // A burst cannot establish ongoing source progress merely by packet count.
+        for sequence: UInt32 in 101...120 {
+            XCTAssertEqual(playout.insert(packet(sequence, bytes: 8), now: 510_000_000), .late)
+        }
+        XCTAssertEqual(playout.insert(packet(120, bytes: 8), now: 540_000_000), .late)
+        XCTAssertEqual(playout.insert(packet(119, bytes: 8), now: 550_000_000), .late)
+        XCTAssertEqual(playout.queuedPackets, 0)
+        XCTAssertEqual(playout.insert(packet(121, bytes: 8), now: 560_000_000), .resynchronized)
+        XCTAssertEqual(playout.queuedPackets, 1)
+    }
+
+    func testCapturePauseRecoveryAcrossSequenceWraparound() {
+        var playout = RelayDeadlinePlayout(payloadBytes: 8, targetPackets: 2, capacity: 8)
+        _ = playout.insert(packet(.max, bytes: 8), now: 0)
+        _ = playout.pop(now: 20_000_000)
+        for tick in 3...20 { _ = playout.pop(now: UInt64(tick) * 10_000_000) }
+        XCTAssertEqual(playout.insert(packet(.max, bytes: 8), now: 210_000_000), .late)
+        XCTAssertEqual(playout.insert(packet(0, bytes: 8), now: 220_000_000), .late)
+        XCTAssertEqual(playout.insert(packet(1, bytes: 8), now: 230_000_000), .late)
+        XCTAssertEqual(playout.insert(packet(2, bytes: 8), now: 240_000_000), .resynchronized)
+        XCTAssertEqual(playout.pop(now: 260_000_000)?.packet.sequence, 2)
+    }
 }

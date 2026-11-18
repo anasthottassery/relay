@@ -15,6 +15,9 @@ public struct RelayDeadlinePlayout: Sendable {
     private var packets: [UInt32: RelayPacket] = [:]
     private var expected: UInt32?
     private var deadline: UInt64 = 0
+    private var lastPlayedSequence: UInt32?
+    private var consecutiveConcealed = 0
+    private var recoveryCandidate: (sequence: UInt32, startedAt: UInt64, count: Int)?
     public var queuedPackets: Int { packets.count }
     public private(set) var skippedDeadlines: UInt64 = 0
 
@@ -27,22 +30,53 @@ public struct RelayDeadlinePlayout: Sendable {
     public mutating func insert(_ packet: RelayPacket, now: UInt64) -> Admission {
         guard packet.type == .audio, packet.payload.count == silence.count else { return .late }
         guard let expected else {
-            self.expected = packet.sequence
-            deadline = now + UInt64(targetPackets) * intervalNanoseconds
-            packets[packet.sequence] = packet; return .accepted
+            anchor(packet, now: now)
+            return .accepted
         }
         let distance = Int32(bitPattern: packet.sequence &- expected)
-        guard distance >= 0 else { return .late }
+        guard distance >= 0 else {
+            return recoverAfterCapturePause(packet, now: now) ? .resynchronized : .late
+        }
         if Int(distance) >= capacity {
             // Recover fresh audio after a long outage/clock divergence instead
             // of replaying the stale backlog. Rebuffer once for this new anchor.
-            packets.removeAll(keepingCapacity: true)
-            self.expected = packet.sequence
-            deadline = now + UInt64(targetPackets) * intervalNanoseconds
-            packets[packet.sequence] = packet; return .resynchronized
+            anchor(packet, now: now)
+            return .resynchronized
         }
         guard packets[packet.sequence] == nil else { return .duplicate }
+        recoveryCandidate = nil
         packets[packet.sequence] = packet; return .accepted
+    }
+
+    private mutating func anchor(_ packet: RelayPacket, now: UInt64) {
+        packets.removeAll(keepingCapacity: true)
+        expected = packet.sequence
+        deadline = now + UInt64(targetPackets) * intervalNanoseconds
+        packets[packet.sequence] = packet
+        consecutiveConcealed = 0
+        recoveryCandidate = nil
+    }
+
+    /// A paused producer may resume behind the clock that advanced through
+    /// silence. Recover only after sustained starvation and observable forward
+    /// progress. A delayed burst or duplicate must not immediately rewind time.
+    private mutating func recoverAfterCapturePause(_ packet: RelayPacket, now: UInt64) -> Bool {
+        guard consecutiveConcealed >= capacity, packets.isEmpty else { return false }
+        if let lastPlayedSequence,
+           Int32(bitPattern: packet.sequence &- lastPlayedSequence) <= 0 { return false }
+        guard let candidate = recoveryCandidate else {
+            recoveryCandidate = (packet.sequence, now, 1)
+            return false
+        }
+        guard Int32(bitPattern: packet.sequence &- candidate.sequence) > 0 else { return false }
+        let count = min(3, candidate.count + 1)
+        if count >= 3, now >= candidate.startedAt,
+           now - candidate.startedAt >= 2 * intervalNanoseconds {
+            anchor(packet, now: now)
+            return true
+        }
+        recoveryCandidate = (packet.sequence, candidate.startedAt, count)
+        return false
     }
 
     public mutating func pop(now: UInt64) -> Output? {
@@ -56,6 +90,13 @@ public struct RelayDeadlinePlayout: Sendable {
             packets = packets.filter { Int32(bitPattern: $0.key &- expected) >= 0 }
         }
         let packet = packets.removeValue(forKey: expected)
+        if let packet {
+            lastPlayedSequence = packet.sequence
+            consecutiveConcealed = 0
+            recoveryCandidate = nil
+        } else {
+            consecutiveConcealed = min(capacity, consecutiveConcealed + 1)
+        }
         self.expected = expected &+ 1
         deadline += intervalNanoseconds
         return Output(packet: packet ?? RelayPacket(type: .audio, sequence: expected, payload: silence),

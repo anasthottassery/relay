@@ -180,3 +180,27 @@ Next compare the same application build on 5 GHz without extra probes. A good
 5 GHz result would identify a useful environmental comparison, not qualify Relay
 for release or remove the need for bounded recovery, drift handling and a latency
 policy on less stable links.
+
+### 5 GHz comparison
+
+The user moved both endpoints to 5 GHz and reported: **better, but still noticeable
+breaks during longer listening**. The same implementation ID remained installed.
+Mac link observation: channel 36 (80 MHz), 45 Mbit/s link rate, signal -79 dBm,
+noise -93 dBm. Improvement despite weaker reported signal is another reason not
+to equate signal strength alone with real-time delivery quality.
+
+iPhone run `247EF0DC-C57B-41F2-88B1-A8DE1242E7B6`, snapshot suffix
+`14B763C4-76DA-4617-9227-A2D4739F2A9F`, lasted 90.43 seconds. It received 6,922
+complete packets across 69.226 seconds between first and last arrivals. Maximum
+complete-packet interval was **23.083 ms**, with no recorded late packets or
+expired reassemblies. RTT maximum was 12.583 ms. The render ring reported one
+underrun and zero overflows; the deadline clock recorded 23 skipped deadlines.
+
+The report also contains 1,859 concealed packets. Counters span the whole stream,
+including time after the last arrival, so they cannot distinguish intentional
+source silence, sender omission and interrupted delivery without a correlated
+timeline. Do not call all of that concealment a network dropout or assume it was
+all intentional silence. The phone's USB interface disappeared during the switch,
+so the attempted 5 GHz packet capture has only the Mac side and is **not** a paired
+trace. This is a useful application-level comparison, not a controlled causal
+proof or a successful long-run acceptance test.

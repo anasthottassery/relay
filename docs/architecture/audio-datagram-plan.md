@@ -7,7 +7,8 @@ tests still show breakup both awake and with the display off.
 The verified render-ring run narrowed the dominant failures to late media delivery;
 the current [media scheduling experiment](../testing/media-delivery-scheduling.md)
 is separately identified and failed listening acceptance, including the 2026-11-18
-test. The next gate is paired packet timing, not another unmeasured buffer change.
+test. Paired packet timing now shows delivery bursts before the application;
+5 GHz reduced them, but long-run listening acceptance still fails.
 
 ## Problem and evidence
 
@@ -93,8 +94,10 @@ raised to cover the actual render callback quantum plus two packets, capped at
 software buffer settings, not a measured end-to-end latency claim.
 
 Quality under loss remains experimental. A large forward sequence jump reanchors
-playout; continuous clock-drift compensation and recovery from prolonged capture
-pauses remain release gates. Report expired, concealed, late and rendered audio
+playout. A bounded [capture-pause recovery policy](../testing/capture-pause-recovery.md)
+also reanchors after sustained starvation and observed forward progress without
+replaying already played audio. Its device validation and continuous clock-drift
+compensation remain release gates. Report expired, concealed, late and rendered audio
 separately. Silence concealment preserves time but cannot restore lost sound.
 
 ## Small commit sequence
