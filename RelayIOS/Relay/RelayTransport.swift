@@ -12,6 +12,7 @@ import RelaySecurity
 import AVFoundation
 
 final class RelayTransport {
+    static let shared = RelayTransport()
 
     private var connection: NWConnection?
     private var streamDecoder = RelayStreamDecoder()
@@ -41,6 +42,9 @@ final class RelayTransport {
     private(set) var listeningState = RelayListeningState()
     var onListeningState: ((RelayListeningState, String?) -> Void)?
     var onSourcePlaybackStatus: ((String?) -> Void)?
+    private let liveActivity = RelayLiveActivityController()
+    var onLiveActivityStatus: ((String?) -> Void)?
+    var isReceivingMacAudio: Bool { activeMacAudioStreamRequestID != nil }
 
     var onPeerAudioFormats: (([RelayAudioFormat]?) -> Void)?
     var onMacAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
@@ -57,6 +61,12 @@ final class RelayTransport {
             metrics: metrics
         )
         observeAudioLifecycle()
+        liveActivity.onAvailability = { [weak self] in self?.onLiveActivityStatus?($0) }
+        liveActivity.update(streamID: nil, state: listeningState)
+        RelayActivityActions.apply = { [weak self] streamID, paused in
+            guard let self, self.activeMacAudioStreamRequestID?.uuidString == streamID else { return }
+            if paused { self.pauseListening() } else { self.resumeListening() }
+        }
     }
 
     deinit {
@@ -75,6 +85,21 @@ final class RelayTransport {
         if listeningState != previous { applyListeningState() }
     }
 
+    func applicationBecameActive() {
+        // iOS does not guarantee an interruption-end notification after suspension.
+        // Foreground return permits an explicit activation retry, never autoplay.
+        if listeningState.interruptionActive {
+            listeningState.interruptionEnded(shouldResume: false)
+            publishListeningState()
+        }
+        liveActivity.refresh()
+    }
+
+    private func publishListeningState(error: String? = nil) {
+        onListeningState?(listeningState, error)
+        liveActivity.update(streamID: activeMacAudioStreamRequestID, state: listeningState)
+    }
+
     private func applyListeningState() {
         guard let mediaReceiver, let format = activeMacAudioFormat else { return }
         // Closing playback is not a transport or stream-end operation.
@@ -91,7 +116,11 @@ final class RelayTransport {
                 print("Relay playback resume failed:", error.localizedDescription)
             }
         }
-        onListeningState?(listeningState, failure)
+        publishListeningState(error: failure)
+        sendCurrentListeningState()
+    }
+
+    private func sendCurrentListeningState() {
         if let streamID = activeMacAudioStreamRequestID {
             onSourcePlaybackStatus?(listeningState.phase == .paused ? "Pausing your Mac’s player…" : "Resuming your Mac’s player…")
             sendControlMessage(RelayControlMessage(kind: .listeningState, requestID: streamID,
@@ -184,7 +213,7 @@ final class RelayTransport {
         mediaReceiver?.stop(); mediaReceiver = nil
         mediaPlayer.stop()
         listeningState.stop()
-        onListeningState?(listeningState, nil)
+        publishListeningState()
         audioReceiver.resetForNewSession()
         finishMetricsRun()
         if let requestID = pendingAudioFormatRequestID {
@@ -569,7 +598,8 @@ final class RelayTransport {
                             self.sendControlMessage(RelayControlMessage(kind: .audioFormatAccepted,
                                 requestID: message.requestID, deviceName: "RelayIOS", audioFormat: format))
                             self.onMacAudioStreamState?(true, format)
-                            self.onListeningState?(self.listeningState, nil)
+                            self.publishListeningState()
+                            if self.listeningState.phase == .paused { self.sendCurrentListeningState() }
                         }
                     }, onPacket: { [player = self.mediaPlayer, metrics = self.metrics] packet in
                         let began = DispatchTime.now().uptimeNanoseconds
@@ -607,7 +637,7 @@ final class RelayTransport {
                 mediaPlayer.stop()
                 activeMacAudioFormat = nil; activeMacAudioStreamRequestID = nil
                 listeningState.stop()
-                onListeningState?(listeningState, nil)
+                publishListeningState()
                 sendControlMessage(
                     RelayControlMessage(
                         kind: .audioFormatRejected,
@@ -676,7 +706,7 @@ final class RelayTransport {
         activeMacAudioStreamRequestID = nil
         activeMacAudioFormat = nil
         listeningState.stop()
-        onListeningState?(listeningState, nil)
+        publishListeningState()
         if let mediaReceiver {
             mediaReceiver.stop(); self.mediaReceiver = nil
             mediaPlayer.stop()
@@ -810,7 +840,7 @@ final class RelayTransport {
         mediaReceiver?.stop(); mediaReceiver = nil
         mediaPlayer.stop()
         listeningState.stop()
-        onListeningState?(listeningState, nil)
+        publishListeningState()
         audioReceiver.resetForNewSession()
         finishMetricsRun()
         self.connection = nil

@@ -26,9 +26,10 @@ private enum AudioSourceSelection: String, CaseIterable, Identifiable {
 }
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     private let metricsTicker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    @State private var transport = RelayTransport()
+    @State private var transport = RelayTransport.shared
     @State private var peerBrowser = RelayPeerBrowser()
     @State private var audioEngine = RelayAudioEngine()
     @State private var discoveredPeers: [RelayDiscoveredPeer] = []
@@ -53,6 +54,7 @@ struct ContentView: View {
     @State private var listeningState = RelayListeningState()
     @State private var listeningError: String?
     @State private var sourcePlaybackStatus: String?
+    @State private var liveActivityStatus: String?
     @State private var reportURL: URL?
     @State private var configured = false
 
@@ -85,6 +87,9 @@ struct ContentView: View {
                         .accessibilityIdentifier("relay.listening.pauseResume")
                         if let sourcePlaybackStatus {
                             Text(sourcePlaybackStatus).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let liveActivityStatus {
+                            Text(liveActivityStatus).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
@@ -282,6 +287,9 @@ struct ContentView: View {
                 if state.phase == .stopped { sourcePlaybackStatus = nil }
             }
             transport.onSourcePlaybackStatus = { sourcePlaybackStatus = $0 }
+            transport.onLiveActivityStatus = { liveActivityStatus = $0 }
+            listeningState = transport.listeningState
+            isReceiving = transport.isReceivingMacAudio
             transport.onPeerAudioFormats = { formats in
                 peerAudioFormats = formats
                 guard let formats else {
@@ -300,6 +308,12 @@ struct ContentView: View {
         }
         .onDisappear {
             peerBrowser.stopBrowsing()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { transport.applicationBecameActive() }
+        }
+        .onOpenURL { url in
+            if url.scheme == "relay", url.host == "listening" { transport.applicationBecameActive() }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,

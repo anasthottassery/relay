@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		DA18C6A73043F8B6004DC145 /* RelayCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA18C6A63043F8B6004DC145 /* RelayCore */; };
 		DA18C6AB3043F8B6004DC145 /* RelaySecurity in Frameworks */ = {isa = PBXBuildFile; productRef = DA18C6AA3043F8B6004DC145 /* RelaySecurity */; };
+		F0A10000000000000000000E /* RelayLiveActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F0A100000000000000000001 /* RelayLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -26,12 +27,34 @@
 			remoteGlobalIDString = DAD84A12302B5A57003F827D;
 			remoteInfo = Relay;
 		};
+		F0A10000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DAD84A0B302B5A57003F827D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0A100000000000000000005;
+			remoteInfo = RelayLiveActivity;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F0A10000000000000000000F /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F0A10000000000000000000E /* RelayLiveActivity.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		DAD84A13302B5A57003F827D /* Relay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Relay.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DAD84A20302B5A58003F827D /* RelayIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DAD84A2A302B5A58003F827D /* RelayIOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayIOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0A100000000000000000001 /* RelayLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RelayLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -41,6 +64,13 @@
 				Info.plist,
 			);
 			target = DAD84A12302B5A57003F827D /* RelayIOS */;
+		};
+		F0A100000000000000000004 /* Exceptions for "RelayLiveActivity" folder in "RelayLiveActivity" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = F0A100000000000000000005 /* RelayLiveActivity */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -61,6 +91,19 @@
 		DAD84A2D302B5A58003F827D /* RelayUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = RelayUITests;
+			sourceTree = "<group>";
+		};
+		F0A100000000000000000002 /* RelayLiveActivity */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F0A100000000000000000004 /* Exceptions for "RelayLiveActivity" folder in "RelayLiveActivity" target */,
+			);
+			path = RelayLiveActivity;
+			sourceTree = "<group>";
+		};
+		F0A100000000000000000003 /* RelayActivityShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RelayActivityShared;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -89,6 +132,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F0A100000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -102,6 +152,8 @@
 		DAD84A0A302B5A57003F827D = {
 			isa = PBXGroup;
 			children = (
+				F0A100000000000000000002 /* RelayLiveActivity */,
+				F0A100000000000000000003 /* RelayActivityShared */,
 				DAD84A15302B5A57003F827D /* Relay */,
 				DAD84A23302B5A58003F827D /* RelayTests */,
 				DAD84A2D302B5A58003F827D /* RelayUITests */,
@@ -113,6 +165,7 @@
 		DAD84A14302B5A57003F827D /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				F0A100000000000000000001 /* RelayLiveActivity.appex */,
 				DAD84A13302B5A57003F827D /* Relay.app */,
 				DAD84A20302B5A58003F827D /* RelayIOSTests.xctest */,
 				DAD84A2A302B5A58003F827D /* RelayIOSUITests.xctest */,
@@ -127,6 +180,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = DAD84A34302B5A58003F827D /* Build configuration list for PBXNativeTarget "RelayIOS" */;
 			buildPhases = (
+				F0A10000000000000000000F /* Embed App Extensions */,
 				DAD84A0F302B5A57003F827D /* Sources */,
 				DAD84A10302B5A57003F827D /* Frameworks */,
 				DAD84A11302B5A57003F827D /* Resources */,
@@ -134,9 +188,11 @@
 			buildRules = (
 			);
 			dependencies = (
+				F0A10000000000000000000D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				DAD84A15302B5A57003F827D /* Relay */,
+				F0A100000000000000000003 /* RelayActivityShared */,
 			);
 			name = RelayIOS;
 			packageProductDependencies = (
@@ -193,6 +249,27 @@
 			productReference = DAD84A2A302B5A58003F827D /* RelayIOSUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		F0A100000000000000000005 /* RelayLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0A100000000000000000009 /* Build configuration list for PBXNativeTarget "RelayLiveActivity" */;
+			buildPhases = (
+				F0A100000000000000000006 /* Sources */,
+				F0A100000000000000000007 /* Frameworks */,
+				F0A100000000000000000008 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F0A100000000000000000002 /* RelayLiveActivity */,
+				F0A100000000000000000003 /* RelayActivityShared */,
+			);
+			name = RelayLiveActivity;
+			productName = RelayLiveActivity;
+			productReference = F0A100000000000000000001 /* RelayLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -233,6 +310,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				F0A100000000000000000005 /* RelayLiveActivity */,
 				DAD84A12302B5A57003F827D /* RelayIOS */,
 				DAD84A1F302B5A58003F827D /* RelayIOSTests */,
 				DAD84A29302B5A58003F827D /* RelayIOSUITests */,
@@ -256,6 +334,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		DAD84A28302B5A58003F827D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A100000000000000000008 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -286,6 +371,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F0A100000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -298,6 +390,11 @@
 			isa = PBXTargetDependency;
 			target = DAD84A12302B5A57003F827D /* RelayIOS */;
 			targetProxy = DAD84A2B302B5A58003F827D /* PBXContainerItemProxy */;
+		};
+		F0A10000000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F0A100000000000000000005 /* RelayLiveActivity */;
+			targetProxy = F0A10000000000000000000C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -513,7 +610,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RelayIOS.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RelayIOS";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Relay.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Relay";
 			};
 			name = Debug;
 		};
@@ -535,7 +632,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RelayIOS.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RelayIOS";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Relay.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Relay";
 			};
 			name = Release;
 		};
@@ -579,6 +676,56 @@
 			};
 			name = Release;
 		};
+		F0A10000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = PTJH472WJM;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RelayLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Relay;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0A10000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = PTJH472WJM;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RelayLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Relay;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -614,6 +761,15 @@
 			buildConfigurations = (
 				DAD84A3B302B5A58003F827D /* Debug */,
 				DAD84A3C302B5A58003F827D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0A100000000000000000009 /* Build configuration list for PBXNativeTarget "RelayLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0A10000000000000000000A /* Debug */,
+				F0A10000000000000000000B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
