@@ -29,6 +29,11 @@ app during a long call or user pause; actual network loss remains distinct from
 an audio interruption and still requires reconnection if the OS closes the flow.
 A Live Activity does not grant background execution time.
 
+The listening card now exposes Pause/Resume and explains why playback is paused.
+Resume is disabled while an interruption is active. Duplicate pause/resume
+requests are idempotent and do not rebuild a running renderer. Local listening
+pause is the immediate mute fallback; Mac source-app control is a separate layer.
+
 The microphone/test-source path is stopped on interruption, but no longer tears
 down the paired session. The initial iPhone-to-Mac audio proof of concept remains
 available as a diagnostic path.

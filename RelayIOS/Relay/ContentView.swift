@@ -50,6 +50,8 @@ struct ContentView: View {
     @State private var selectedFormat = "No source selected"
     @State private var metricsSummary = "Waiting for connection metrics"
     @State private var isReceiving = false
+    @State private var listeningState = RelayListeningState()
+    @State private var listeningError: String?
     @State private var reportURL: URL?
     @State private var configured = false
 
@@ -64,10 +66,23 @@ struct ContentView: View {
             Text("Connect on the same Wi-Fi, then choose Share Mac Audio on your Mac.").foregroundStyle(.secondary)
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(isReceiving ? "Receiving Mac audio" : peerAudioFormats != nil ? "Ready to listen" : "Waiting for your Mac",
-                          systemImage: isReceiving ? "waveform" : "iphone").font(.headline)
-                    Text(isReceiving ? "Use your iPhone volume buttons to adjust listening volume." : "Audio starts here when your Mac begins sharing.")
+                    Label(listeningTitle,
+                          systemImage: listeningState.phase == .paused ? "pause.circle.fill" : isReceiving ? "waveform" : "iphone").font(.headline)
+                    Text(listeningDetail)
                         .font(.subheadline).foregroundStyle(.secondary)
+                    if isReceiving, listeningState.phase != .stopped {
+                        Button {
+                            if listeningState.phase == .playing { transport.pauseListening() }
+                            else { transport.resumeListening() }
+                        } label: {
+                            Label(listeningState.phase == .playing ? "Pause" : "Resume",
+                                  systemImage: listeningState.phase == .playing ? "pause.fill" : "play.fill")
+                                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(listeningState.phase == .paused && !listeningState.canResume)
+                        .accessibilityIdentifier("relay.listening.pauseResume")
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
 
@@ -257,6 +272,10 @@ struct ContentView: View {
                     }
                 }
             }
+            transport.onListeningState = { state, error in
+                listeningState = state
+                listeningError = error
+            }
             transport.onPeerAudioFormats = { formats in
                 peerAudioFormats = formats
                 guard let formats else {
@@ -297,6 +316,23 @@ struct ContentView: View {
                 + "\(counters.receivedAudioPackets) received · "
                 + "\(counters.playbackBuffer?.underruns ?? 0) playback underruns · "
                 + String(format: "%.1f KB/s sent", snapshot.sentFramedBytesPerSecond / 1_000)
+        }
+    }
+
+    private var listeningTitle: String {
+        if listeningState.phase == .paused { return "Listening paused" }
+        return isReceiving ? "Listening to your Mac" : peerAudioFormats != nil ? "Ready to listen" : "Waiting for your Mac"
+    }
+
+    private var listeningDetail: String {
+        if let listeningError { return listeningError }
+        switch listeningState.reason {
+        case .interruption: return "Paused for a call or other audio. Your Mac stays connected."
+        case .otherAudio: return "Tap Resume when you’re ready to listen again."
+        case .routeChanged: return "Audio device disconnected. Check your output, then tap Resume."
+        case .audioUnavailable: return "Audio is unavailable. Tap Resume when your audio device is ready."
+        case .user: return "Tap Resume to return to your Mac’s live audio."
+        case nil: return isReceiving ? "Use your iPhone volume buttons to adjust listening volume." : "Audio starts here when your Mac begins sharing."
         }
     }
 

@@ -63,13 +63,15 @@ final class RelayTransport {
     }
 
     func pauseListening() {
+        let previous = listeningState
         listeningState.pause()
-        applyListeningState()
+        if listeningState != previous { applyListeningState() }
     }
 
     func resumeListening() {
+        let previous = listeningState
         listeningState.resume()
-        applyListeningState()
+        if listeningState != previous { applyListeningState() }
     }
 
     private func applyListeningState() {
