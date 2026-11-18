@@ -9,6 +9,7 @@ import Foundation
 import Network
 import RelayCore
 import RelaySecurity
+import AVFoundation
 
 final class RelayTransport {
 
@@ -36,6 +37,9 @@ final class RelayTransport {
     private var pingTimer: DispatchSourceTimer?
     private var pendingPings: [UUID: UInt64] = [:]
     private var secureHandshakeTimeout: DispatchWorkItem?
+    private var audioObservers: [NSObjectProtocol] = []
+    private(set) var listeningState = RelayListeningState()
+    var onListeningState: ((RelayListeningState, String?) -> Void)?
 
     var onPeerAudioFormats: (([RelayAudioFormat]?) -> Void)?
     var onMacAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
@@ -51,6 +55,90 @@ final class RelayTransport {
             audioPlayer: player,
             metrics: metrics
         )
+        observeAudioLifecycle()
+    }
+
+    deinit {
+        for observer in audioObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    func pauseListening() {
+        listeningState.pause()
+        applyListeningState()
+    }
+
+    func resumeListening() {
+        listeningState.resume()
+        applyListeningState()
+    }
+
+    private func applyListeningState() {
+        guard let mediaReceiver, let format = activeMacAudioFormat else { return }
+        // Closing playback is not a transport or stream-end operation.
+        mediaReceiver.setPlayoutEnabled(false)
+        mediaPlayer.stop()
+        var failure: String?
+        if listeningState.phase == .playing {
+            do {
+                try mediaPlayer.start(format: format)
+                mediaReceiver.setPlayoutEnabled(true)
+            } catch {
+                listeningState.pause(reason: .audioUnavailable)
+                failure = "Audio is unavailable. Tap Resume after your call or other audio finishes."
+                print("Relay playback resume failed:", error.localizedDescription)
+            }
+        }
+        onListeningState?(listeningState, failure)
+    }
+
+    private func observeAudioLifecycle() {
+        let center = NotificationCenter.default
+        audioObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification,
+            object: nil, queue: .main) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self, self.mediaReceiver != nil,
+                      let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+                let previous = self.listeningState
+                if type == .began { self.listeningState.interruptionBegan() }
+                else if type == .ended {
+                    let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    self.listeningState.interruptionEnded(shouldResume:
+                        AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume))
+                }
+                if self.listeningState != previous { self.applyListeningState() }
+            }
+        })
+        audioObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification,
+            object: nil, queue: .main) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+                self.listeningState.pause(reason: .routeChanged)
+                self.applyListeningState()
+            }
+        })
+        audioObservers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.listeningState.pause(reason: .audioUnavailable)
+                self?.applyListeningState()
+            }
+        })
+        audioObservers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange,
+            object: nil, queue: .main) { [weak self] notification in
+            guard let engine = notification.object as? AVAudioEngine else { return }
+            let identifier = ObjectIdentifier(engine)
+            // Let an accompanying interruption/route notification establish its
+            // reason first. Never restart audio merely because the graph changed.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.listeningState.phase == .playing,
+                      self.mediaPlayer.isStoppedEngine(identifier) else { return }
+                self.listeningState.pause(reason: .audioUnavailable)
+                self.applyListeningState()
+            }
+        })
     }
 
     func connect(to host: String) {
@@ -87,6 +175,8 @@ final class RelayTransport {
 
         mediaReceiver?.stop(); mediaReceiver = nil
         mediaPlayer.stop()
+        listeningState.stop()
+        onListeningState?(listeningState, nil)
         audioReceiver.resetForNewSession()
         finishMetricsRun()
         if let requestID = pendingAudioFormatRequestID {
@@ -454,6 +544,7 @@ final class RelayTransport {
                     mediaReceiver = receiver
                     activeMacAudioFormat = format
                     activeMacAudioStreamRequestID = message.requestID
+                    listeningState.start()
                     lastIOSReceiveAudioFormat = format
                     metricsContext["mediaTransport"] = "DTLS 1.2 PSK / UDP; 80 ms deadline buffer"
                     metricsContext["mediaServiceClass"] = String(describing: RelayDTLSParameters.mediaServiceClass)
@@ -464,6 +555,7 @@ final class RelayTransport {
                             self.sendControlMessage(RelayControlMessage(kind: .audioFormatAccepted,
                                 requestID: message.requestID, deviceName: "RelayIOS", audioFormat: format))
                             self.onMacAudioStreamState?(true, format)
+                            self.onListeningState?(self.listeningState, nil)
                         }
                     }, onPacket: { [player = self.mediaPlayer, metrics = self.metrics] packet in
                         let began = DispatchTime.now().uptimeNanoseconds
@@ -500,6 +592,8 @@ final class RelayTransport {
                 mediaReceiver?.stop(); mediaReceiver = nil
                 mediaPlayer.stop()
                 activeMacAudioFormat = nil; activeMacAudioStreamRequestID = nil
+                listeningState.stop()
+                onListeningState?(listeningState, nil)
                 sendControlMessage(
                     RelayControlMessage(
                         kind: .audioFormatRejected,
@@ -567,6 +661,8 @@ final class RelayTransport {
         // Invalidate first so already-queued DTLS callbacks cannot end a later stream.
         activeMacAudioStreamRequestID = nil
         activeMacAudioFormat = nil
+        listeningState.stop()
+        onListeningState?(listeningState, nil)
         if let mediaReceiver {
             mediaReceiver.stop(); self.mediaReceiver = nil
             mediaPlayer.stop()
@@ -699,6 +795,8 @@ final class RelayTransport {
         cancelSecureHandshakeTimeout()
         mediaReceiver?.stop(); mediaReceiver = nil
         mediaPlayer.stop()
+        listeningState.stop()
+        onListeningState?(listeningState, nil)
         audioReceiver.resetForNewSession()
         finishMetricsRun()
         self.connection = nil

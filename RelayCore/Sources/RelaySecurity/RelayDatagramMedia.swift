@@ -122,6 +122,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var expired: UInt64 = 0
     private var skipped: UInt64 = 0
     private var ready = false
+    private var playoutEnabled = true
     public init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
                 format: RelayAudioFormat, metrics: RelayMetricsCollector) throws {
         guard format.isValidForRelayV1 else { throw MediaError.invalidFormat }
@@ -191,11 +192,15 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                             self.metrics.recordTiming(.mediaPacketArrivalInterval, nanoseconds: now - last)
                         }
                         self.lastArrival = now
-                        switch self.playout.insert(packet, now: now) {
-                        case .late: self.metrics.recordMediaEvent(.latePackets)
-                        case .duplicate: self.metrics.recordMediaEvent(.duplicatePackets)
-                        case .resynchronized: self.metrics.recordMediaEvent(.resynchronizations)
-                        case .accepted: break
+                        if self.playoutEnabled {
+                            switch self.playout.insert(packet, now: now) {
+                            case .late: self.metrics.recordMediaEvent(.latePackets)
+                            case .duplicate: self.metrics.recordMediaEvent(.duplicatePackets)
+                            case .resynchronized: self.metrics.recordMediaEvent(.resynchronizations)
+                            case .accepted: break
+                            }
+                        } else {
+                            self.metrics.recordMediaEvent(.intentionallyPausedPackets)
                         }
                     }
                 } else { self.metrics.recordMediaEvent(.invalidDatagrams) }
@@ -212,6 +217,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             metrics.recordMediaEvent(.expiredReassemblies, count: reassembler.expiredPackets - expired)
             expired = reassembler.expiredPackets
         }
+        guard playoutEnabled else { return }
         for _ in 0..<4 {
             guard let output = playout.pop(now: now) else { break }
             if output.concealed { metrics.recordMediaEvent(.concealedPackets) }
@@ -228,6 +234,18 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             stopped = true
             timer?.cancel(); timer = nil
             connection.cancel()
+        }
+    }
+    /// Keep authenticated transport alive while discarding paused audio. Resume
+    /// starts a fresh deadline timeline, never a backlog accumulated during a call.
+    public func setPlayoutEnabled(_ enabled: Bool) {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        queue.sync {
+            guard !stopped, playoutEnabled != enabled else { return }
+            playoutEnabled = enabled
+            reassembler = RelayMediaReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
+            playout = RelayDeadlinePlayout(payloadBytes: reassembler.payloadBytes)
+            expired = 0; skipped = 0; lastArrival = nil
         }
     }
     private enum MediaError: Error { case invalidPort, invalidFormat }

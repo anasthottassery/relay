@@ -280,19 +280,15 @@ struct ContentView: View {
             guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
             audioEngine.stop()
-            transport.disconnect()
+            transport.endAudioStream()
             isStreaming = false
-            isReceiving = false
-            connectionStatus = "Listening interrupted. Reconnect after your call or other audio session ends."
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
             guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
             audioEngine.stop()
-            transport.disconnect()
+            transport.endAudioStream()
             isStreaming = false
-            isReceiving = false
-            connectionStatus = "Audio device disconnected. Reconnect when you are ready to listen."
         }
         .onReceive(metricsTicker) { _ in
             let snapshot = transport.currentMetricsSnapshot()

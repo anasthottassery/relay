@@ -1,0 +1,42 @@
+import XCTest
+@testable import RelayCore
+
+final class RelayListeningStateTests: XCTestCase {
+    func testCallPausesAndRecommendedResumeRestoresPlayback() {
+        var state = RelayListeningState(); state.start(); state.interruptionBegan()
+        XCTAssertEqual(state.phase, .paused); XCTAssertFalse(state.canResume)
+        state.resume(); XCTAssertEqual(state.phase, .paused)
+        state.interruptionEnded(shouldResume: true)
+        XCTAssertEqual(state.phase, .playing)
+    }
+    func testOtherAudioRequiresUserResumeWhenSystemDoesNotRecommendIt() {
+        var state = RelayListeningState(); state.start(); state.interruptionBegan()
+        state.interruptionEnded(shouldResume: false)
+        XCTAssertEqual(state.reason, .otherAudio); XCTAssertTrue(state.canResume)
+        state.resume(); XCTAssertEqual(state.phase, .playing)
+    }
+    func testUserPauseBeforeOrDuringCallIsNeverOverridden() {
+        for pauseBefore in [true, false] {
+            var state = RelayListeningState(); state.start()
+            if pauseBefore { state.pause() }
+            state.interruptionBegan()
+            if !pauseBefore { state.pause() }
+            state.interruptionEnded(shouldResume: true)
+            XCTAssertEqual(state.phase, .paused); XCTAssertEqual(state.reason, .user)
+        }
+    }
+    func testUnplugAndActivationFailureRequireExplicitResume() {
+        for reason in [RelayListeningState.PauseReason.routeChanged, .audioUnavailable] {
+            var state = RelayListeningState(); state.start(); state.pause(reason: reason)
+            state.interruptionEnded(shouldResume: true)
+            XCTAssertEqual(state.phase, .paused)
+            state.resume(); XCTAssertEqual(state.phase, .playing)
+        }
+    }
+    func testLateInterruptionEndCannotRestartStoppedStream() {
+        var state = RelayListeningState(); state.start(); state.interruptionBegan(); state.stop()
+        state.interruptionEnded(shouldResume: true); state.resume()
+        XCTAssertEqual(state.phase, .stopped)
+        state.start(); XCTAssertEqual(state.phase, .playing); XCTAssertFalse(state.interruptionActive)
+    }
+}

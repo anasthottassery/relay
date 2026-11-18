@@ -79,6 +79,10 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
 
     func stop() { queue.sync { stopLocked() } }
 
+    func isStoppedEngine(_ identifier: ObjectIdentifier) -> Bool {
+        queue.sync { engine.map { ObjectIdentifier($0) == identifier && !$0.isRunning } ?? false }
+    }
+
     func diagnosticContext() -> [String: String] {
         queue.sync { observe(force: true); return context }
     }

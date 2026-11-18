@@ -5,6 +5,44 @@ import RelayCore
 @testable import RelaySecurity
 
 final class RelayDatagramMediaTests: XCTestCase {
+    func testPauseDiscardsAudioAndResumeUsesFreshPacketsOnSameAssociation() throws {
+        let stream = UUID(), key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState()
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first {
+            $0.sampleRateHz == 48_000 && $0.channelCount == 2
+        })
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
+            key: key, streamID: stream, format: format, metrics: received)
+        defer { receiver.stop() }
+        receiver.setPlayoutEnabled(false)
+        receiver.start(onReady: { state.clientReady.signal() }, onPacket: { state.append($0) },
+                       onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(state.clientReady.wait(timeout: .now() + 5), .success)
+        sender.send([RelayPacket(type: .audio, sequence: 0, payload: Data(repeating: 1, count: 3840))])
+        let timeout = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while received.snapshot().counters.mediaEvents?[RelayMediaEvent.intentionallyPausedPackets.rawValue] == nil,
+              DispatchTime.now().uptimeNanoseconds < timeout { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertEqual(received.snapshot().counters.mediaEvents?[RelayMediaEvent.intentionallyPausedPackets.rawValue], 1)
+        XCTAssertTrue(state.packets.isEmpty)
+        receiver.setPlayoutEnabled(true)
+        let fresh = Data(repeating: 2, count: 3840)
+        sender.send([RelayPacket(type: .audio, sequence: 100, payload: fresh)])
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 5), .success)
+        receiver.stop()
+        XCTAssertEqual(state.packets.first?.sequence, 100)
+        XCTAssertEqual(state.packets.first?.payload, fresh)
+        XCTAssertFalse(state.packets.contains { $0.sequence == 0 })
+        XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: "; "))
+    }
+
     func testEncryptedMediaReassemblesReordersAndConcealsWithoutBlocking() throws {
         let stream = UUID()
         let key = RelayMediaKey.generate()
