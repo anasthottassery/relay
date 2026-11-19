@@ -66,4 +66,16 @@ import Testing
         #expect(c.evaluateScript("eval(relayBrowserCode(false, 'b'))")?.toInt32() == 1)
         #expect(c.exception == nil)
     }
+
+    @Test func scriptingFailureReportsCodeWithoutLeakingMediaDetails() throws {
+        let c = try context(mock: """
+        function Application() { throw {errorNumber:-1743, message:'private media path'}; }
+        """)
+        let result = try run(c, paused: true)
+        #expect(result["failed"] as? Int == 1)
+        #expect(result["errorCodes"] as? [Int] == [-1743])
+        #expect(result["changed"] as? Int == 0)
+        let encoded = try JSONSerialization.data(withJSONObject: result)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("private media path"))
+    }
 }

@@ -28,6 +28,7 @@ import Foundation
                 let paused = desiredPaused
                 let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
                 var changed = 0, failures = 0
+                var diagnostics: [String] = []
                 if paused { token = UUID().uuidString; receipts.removeAll() }
                 for app in supported where running.contains(app) {
                     guard !Task.isCancelled, self.streamID == streamID else { return }
@@ -44,24 +45,40 @@ import Foundation
                     if let data, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                         changed += result["changed"] as? Int ?? 0
                         failures += result["failed"] as? Int ?? 0
+                        if (result["failed"] as? Int ?? 0) > 0 {
+                            let codes = (result["errorCodes"] as? [Int] ?? []).prefix(3).map(String.init).joined(separator: ", ")
+                            diagnostics.append("\(Self.displayName(app)): control failed\(codes.isEmpty ? "" : " (\(codes))")")
+                        }
                         if paused, let saved = result["receipts"] as? [[String: Any]], !saved.isEmpty {
                             receipts[app] = saved
                         }
-                    } else { failures += 1 }
+                    } else {
+                        failures += 1
+                        diagnostics.append("\(Self.displayName(app)): control helper failed or timed out")
+                    }
                 }
                 if !paused { receipts.removeAll() }
                 appliedPaused = paused
                 if paused {
                     lastStatus = changed > 0
                         ? (failures == 0 ? "Supported Mac playback paused. Other sources remain muted." : "Some Mac playback paused; other sources remain muted.")
-                        : "Listening muted. The Mac source could not be paused; check playback-control permissions on your Mac."
+                        : "Listening muted. No supported playing source was paused."
                 } else {
                     lastStatus = changed > 0 ? "Resume requested for the Mac playback Relay paused."
                         : "Listening resumed. If your Mac player is still paused, resume it on the Mac."
                 }
+                if !diagnostics.isEmpty { lastStatus += " " + diagnostics.joined(separator: "; ") + "." }
                 if desiredPaused == paused { self.completion?(paused, lastStatus) }
             }
             if self.streamID == streamID { worker = nil; self.runner = nil }
+        }
+    }
+
+    private static func displayName(_ app: String) -> String {
+        switch app {
+        case "org.videolan.vlc": return "VLC"
+        case "com.google.Chrome": return "Chrome"
+        default: return "Music"
         }
     }
 

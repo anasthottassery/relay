@@ -73,6 +73,29 @@ real app scripting permissions or installed-player compatibility. Device checks
 must cover incoming calls, VLC/Chrome pause and resume, denied permissions and mute
 fallback, followed by stop/reconnect and long-run audio testing.
 
+### Failure diagnosis after device feedback
+
+The user reported mute fallback even with Chrome's JavaScript setting enabled.
+That is not evidence of a specific permission failure. Source results now show
+the affected app and numeric Apple-event error codes, or a separate helper
+failure/timeout. No active supported source is reported separately from script
+failure. Scripts never expose raw error descriptions, because those can include
+media paths or page URLs. A regression test injects an Automation denial and
+checks that its numeric code survives without private text.
+
+Validation: the Mac test result reports seven passed tests, zero failures and no
+runtime warnings after this change. Actual source control remains unverified
+until the device test supplies a source result; this diagnostic change alone
+does not fix a denied permission or unsupported player.
+
+Earphone controls use the OS accessory/media-command route. Relay's adapters are
+a provisional implementation, not an equivalent universal accessory. The public
+`MPRemoteCommandCenter` API registers handlers for this app; it does not provide
+an arbitrary-other-app command sender. A broader Mac media-key implementation
+needs its own design and validation of target selection, toggle semantics,
+permissions and distribution. It must not be silently mixed into explicit
+pause/resume or claim success just because a key event was posted.
+
 The implementation passed 109 shared tests and six Mac test functions (seven
 executions including the parameterized capture case), with no runtime warnings
 in the Mac test result. Both app builds pass. Signed Mac entitlements retain the

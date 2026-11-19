@@ -39,7 +39,15 @@ function relayBrowserCode(paused, token) {
 
 function run(argv) {
     var request = JSON.parse(argv[0]);
-    var result = {receipts: [], changed: 0, failed: 0};
+    var result = {receipts: [], changed: 0, failed: 0, errorCodes: []};
+    function failure(error) {
+        result.failed++;
+        // Error descriptions may contain tab URLs or media paths. Export only codes.
+        var code = Number(error && error.errorNumber);
+        if (isFinite(code) && code !== 0 && result.errorCodes.indexOf(code) < 0) {
+            result.errorCodes.push(code);
+        }
+    }
     var allowed = ['org.videolan.vlc', 'com.google.Chrome', 'com.apple.Music'];
     if (allowed.indexOf(request.app) < 0) return JSON.stringify(result);
     try {
@@ -60,7 +68,7 @@ function run(argv) {
                     var tab = app.windows.byId(receipt.window).tabs.byId(receipt.tab);
                     var changed = Number(tab.execute({javascript: code})) || 0;
                     if (changed > 0) { result.changed += changed; result.receipts.push(receipt); }
-                } catch (_) { result.failed++; }
+                } catch (error) { failure(error); }
             });
         } else if (request.app === 'org.videolan.vlc') {
             if (request.paused && app.playing()) {
@@ -95,6 +103,6 @@ function run(argv) {
                 }
             }
         }
-    } catch (_) { result.failed++; }
+    } catch (error) { failure(error); }
     return JSON.stringify(result);
 }
