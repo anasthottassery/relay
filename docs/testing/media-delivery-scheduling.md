@@ -204,3 +204,31 @@ all intentional silence. The phone's USB interface disappeared during the switch
 so the attempted 5 GHz packet capture has only the Mac side and is **not** a paired
 trace. This is a useful application-level comparison, not a controlled causal
 proof or a successful long-run acceptance test.
+
+### User follow-up: 2026-11-19
+
+The user now reports smooth playback on 5 GHz and continued breaks on 2.4 GHz.
+This is an acceptance observation, not a new paired timing trace. Do not overwrite
+the earlier measured run or infer a specific interference source from the band
+comparison. Internet subscription bandwidth is unrelated to this local path.
+
+The current TLS/DTLS parameters and Bonjour browser do not opt into Apple's
+peer-to-peer interfaces. The normal same-router Wi-Fi path traverses the access
+point; an application-level connection between endpoints is not necessarily a
+direct radio link. Apple documents both infrastructure and peer-to-peer AirPlay
+on supported devices. Relay is not an AirPlay implementation.
+
+Stereo Float32 PCM at 48 kHz is 384,000 bytes/s (3.072 Mbit/s), excluding protocol
+overhead. Delivery deadlines and bursts matter as well as average throughput.
+2.4 GHz is not inherently incapable of that rate. More buffering trades delay
+for tolerance; compression reduces airtime; peer-to-peer changes the path. Each
+needs a controlled experiment rather than an unmeasured transport replacement.
+
+**OPEN:** evaluate peer-to-peer discovery, control and media together, log the
+selected path and compare latency/underruns/power against the infrastructure
+path. Merely setting `includePeerToPeer` does not force or prove a direct link.
+Keep this separate from playback-control fixes so results remain attributable.
+
+References:
+- [Apple: AirPlay network modes](https://support.apple.com/en-sg/guide/deployment/dep9151c4ace/web)
+- [Apple: choosing networking APIs and peer-to-peer opt-in](https://developer.apple.com/documentation/technotes/tn3151-choosing-the-right-networking-api)
