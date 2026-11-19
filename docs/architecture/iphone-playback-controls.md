@@ -31,6 +31,10 @@ The earlier control-v5/media-v1 format is historical; media envelope v1 is uncha
 
 Only already-running VLC, Chrome and Music are considered. The scripts are bundled
 with Relay; each request runs in a helper process with a 12-second deadline.
+The helper is now `RelayPlaybackHelper`, built and signed as a separate command-line
+target and embedded in `Contents/MacOS`. It uses OSAKit on its own main thread.
+It accepts bounded JSON only and resolves the fixed adapter inside Relay's bundle;
+it accepts neither executable script text nor arbitrary paths.
 Repeated taps coalesce into one desired state. UI and audio workers never wait for
 an Automation prompt. Ending sharing cancels pending work and forgets receipts;
 it does not unexpectedly start another app's paused playback.
@@ -88,6 +92,39 @@ runtime warnings after this change. Actual source control remains unverified
 until the device test supplies a source result; this diagnostic change alone
 does not fix a denied permission or unsupported player.
 
+### Signed helper correction for -10004
+
+The user then reported Chrome `-10004` (Apple-event privilege error). The previous
+`/usr/bin/osascript` child does not carry the two sandbox-inheritance entitlements
+Apple requires. Replace it with our own helper with exactly `app-sandbox` and
+`inherit` sandbox keys, inheriting the parent's existing three-target scope.
+Do not disable Relay's sandbox or broaden the target allowlist. Automation consent
+and Chrome's JavaScript setting still apply. This corrects a helper configuration
+defect; a device retest is required to attribute and resolve the reported failure.
+
+Xcode's test runner adds extra sandbox entitlements to embedded executables, which
+makes an inheriting helper abort in `_libsecinit_appsandbox` before main. Adapter
+tests therefore run under XCTest, while `tools/PlaybackHelperProbe.swift` verifies
+the normal helper from a separately signed sandboxed probe app. Its unsupported
+target exercises launch/OSA/JSON without sending Apple events. After tests perform
+a clean normal build: an incremental build can retain the test-modified embedded
+signature. Verify the final helper has only the two sandbox-inheritance keys.
+
+The normal signed probe passed: OSAKit executed the bundled adapter in an
+inheriting child, returned valid JSON and rejected an unsupported target without
+Apple events. The seven adapter/capture tests also pass. Chrome/VLC permission
+and playback behavior still require an actual Relay device test.
+
+To repeat the probe, compile `tools/PlaybackHelperProbe.swift` as an executable
+inside a temporary `.app` with a bundle identifier and `CFBundleExecutable`.
+Embed an unchanged copy of the normally signed `RelayPlaybackHelper` under that
+app's `Contents/MacOS` and the adapter under `Contents/Resources`. Sign the parent
+with `app-sandbox` and Relay's scoped Apple-event entitlements, then launch through
+Launch Services with the embedded helper path as its argument and stdout/stderr
+redirected to temporary files. Expected output starts `PASS: signed helper`.
+Launching the probe directly from an already sandboxed terminal agent or pointing
+it outside its own bundle does not reproduce Relay's launch environment.
+
 Earphone controls use the OS accessory/media-command route. Relay's adapters are
 a provisional implementation, not an equivalent universal accessory. The public
 `MPRemoteCommandCenter` API registers handlers for this app; it does not provide
@@ -103,6 +140,8 @@ sandbox and scope source Automation to the three listed app IDs. Actual VLC and
 Chrome permissions/behavior remain device acceptance checks, not mock-test claims.
 
 References:
+- [Apple: sandbox inheritance for child executables](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html)
+- [Apple: error -10004](https://developer.apple.com/documentation/coreservices/erraeprivilegeerror)
 - [Chromium: AppleScript and JavaScript permission](https://www.chromium.org/developers/applescript/)
 - [VLC: scripting definitions](https://github.com/videolan/vlc/blob/3.0.x/modules/gui/macosx/Resources/vlc.scriptSuite)
 - [Apple: NSAppleScript threading restriction](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/Multithreading/ThreadSafetySummary/ThreadSafetySummary.html)

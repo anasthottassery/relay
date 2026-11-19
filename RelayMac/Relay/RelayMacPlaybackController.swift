@@ -36,11 +36,10 @@ import Foundation
                     let request: [String: Any] = ["app": app, "paused": paused,
                         "token": token, "receipts": receipts[app] ?? []]
                     guard let json = try? JSONSerialization.data(withJSONObject: request),
-                          let argument = String(data: json, encoding: .utf8),
-                          let script = Bundle.main.url(forResource: "RelaySourcePlayback", withExtension: "js") else {
+                          let argument = String(data: json, encoding: .utf8) else {
                         failures += 1; continue
                     }
-                    let data = await runner.run(script: script, argument: argument)
+                    let data = await runner.run(argument: argument)
                     guard !Task.isCancelled, self.streamID == streamID else { return }
                     if let data, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                         changed += result["changed"] as? Int ?? 0
@@ -105,12 +104,13 @@ nonisolated final class RelayPlaybackScriptRunner: @unchecked Sendable {
         if let process, process.isRunning { process.terminate() }
     }
 
-    func run(script: URL, argument: String) async -> Data? {
+    func run(argument: String) async -> Data? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async { [self] in
                 let child = Process(), output = Pipe(), error = Pipe()
-                child.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                child.arguments = ["-l", "JavaScript", script.path, argument]
+                child.executableURL = Bundle.main.executableURL?.deletingLastPathComponent()
+                    .appendingPathComponent("RelayPlaybackHelper")
+                child.arguments = [argument]
                 child.standardOutput = output; child.standardError = error
                 let finished = DispatchSemaphore(value: 0)
                 child.terminationHandler = { _ in finished.signal() }

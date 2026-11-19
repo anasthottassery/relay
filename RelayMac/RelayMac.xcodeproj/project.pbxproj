@@ -5,13 +5,16 @@
 	};
 	objectVersion = 77;
 	objects = {
+		F0B100000000000000000008 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 6; files = (F0B100000000000000000001, ); name = "Embed playback helper"; runOnlyForDeploymentPostprocessing = 0; };
 
 /* Begin PBXBuildFile section */
+		F0B100000000000000000001 = {isa = PBXBuildFile; fileRef = F0B100000000000000000002; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		DAC6656530459FB500215E44 /* RelayCore in Frameworks */ = {isa = PBXBuildFile; productRef = DAC6656430459FB500215E44 /* RelayCore */; };
 		DAC6656630459FB500215E44 /* RelaySecurity in Frameworks */ = {isa = PBXBuildFile; productRef = DAC6656830459FB500215E44 /* RelaySecurity */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		F0B100000000000000000003 = {isa = PBXContainerItemProxy; containerPortal = DAD849D8302B59E7003F827D; proxyType = 1; remoteGlobalIDString = F0B100000000000000000004; remoteInfo = RelayPlaybackHelper; };
 		DAD849EE302B59E8003F827D /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = DAD849D8302B59E7003F827D /* Project object */;
@@ -29,12 +32,14 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		F0B100000000000000000002 = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = RelayPlaybackHelper; sourceTree = BUILT_PRODUCTS_DIR; };
 		DAD849E0302B59E7003F827D /* Relay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Relay.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DAD849ED302B59E8003F827D /* RelayMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DAD849F7302B59E8003F827D /* RelayMacUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RelayMacUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		F0B100000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = RelayPlaybackHelper; sourceTree = "<group>"; };
 		DAD849E2302B59E7003F827D /* Relay */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Relay;
@@ -89,6 +94,7 @@
 		DAD849D7302B59E7003F827D = {
 			isa = PBXGroup;
 			children = (
+				F0B100000000000000000005 /* RelayPlaybackHelper */,
 				DAD849E2302B59E7003F827D /* Relay */,
 				DAD849F0302B59E8003F827D /* RelayTests */,
 				DAD849FA302B59E8003F827D /* RelayUITests */,
@@ -100,6 +106,7 @@
 		DAD849E1302B59E7003F827D /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				F0B100000000000000000002 /* RelayPlaybackHelper */,
 				DAD849E0302B59E7003F827D /* Relay.app */,
 				DAD849ED302B59E8003F827D /* RelayMacTests.xctest */,
 				DAD849F7302B59E8003F827D /* RelayMacUITests.xctest */,
@@ -110,6 +117,16 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		F0B100000000000000000004 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0B100000000000000000006;
+			buildPhases = (F0B100000000000000000007, );
+			buildRules = (); dependencies = ();
+			fileSystemSynchronizedGroups = (F0B100000000000000000005, );
+			name = RelayPlaybackHelper; productName = RelayPlaybackHelper;
+			productReference = F0B100000000000000000002;
+			productType = "com.apple.product-type.tool";
+		};
 		DAD849DF302B59E7003F827D /* RelayMac */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = DAD84A01302B59E8003F827D /* Build configuration list for PBXNativeTarget "RelayMac" */;
@@ -117,10 +134,12 @@
 				DAD849DC302B59E7003F827D /* Sources */,
 				DAD849DD302B59E7003F827D /* Frameworks */,
 				DAD849DE302B59E7003F827D /* Resources */,
+				F0B100000000000000000008 /* Embed playback helper */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F0B100000000000000000009,
 			);
 			fileSystemSynchronizedGroups = (
 				DAD849E2302B59E7003F827D /* Relay */,
@@ -220,6 +239,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				F0B100000000000000000004 /* RelayPlaybackHelper */,
 				DAD849DF302B59E7003F827D /* RelayMac */,
 				DAD849EC302B59E8003F827D /* RelayMacTests */,
 				DAD849F6302B59E8003F827D /* RelayMacUITests */,
@@ -252,6 +272,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		F0B100000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		DAD849DC302B59E7003F827D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -276,6 +297,7 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		F0B100000000000000000009 = {isa = PBXTargetDependency; target = F0B100000000000000000004; targetProxy = F0B100000000000000000003; };
 		DAD849EF302B59E8003F827D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = DAD849DF302B59E7003F827D /* RelayMac */;
@@ -289,6 +311,22 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		F0B10000000000000000000A = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+			CODE_SIGN_ENTITLEMENTS = RelayPlaybackHelper.entitlements;
+			CODE_SIGN_IDENTITY = "Apple Development"; CODE_SIGN_STYLE = Automatic;
+			DEVELOPMENT_TEAM = PTJH472WJM; ENABLE_HARDENED_RUNTIME = YES;
+			PRODUCT_NAME = RelayPlaybackHelper; PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay.PlaybackHelper;
+			SWIFT_VERSION = 5.0; SKIP_INSTALL = YES; ENABLE_APP_SANDBOX = YES;
+		}; };
+		F0B10000000000000000000B = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+			CODE_SIGN_ENTITLEMENTS = RelayPlaybackHelper.entitlements;
+			CODE_SIGN_IDENTITY = "Apple Development"; CODE_SIGN_STYLE = Automatic;
+			DEVELOPMENT_TEAM = PTJH472WJM; ENABLE_HARDENED_RUNTIME = YES;
+			PRODUCT_NAME = RelayPlaybackHelper; PRODUCT_BUNDLE_IDENTIFIER = mdat.Relay.PlaybackHelper;
+			SWIFT_VERSION = 5.0; SKIP_INSTALL = YES; ENABLE_APP_SANDBOX = YES;
+		}; };
 		DAD849FF302B59E8003F827D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -584,6 +622,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		F0B100000000000000000006 = {isa = XCConfigurationList; buildConfigurations = (F0B10000000000000000000A, F0B10000000000000000000B, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		DAD849DB302B59E7003F827D /* Build configuration list for PBXProject "RelayMac" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
