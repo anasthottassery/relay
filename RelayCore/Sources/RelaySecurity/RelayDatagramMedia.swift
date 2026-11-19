@@ -163,7 +163,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         connection = NWConnection(host: host, port: port, using: try RelayDTLSParameters.make(preSharedKey: key))
         self.metrics = metrics
         reassembler = RelayMediaReassembler(streamID: streamID, payloadBytes: format.maximumPayloadBytes)
-        playout = RelayDeadlinePlayout(payloadBytes: format.maximumPayloadBytes)
+        playout = RelayDeadlinePlayout(payloadBytes: format.maximumPayloadBytes, correctClockDrift: true)
     }
     public func start(onReady: @escaping @Sendable () -> Void,
                       onPacket: @escaping @Sendable (RelayPacket) -> Void,
@@ -277,8 +277,15 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             guard !stopped, playoutEnabled != enabled else { return }
             playoutEnabled = enabled
             reassembler = RelayMediaReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
-            playout = RelayDeadlinePlayout(payloadBytes: reassembler.payloadBytes)
+            playout = RelayDeadlinePlayout(payloadBytes: reassembler.payloadBytes, correctClockDrift: true)
             expired = 0; skipped = 0; lastArrival = nil
+        }
+    }
+    public func diagnosticContext() -> [String: String] {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        return queue.sync {
+            ["deadlineClockCorrectionPPM": String(playout.clockCorrectionPPM),
+             "clockDiscipline": "occupancy feedback / ±2000 ppm / 250 ppm per second"]
         }
     }
     private enum MediaError: Error { case invalidPort, invalidFormat }

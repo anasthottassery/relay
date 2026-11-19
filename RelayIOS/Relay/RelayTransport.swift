@@ -216,7 +216,7 @@ final class RelayTransport {
             return
         }
 
-        mediaReceiver?.stop(); mediaReceiver = nil
+        stopMediaReceiver()
         mediaPlayer.stop()
         listeningState.stop()
         publishListeningState()
@@ -240,7 +240,7 @@ final class RelayTransport {
         activeMacAudioFormat = nil
         activeMacAudioStreamRequestID = nil
         lastIOSReceiveAudioFormat = nil
-        mediaReceiver?.stop(); mediaReceiver = nil
+        stopMediaReceiver()
         audioReceiver.resetForNewSession()
         onMacAudioStreamState?(false, nil)
         pendingAudioFormatRequestID = nil
@@ -640,7 +640,7 @@ final class RelayTransport {
                 onMacAudioStreamState?(true, format)
                 print("Accepted Mac audio stream:", format.description)
             } catch {
-                mediaReceiver?.stop(); mediaReceiver = nil
+                stopMediaReceiver()
                 mediaPlayer.stop()
                 activeMacAudioFormat = nil; activeMacAudioStreamRequestID = nil
                 listeningState.stop()
@@ -707,6 +707,13 @@ final class RelayTransport {
         }
     }
 
+    private func stopMediaReceiver() {
+        guard let mediaReceiver else { return }
+        metricsContext.merge(mediaReceiver.diagnosticContext()) { _, newValue in newValue }
+        mediaReceiver.stop()
+        self.mediaReceiver = nil
+    }
+
     private func endMacAudioStream(requestID: UUID, notifyPeer: Bool) {
         guard activeMacAudioStreamRequestID == requestID else { return }
         // Invalidate first so already-queued DTLS callbacks cannot end a later stream.
@@ -714,8 +721,8 @@ final class RelayTransport {
         activeMacAudioFormat = nil
         listeningState.stop()
         publishListeningState()
-        if let mediaReceiver {
-            mediaReceiver.stop(); self.mediaReceiver = nil
+        if mediaReceiver != nil {
+            stopMediaReceiver()
             mediaPlayer.stop()
         } else { audioReceiver.endStream() }
         onMacAudioStreamState?(false, nil)
@@ -812,6 +819,7 @@ final class RelayTransport {
             context["peerSessionID"] = activeSessionID.uuidString
         }
         context.merge(metricsContext) { _, newValue in newValue }
+        if let mediaReceiver { context.merge(mediaReceiver.diagnosticContext()) { _, newValue in newValue } }
         if metricsContext["playbackImplementation"] != nil {
             context.merge(mediaPlayer.diagnosticContext()) { _, newValue in newValue }
         }
@@ -845,7 +853,7 @@ final class RelayTransport {
         guard self.connection === connection else { return }
         recordNetworkTermination(kind: "control", detail: status)
         cancelSecureHandshakeTimeout()
-        mediaReceiver?.stop(); mediaReceiver = nil
+        stopMediaReceiver()
         mediaPlayer.stop()
         listeningState.stop()
         publishListeningState()

@@ -29,7 +29,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
             try RelayAudioSessionCoordinator.shared.acquirePlayback()
             ownsSession = true
             let ring = RelayPCMRenderRing(channelCount: Int(format.channelCount),
-                framesPerPacket: Int(format.framesPerPacket))
+                framesPerPacket: Int(format.framesPerPacket), maximumPackets: 24, correctClockDrift: true)
             let engine = AVAudioEngine()
             let source = AVAudioSourceNode(format: audioFormat) { [ring] silence, _, count, output in
                 let buffers = UnsafeMutableAudioBufferListPointer(output)
@@ -124,6 +124,9 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         context["maximumRenderQuantumFrames"] = String(current.maximumQuantumFrames)
         context["renderRingCapacityFrames"] = String(ring.maximumFrames)
         context["renderRingTargetFrames"] = String(current.targetFrames)
+        context["renderClockCorrectionPPM"] = String(current.correctionPPM)
+        context["renderConsumedSourceFrames"] = String(current.consumedFrames)
+        context["renderResampler"] = "32-tap / 256-phase windowed sinc; bounded occupancy feedback"
         last = current
     }
 

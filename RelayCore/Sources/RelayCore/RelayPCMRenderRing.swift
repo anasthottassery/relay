@@ -21,19 +21,31 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     // Consumer-only state; neither the producer nor UI reads these directly.
     private var primed = false
     private var renderTarget: Int
+    private let correctClockDrift: Bool
+    private let coefficients: [Float]
+    private var clock = RelayClockDiscipline()
+    private var fractionalPosition: Double = 0
+    private let correction = Atomic<Int>(0)
+    private let consumed = Atomic<UInt64>(0)
+    private static let taps = 32
+    private static let phases = 256
 
     public init(channelCount: Int, framesPerPacket: Int, targetPackets: Int = 4,
-                maximumPackets: Int = 12) {
+                maximumPackets: Int = 12, correctClockDrift: Bool = false) {
         precondition((1...2).contains(channelCount) && framesPerPacket > 0 && framesPerPacket <= 480)
         precondition(targetPackets > 0 && maximumPackets >= targetPackets && maximumPackets <= 64)
         self.channelCount = channelCount
         self.framesPerPacket = framesPerPacket
+        self.correctClockDrift = correctClockDrift
+        // Allocate and calculate the interpolation bank before the audio thread
+        // starts. One shared phase for every channel preserves stereo alignment.
+        coefficients = correctClockDrift ? Self.makeCoefficients() : []
         maximumFrames = framesPerPacket * maximumPackets
-        baseTargetFrames = framesPerPacket * targetPackets
+        baseTargetFrames = min(maximumFrames, framesPerPacket * targetPackets + (correctClockDrift ? Self.taps : 0))
         renderTarget = baseTargetFrames
         target = Atomic(baseTargetFrames)
         var storageFrames = 1
-        while storageFrames < maximumFrames { storageFrames *= 2 }
+        while storageFrames < maximumFrames + Self.taps { storageFrames *= 2 }
         storageMask = UInt64(storageFrames - 1)
         samples = .allocate(capacity: storageFrames * channelCount)
         samples.initialize(repeating: 0, count: storageFrames * channelCount)
@@ -74,7 +86,9 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         right?.update(repeating: 0, count: frameCount)
         quantum.store(max(quantum.load(ordering: .relaxed), frameCount), ordering: .relaxed)
         let desired = frameCount >= maximumFrames ? maximumFrames
-            : min(maximumFrames, ((frameCount + framesPerPacket - 1) / framesPerPacket + 2) * framesPerPacket)
+            : min(maximumFrames, ((frameCount + framesPerPacket - 1) / framesPerPacket + (correctClockDrift ? 3 : 2)) * framesPerPacket
+                  + (correctClockDrift ? Self.taps : 0))
+        if desired > renderTarget { clock.reset() }
         renderTarget = max(renderTarget, desired)
         target.store(renderTarget, ordering: .relaxed)
         let tail = read.load(ordering: .relaxed)
@@ -86,6 +100,9 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
             }
             primed = true
         }
+        if correctClockDrift {
+            return renderCorrected(frameCount: frameCount, available: available, tail: tail, left: left, right: right)
+        }
         let count = min(frameCount, available)
         for frame in 0..<count {
             let offset = Int((tail &+ UInt64(frame)) & storageMask) * channelCount
@@ -94,12 +111,74 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         }
         read.store(tail &+ UInt64(count), ordering: .releasing)
         rendered.wrappingAdd(UInt64(count), ordering: .relaxed)
+        consumed.wrappingAdd(UInt64(count), ordering: .relaxed)
         if count < frameCount {
             silence.wrappingAdd(UInt64(frameCount - count), ordering: .relaxed)
             underruns.wrappingAdd(1, ordering: .relaxed)
             primed = false
         }
         return count
+    }
+
+    private func renderCorrected(frameCount: Int, available: Int, tail: UInt64,
+                                 left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>?) -> Int {
+        let ppm = clock.update(errorPackets: Double(available - renderTarget) / Double(framesPerPacket),
+                               elapsedSeconds: Double(frameCount) / Double(framesPerPacket * 100))
+        correction.store(Int(ppm.rounded()), ordering: .relaxed)
+        let step = 1 + ppm / 1_000_000
+        var position = fractionalPosition
+        var outputCount = 0
+        // A bounded windowed-sinc interpolator. No allocations, locks, dispatch
+        // or transcendental math occur here. Keep lookahead unread for next call.
+        while outputCount < frameCount {
+            let base = Int(position)
+            guard base + Self.taps <= available else { break }
+            let phase = min(Self.phases - 1, Int((position - Double(base)) * Double(Self.phases)))
+            var l: Float = 0, r: Float = 0
+            for tap in 0..<Self.taps {
+                let offset = Int((tail &+ UInt64(base + tap)) & storageMask) * channelCount
+                let weight = coefficients[phase * Self.taps + tap]
+                l += samples[offset] * weight
+                if channelCount == 2 { r += samples[offset + 1] * weight }
+            }
+            left[outputCount] = l
+            right?[outputCount] = r
+            outputCount += 1
+            position += step
+        }
+        let inputCount = Int(position)
+        fractionalPosition = position - Double(inputCount)
+        read.store(tail &+ UInt64(inputCount), ordering: .releasing)
+        consumed.wrappingAdd(UInt64(inputCount), ordering: .relaxed)
+        rendered.wrappingAdd(UInt64(outputCount), ordering: .relaxed)
+        if outputCount < frameCount {
+            silence.wrappingAdd(UInt64(frameCount - outputCount), ordering: .relaxed)
+            underruns.wrappingAdd(1, ordering: .relaxed)
+            primed = false
+            clock.reset()
+            correction.store(0, ordering: .relaxed)
+        }
+        return outputCount
+    }
+
+    private static func makeCoefficients() -> [Float] {
+        var result = [Float](repeating: 0, count: taps * phases)
+        for phase in 0..<phases {
+            var sum: Double = 0
+            for tap in 0..<taps {
+                let x = Double(tap - (taps / 2 - 1)) - Double(phase) / Double(phases)
+                // Slight roll-off provides an anti-alias margin for ±2000 ppm.
+                let argument = Double.pi * x * 0.96
+                let sinc = abs(argument) < 1e-12 ? 0.96 : sin(argument) / (Double.pi * x)
+                let window = 0.42 - 0.5 * cos(2 * Double.pi * Double(tap) / Double(taps - 1))
+                    + 0.08 * cos(4 * Double.pi * Double(tap) / Double(taps - 1))
+                let weight = sinc * window
+                result[phase * taps + tap] = Float(weight)
+                sum += weight
+            }
+            for tap in 0..<taps { result[phase * taps + tap] /= Float(sum) }
+        }
+        return result
     }
 
     /// Approximate cross-thread snapshot. Read only on a non-realtime worker.
@@ -110,7 +189,8 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
             silenceFrames: silence.load(ordering: .relaxed), underruns: underruns.load(ordering: .relaxed),
             maximumQuantumFrames: quantum.load(ordering: .relaxed),
             targetFrames: target.load(ordering: .relaxed),
-            queuedFrames: Int(min(UInt64(maximumFrames), head &- tail)))
+            queuedFrames: Int(min(UInt64(maximumFrames), head &- tail)),
+            consumedFrames: consumed.load(ordering: .relaxed), correctionPPM: correction.load(ordering: .relaxed))
     }
 }
 
@@ -121,11 +201,15 @@ public struct RelayPCMRenderSnapshot: Sendable {
     public var maximumQuantumFrames: Int = 0
     public var targetFrames: Int = 0
     public var queuedFrames: Int = 0
+    public var consumedFrames: UInt64 = 0
+    public var correctionPPM: Int = 0
     public init() {}
     fileprivate init(renderedFrames: UInt64, silenceFrames: UInt64, underruns: UInt64,
-                     maximumQuantumFrames: Int, targetFrames: Int, queuedFrames: Int) {
+                     maximumQuantumFrames: Int, targetFrames: Int, queuedFrames: Int,
+                     consumedFrames: UInt64, correctionPPM: Int) {
         self.renderedFrames = renderedFrames; self.silenceFrames = silenceFrames
         self.underruns = underruns; self.maximumQuantumFrames = maximumQuantumFrames
         self.targetFrames = targetFrames; self.queuedFrames = queuedFrames
+        self.consumedFrames = consumedFrames; self.correctionPPM = correctionPPM
     }
 }

@@ -102,7 +102,10 @@ Quality under loss remains experimental. A large forward sequence jump reanchors
 playout. A bounded [capture-pause recovery policy](../testing/capture-pause-recovery.md)
 also reanchors after sustained starvation and observed forward progress without
 replaying already played audio. Its device validation and continuous clock-drift
-compensation remain release gates. Report expired, concealed, late and rendered audio
+compensation remain release gates. Continuous correction now has an
+[experimental implementation and simulated-clock tests](clock-discipline.md);
+the live render ring uses a 24-packet capacity with interpolation lookahead.
+Report expired, concealed, late and rendered audio
 separately. Silence concealment preserves time but cannot restore lost sound.
 
 ## Small commit sequence
