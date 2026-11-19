@@ -64,8 +64,13 @@ final class RelayTransport {
         liveActivity.onAvailability = { [weak self] in self?.onLiveActivityStatus?($0) }
         liveActivity.update(streamID: nil, state: listeningState)
         RelayActivityActions.apply = { [weak self] streamID, paused in
-            guard let self, self.activeMacAudioStreamRequestID?.uuidString == streamID else { return }
+            guard let self, self.activeMacAudioStreamRequestID?.uuidString == streamID else {
+                throw RelayActivityControlError.streamUnavailable
+            }
             if paused { self.pauseListening() } else { self.resumeListening() }
+            if !paused && self.listeningState.phase != .playing {
+                throw RelayActivityControlError.audioUnavailable
+            }
         }
     }
 

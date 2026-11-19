@@ -33,4 +33,21 @@ import Testing
         #expect(calls.count == 2)
         #expect(calls.allSatisfy { $0.0 == "test-stream" && $0.1 })
     }
+
+    @Test func unavailableStreamDoesNotReportSuccessfulControl() async {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        RelayActivityActions.apply = nil
+        await #expect(throws: RelayActivityControlError.self) {
+            _ = try await RelayListeningIntent(streamID: "old-stream", paused: false).perform()
+        }
+        RelayActivityActions.apply = { _, _ in throw RelayActivityControlError.streamUnavailable }
+        await #expect(throws: RelayActivityControlError.self) {
+            _ = try await RelayListeningIntent(streamID: "old-stream", paused: false).perform()
+        }
+        RelayActivityActions.apply = { _, _ in throw RelayActivityControlError.audioUnavailable }
+        await #expect(throws: RelayActivityControlError.self) {
+            _ = try await RelayListeningIntent(streamID: "current-stream", paused: false).perform()
+        }
+    }
 }

@@ -8,7 +8,7 @@ Dynamic Island and expanded Dynamic Island presentations. The iPhone 13 uses the
 Lock Screen presentation. The extension has no pairing secrets, audio engine,
 network connection, App Group or push service.
 
-The app and extension compile the same attributes and LiveActivityIntent sources
+The app and extension compile the same attributes and AudioPlaybackIntent sources
 from `RelayActivityShared`. Activity state contains a stream UUID, paused/resume
 availability flags and short status text. The app embeds and signs the extension;
 `NSSupportsLiveActivities` is set in the app's plist.
@@ -23,17 +23,35 @@ because that process has no surviving media connection to represent.
 
 Updates serialize and coalesce across asynchronous ActivityKit calls. A 30-second
 refresh gives content a 90-second stale date. If the app stops updating, the widget
-asks the user to open Relay rather than indefinitely claiming current playback.
+labels status as potentially out of date but retains the playback button.
+Pausing permits suspension, so stale presentation alone must not remove Resume.
 This timer does not grant background execution. A user dismissal is respected for
 that stream; Relay does not recreate the activity on every timer tick. Disabled
 Live Activities or request failures leave in-app audio controls available.
 
-Pause/Resume uses `LiveActivityIntent`, which iOS executes in the app process.
+Pause/Resume uses `AudioPlaybackIntent`, which iOS executes in the app process
+and identifies to the system as an audio playback action.
 The intent carries explicit desired state and the activity's stream UUID. The
-transport rejects controls for a different or ended stream. Duplicate controls
+transport rejects controls for a different or ended stream. Missing handlers and
+rejected stream IDs produce an intent error rather than silently succeeding. Duplicate controls
 are idempotent. While interrupted, Resume is disabled; foreground return permits
 a manual activation retry if iOS never delivered an interruption-end notification.
 No automatic playback is triggered by opening Relay.
+
+### Resume follow-up (2026-11-19)
+
+The user reports a visible Resume button that does nothing until reopening the
+app. Switching to the playback-specific intent and propagating unavailable-stream
+and audio-activation failures addresses deficiencies in the original action, but
+does not by itself prove the device failure resolved. Separately, the stale UI
+used to remove Resume after 90 seconds; that is corrected even though it was not
+the immediate symptom reported. Retest while locked after both a short pause and
+a pause longer than 90 seconds. Also verify an actual interruption and an ended
+stream. Do not keep the app alive by playing silent audio during a pause.
+
+The follow-up passed five iPhone unit tests with no failures or runtime warnings
+on iOS 27.0 Simulator, including missing-handler, rejected-stream and failed
+audio-action propagation. This is not proof of background resume on the phone.
 
 The `relay://listening` link only opens the listening screen. It does not authorize
 remote audio actions. Actual controls use the same state transition and source
@@ -76,5 +94,6 @@ shared transport lives for the app process, so a background Live Activity intent
 does not depend on a SwiftUI view being present.
 
 References:
+- [Apple: AudioPlaybackIntent](https://developer.apple.com/documentation/appintents/audioplaybackintent)
 - [Apple: displaying live data with Live Activities](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities)
 - [Apple: interactive widgets and Live Activities](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities)

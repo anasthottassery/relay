@@ -17,9 +17,9 @@ struct RelayListeningActivity: Widget {
                     .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Relay").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(context.isStale ? "Open Relay to check listening" : context.state.title)
+                    Text(context.isStale ? "Listening status may be out of date" : context.state.title)
                         .font(.headline)
-                    Text(context.isStale ? "Listening status needs an update." : context.state.message)
+                    Text(context.isStale ? "Use the control to check your current stream." : context.state.message)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 RelayActivityButton(context: context)
@@ -35,7 +35,7 @@ struct RelayListeningActivity: Widget {
                 DynamicIslandExpandedRegion(.trailing) { RelayActivityButton(context: context) }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(context.isStale ? "Open Relay to check listening" : context.state.title).font(.headline)
+                        Text(context.isStale ? "Listening status may be out of date" : context.state.title).font(.headline)
                         Text(context.state.message).font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -55,18 +55,14 @@ struct RelayListeningActivity: Widget {
 private struct RelayActivityButton: View {
     let context: ActivityViewContext<RelayActivityAttributes>
     var body: some View {
-        if context.isStale {
-            Link(destination: URL(string: "relay://listening")!) {
-                Image(systemName: "arrow.up.forward.app").font(.title3).frame(width: 44, height: 44)
-            }.accessibilityLabel("Open Relay")
-        } else {
-            Button(intent: RelayListeningIntent(streamID: context.attributes.streamID, paused: !context.state.paused)) {
-                Image(systemName: context.state.paused ? "play.fill" : "pause.fill")
-                    .font(.title3).frame(width: 44, height: 44)
-            }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(.blue)
-            .disabled(context.state.paused && !context.state.canResume)
-            .accessibilityLabel(context.state.paused ? "Resume Relay" : "Pause Relay")
+        // Pausing permits app suspension; stale presentation is not evidence that
+        // the stream ended. Keep the audio intent reachable and validate in-app.
+        Button(intent: RelayListeningIntent(streamID: context.attributes.streamID, paused: !context.state.paused)) {
+            Image(systemName: context.state.paused ? "play.fill" : "pause.fill")
+                .font(.title3).frame(width: 44, height: 44)
         }
+        .buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(.blue)
+        .disabled(context.state.paused && !context.state.canResume)
+        .accessibilityLabel(context.state.paused ? "Resume Relay" : "Pause Relay")
     }
 }
