@@ -83,8 +83,13 @@ The envelope version remains separate from the new control version 5; both apps
 must be updated together. TCP remains available for the existing diagnostic
 fixtures and microphone proof of concept.
 
-The sender allows at most 16 submitted datagrams and one queued handoff. When full,
-it discards new audio and records the drop instead of stopping sharing. The
+The sender now admits up to 12 audio packets total (pending plus submitted), with
+at most four submitted packets / 16 datagrams. Pending packets drain as sends
+complete, rather than dropping the rest of a capture batch. At capacity it evicts
+the oldest unsent packet; pending work expires after 80 ms before submission.
+One queued ingress drain bounds dispatch work. Drops remain recorded instead of
+stopping sharing. These limits are **PROVISIONAL**, not an end-to-end latency
+guarantee; see the [batch regression and queue contract](../testing/media-sender-batches.md). The
 receiver keeps at most 24 partial packets for 120 ms, then uses an 80 ms initial
 deadline buffer with a 32-packet reorder window. Each missing deadline produces
 10 ms of silence. Late audio is discarded. Live playback now uses a separate

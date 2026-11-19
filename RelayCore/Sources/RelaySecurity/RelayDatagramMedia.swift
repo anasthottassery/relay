@@ -11,17 +11,20 @@ public enum RelayMediaKey {
     }
 }
 
-/// All socket state is confined to queue. No media socket callback runs on UI.
+/// Socket state is queue-confined. A short lock protects bounded admission from
+/// producer threads; neither admission nor the lock waits for network completion.
 public final class RelayDatagramSender: @unchecked Sendable {
     private let queue = DispatchQueue(label: "relay.media.send", qos: .userInitiated)
-    private let handoff = DispatchSemaphore(value: 1)
+    private let admissionLock = NSLock()
+    private var sendQueue = RelayMediaSendQueue()
+    private var acceptsPackets = false
+    private var drainScheduled = false
     private let streamID: UUID
     private let key: Data
     private let metrics: RelayMetricsCollector
     private var listener: NWListener?
     private var connection: NWConnection?
     private var ready = false
-    private var inFlight = 0
     private var stopped = false
     public init(streamID: UUID, key: Data, metrics: RelayMetricsCollector) {
         self.streamID = streamID; self.key = key; self.metrics = metrics
@@ -48,7 +51,10 @@ public final class RelayDatagramSender: @unchecked Sendable {
                     connection.stateUpdateHandler = { [weak self, weak connection] state in
                         guard let self, let connection, self.connection === connection, !self.stopped else { return }
                         switch state {
-                        case .ready: self.ready = true; onReady()
+                        case .ready:
+                            self.ready = true
+                            self.admissionLock.withLock { self.acceptsPackets = true }
+                            onReady()
                         case .failed(let error): onFailure(error.localizedDescription)
                         default: break
                         }
@@ -64,40 +70,67 @@ public final class RelayDatagramSender: @unchecked Sendable {
         }
     }
     public func send(_ packets: [RelayPacket]) {
-        guard handoff.wait(timeout: .now()) == .success else {
-            metrics.recordMediaEvent(.senderDroppedPackets, count: UInt64(packets.count)); return
+        let admission = admissionLock.withLock { () -> (dropped: Int, schedule: Bool) in
+            guard acceptsPackets else { return (0, false) }
+            let dropped = sendQueue.enqueue(packets, now: DispatchTime.now().uptimeNanoseconds)
+            guard !drainScheduled else { return (dropped, false) }
+            drainScheduled = true
+            return (dropped, true)
         }
-        queue.async { [self] in
-            defer { handoff.signal() }
-            guard !stopped, ready, let connection else { return }
-            for packet in packets {
-                let datagrams = RelayMediaDatagram.encode(packet: packet, streamID: streamID)
-                guard !datagrams.isEmpty, inFlight + datagrams.count <= 16 else {
-                    metrics.recordMediaEvent(.senderDroppedPackets); continue
-                }
-                let completion = SendCompletion(remaining: datagrams.count)
-                let bytes = datagrams.reduce(0) { $0 + $1.count }
-                inFlight += datagrams.count
-                for data in datagrams {
-                    connection.send(content: data, completion: .contentProcessed { [weak self] error in
-                        guard let self, !self.stopped else { return }
-                        self.inFlight -= 1
-                        completion.remaining -= 1
-                        completion.failed = completion.failed || error != nil
-                        if completion.remaining == 0 {
-                            if completion.failed { self.metrics.recordSendFailure() }
-                            else { self.metrics.recordSendCompleted(type: .audio, payloadBytes: packet.payload.count,
-                                encodedPacketBytes: bytes, framedBytes: bytes) }
-                        }
-                    })
-                }
+        recordDrops(admission.dropped)
+        if admission.schedule {
+            // At most one scheduled ingress drain; never retain caller batches in
+            // an unbounded Dispatch queue while the socket worker is stalled.
+            queue.async { [self] in
+                admissionLock.withLock { drainScheduled = false }
+                drainPending()
             }
+        }
+    }
+
+    private func drainPending() {
+        guard !stopped, ready, let connection else { return }
+        while true {
+            let next = admissionLock.withLock {
+                let expired = sendQueue.discardExpired(now: DispatchTime.now().uptimeNanoseconds)
+                return (expired, sendQueue.nextSubmission())
+            }
+            recordDrops(next.0)
+            guard let submission = next.1 else { return }
+            let packet = submission.packet
+            let datagrams = RelayMediaDatagram.encode(packet: packet, streamID: streamID)
+            let completion = SendCompletion(remaining: datagrams.count)
+            let bytes = datagrams.reduce(0) { $0 + $1.count }
+            for data in datagrams {
+                connection.send(content: data, completion: .contentProcessed { [weak self] error in
+                    guard let self, !self.stopped else { return }
+                    completion.remaining -= 1
+                    completion.failed = completion.failed || error != nil
+                    if completion.remaining == 0 {
+                        self.admissionLock.withLock { self.sendQueue.complete(submission.token) }
+                        if completion.failed { self.metrics.recordSendFailure() }
+                        else { self.metrics.recordSendCompleted(type: .audio, payloadBytes: packet.payload.count,
+                            encodedPacketBytes: bytes, framedBytes: bytes) }
+                        self.drainPending()
+                    }
+                })
+            }
+        }
+    }
+
+    private func recordDrops(_ count: Int) {
+        if count > 0 {
+            metrics.recordMediaEvent(.senderDroppedPackets, count: UInt64(count))
         }
     }
     public func stop() {
         dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             stopped = true; ready = false
+            admissionLock.withLock {
+                acceptsPackets = false
+                sendQueue.reset()
+            }
             connection?.cancel(); connection = nil
             listener?.cancel(); listener = nil
         }

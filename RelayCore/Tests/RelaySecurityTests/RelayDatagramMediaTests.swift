@@ -5,6 +5,41 @@ import RelayCore
 @testable import RelaySecurity
 
 final class RelayDatagramMediaTests: XCTestCase {
+    func testCaptureBatchLargerThanSubmissionWindowPreservesEveryPacket() throws {
+        let stream = UUID(), key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState(expectedOutputs: 8)
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first {
+            $0.sampleRateHz == 48_000 && $0.channelCount == 2
+        })
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
+            key: key, streamID: stream, format: format, metrics: received)
+        defer { receiver.stop() }
+        receiver.start(onReady: { state.clientReady.signal() }, onPacket: { state.append($0) },
+                       onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(state.clientReady.wait(timeout: .now() + 5), .success)
+        let packets = (0..<8).map {
+            RelayPacket(type: .audio, sequence: UInt32($0), payload: Data(repeating: UInt8($0 + 1), count: 3840))
+        }
+        // One 80 ms capture/conversion batch; only 40 ms can be submitted at once.
+        sender.send(packets)
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 5), .success)
+        receiver.stop(); sender.stop()
+        XCTAssertEqual(Array(state.packets.prefix(8)).map(\.sequence), packets.map(\.sequence))
+        for (expected, actual) in zip(packets, state.packets) {
+            XCTAssertTrue(expected.payload == actual.payload, "Payload changed or concealed for packet \(expected.sequence)")
+        }
+        XCTAssertEqual(sent.snapshot().counters.mediaEvents?[RelayMediaEvent.senderDroppedPackets.rawValue] ?? 0, 0)
+        XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: "; "))
+    }
+
     func testPauseDiscardsAudioAndResumeUsesFreshPacketsOnSameAssociation() throws {
         let stream = UUID(), key = RelayMediaKey.generate()
         let sent = RelayMetricsCollector(endpoint: .macEndpoint)
@@ -115,6 +150,8 @@ private final class MediaTestState: @unchecked Sendable {
     private var storedPort: UInt16?
     private var storedPackets: [RelayPacket] = []
     private var storedErrors: [String] = []
+    private let expectedOutputs: Int
+    init(expectedOutputs: Int = 4) { self.expectedOutputs = expectedOutputs }
     var port: UInt16? { lock.withLock { storedPort } }
     var packets: [RelayPacket] { lock.withLock { storedPackets } }
     var errors: [String] { lock.withLock { storedErrors } }
@@ -125,7 +162,7 @@ private final class MediaTestState: @unchecked Sendable {
     func append(_ packet: RelayPacket) {
         lock.withLock {
             storedPackets.append(packet)
-            if storedPackets.count == 4 { outputsReady.signal() }
+            if storedPackets.count == expectedOutputs { outputsReady.signal() }
         }
     }
     func fail(_ error: String) { lock.withLock { storedErrors.append(error) } }

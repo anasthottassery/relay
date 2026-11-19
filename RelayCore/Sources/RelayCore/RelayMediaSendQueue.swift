@@ -1,0 +1,66 @@
+import Foundation
+
+/// Live-media admission policy. Owner serializes access and supplies monotonic
+/// time. Pending + submitted work is bounded; overload favors fresh unsent audio.
+public struct RelayMediaSendQueue: Sendable {
+    private struct Entry: Sendable {
+        let packet: RelayPacket
+        let enqueuedAt: UInt64
+    }
+    public let capacity: Int
+    public let maximumPendingAgeNanoseconds: UInt64
+    private var budget: RelayAudioSendBudget
+    private var pending: [Entry] = []
+    public var pendingCount: Int { pending.count }
+    public var inFlightCount: Int { budget.count }
+    public var count: Int { pending.count + budget.count }
+
+    public init(capacity: Int = 12, maximumInFlight: Int = 4,
+                maximumPendingAgeNanoseconds: UInt64 = 80_000_000) {
+        precondition(capacity >= maximumInFlight && maximumInFlight > 0)
+        precondition(maximumPendingAgeNanoseconds > 0)
+        self.capacity = capacity
+        self.maximumPendingAgeNanoseconds = maximumPendingAgeNanoseconds
+        budget = RelayAudioSendBudget(limit: maximumInFlight)
+        pending.reserveCapacity(capacity)
+    }
+
+    /// Returns expired, invalid or capacity-evicted packet count. Submission
+    /// pressure alone does not drop a valid batch that fits the total capacity.
+    @discardableResult
+    public mutating func enqueue(_ packets: [RelayPacket], now: UInt64) -> Int {
+        var dropped = discardExpired(now: now)
+        for packet in packets {
+            guard packet.type == .audio, !packet.payload.isEmpty,
+                  packet.payload.count <= RelayMediaDatagram.maximumPacketBytes else {
+                dropped += 1; continue
+            }
+            if count == capacity {
+                dropped += 1
+                guard !pending.isEmpty else { continue }
+                pending.removeFirst()
+            }
+            pending.append(Entry(packet: packet, enqueuedAt: now))
+        }
+        return dropped
+    }
+
+    @discardableResult
+    public mutating func discardExpired(now: UInt64) -> Int {
+        let previous = pending.count
+        pending.removeAll { now >= $0.enqueuedAt && now - $0.enqueuedAt >= maximumPendingAgeNanoseconds }
+        return previous - pending.count
+    }
+
+    /// Caller expires pending work immediately before requesting a submission.
+    public mutating func nextSubmission() -> (token: UUID, packet: RelayPacket)? {
+        guard !pending.isEmpty, let token = budget.reserve() else { return nil }
+        return (token, pending.removeFirst().packet)
+    }
+
+    public mutating func complete(_ token: UUID) { budget.complete(token) }
+    public mutating func reset() {
+        pending.removeAll(keepingCapacity: true)
+        budget.reset()
+    }
+}
