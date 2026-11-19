@@ -246,7 +246,7 @@ struct ContentView: View {
         }
         .onAppear {
             guard !configured else {
-                if peerAudioFormats == nil { peerBrowser.startBrowsing() }
+                updateDiscovery()
                 return
             }
             configured = true
@@ -292,6 +292,7 @@ struct ContentView: View {
             isReceiving = transport.isReceivingMacAudio
             transport.onPeerAudioFormats = { formats in
                 peerAudioFormats = formats
+                updateDiscovery()
                 guard let formats else {
                     if isStreaming {
                         audioEngine.stop()
@@ -304,12 +305,13 @@ struct ContentView: View {
                     ? "Connected, but Mac advertised no supported audio formats"
                     : "Connected · choose Share Mac Audio on your Mac"
             }
-            peerBrowser.startBrowsing()
+            updateDiscovery()
         }
         .onDisappear {
             peerBrowser.stopBrowsing()
         }
         .onChange(of: scenePhase) { _, phase in
+            updateDiscovery()
             if phase == .active { transport.applicationBecameActive() }
         }
         .onOpenURL { url in
@@ -474,6 +476,14 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func updateDiscovery() {
+        if scenePhase == .active && peerAudioFormats == nil {
+            peerBrowser.startBrowsing()
+        } else {
+            peerBrowser.stopBrowsing()
         }
     }
 

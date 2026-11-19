@@ -10,6 +10,7 @@ import Network
 import RelayCore
 import RelaySecurity
 import AVFoundation
+import UIKit
 
 final class RelayTransport {
     static let shared = RelayTransport()
@@ -618,6 +619,7 @@ final class RelayTransport {
                             // DTLS may close before the TLS stream-end arrives.
                             // A media association ending does not end the paired session.
                             print("Media connection ended:", error)
+                            self.recordNetworkTermination(kind: "media", detail: error)
                             self.endMacAudioStream(requestID: message.requestID, notifyPeer: true)
                         }
                     })
@@ -841,6 +843,7 @@ final class RelayTransport {
 
     private func handleDisconnect(_ connection: NWConnection, status: String = "Disconnected") {
         guard self.connection === connection else { return }
+        recordNetworkTermination(kind: "control", detail: status)
         cancelSecureHandshakeTimeout()
         mediaReceiver?.stop(); mediaReceiver = nil
         mediaPlayer.stop()
@@ -849,6 +852,7 @@ final class RelayTransport {
         audioReceiver.resetForNewSession()
         finishMetricsRun()
         self.connection = nil
+        connection.cancel()
         self.streamDecoder = RelayStreamDecoder()
         self.nextControlSequence = 0
         self.pendingHelloRequestID = nil
@@ -869,6 +873,20 @@ final class RelayTransport {
             )
         }
         onConnectionStatus?(status)
+    }
+
+    private func recordNetworkTermination(kind: String, detail: String) {
+        metricsContext["networkTerminationKind"] = kind
+        metricsContext["networkTerminationDetail"] = detail
+        metricsContext["listeningPhaseAtNetworkTermination"] = listeningState.phase.rawValue
+        metricsContext["listeningPauseReasonAtNetworkTermination"] = listeningState.reason?.rawValue ?? "none"
+        switch UIApplication.shared.applicationState {
+        case .active: metricsContext["applicationStateAtNetworkTermination"] = "active"
+        case .inactive: metricsContext["applicationStateAtNetworkTermination"] = "inactive"
+        case .background: metricsContext["applicationStateAtNetworkTermination"] = "background"
+        @unknown default: metricsContext["applicationStateAtNetworkTermination"] = "unknown"
+        }
+        metricsContext["interruptionActiveAtNetworkTermination"] = String(listeningState.interruptionActive)
     }
 
     private func finishAudioFormatNegotiation(
