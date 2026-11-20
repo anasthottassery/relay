@@ -63,6 +63,9 @@ final class RelayTransport {
         return listener.port
     }
     private var restartAfterListenerCancellation = false
+    private var wantsServer = false
+    private var listenerRetryPolicy = RelayListenerRetryPolicy()
+    private var listenerRetryWork: DispatchWorkItem?
 
     var onIncomingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
     var onMacOutgoingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
@@ -113,6 +116,8 @@ final class RelayTransport {
             onServerStatus?("Could not rotate the Relay pairing secret: \(error.localizedDescription)")
             return
         }
+
+        cancelListenerRetry()
 
         if let connection {
             handleDisconnect(connection)
@@ -336,6 +341,8 @@ final class RelayTransport {
     }
 
     func stopServer() {
+        wantsServer = false
+        cancelListenerRetry()
         restartAfterListenerCancellation = false
         listenerAwaitingRotation?.cancel(); listenerAwaitingRotation = nil
         let previous = listener
@@ -346,7 +353,50 @@ final class RelayTransport {
     }
 
     func startServer() {
-        guard listener == nil else { return }
+        wantsServer = true
+        cancelListenerRetry()
+        beginServerAttempt()
+    }
+
+    /// Explicit retry also works when Network.framework is still waiting. Never
+    /// evict a peer merely to refresh discovery; wait for cancellation before bind.
+    func retryServer() {
+        guard connection == nil else {
+            onServerStatus?("An iPhone is connected or connecting. Disconnect it before restarting discovery.")
+            return
+        }
+        wantsServer = true
+        cancelListenerRetry()
+        guard let listener else { beginServerAttempt(); return }
+        self.listener = nil
+        listenerAwaitingRotation = listener
+        restartAfterListenerCancellation = true
+        listener.cancel()
+    }
+
+    private func cancelListenerRetry() {
+        listenerRetryWork?.cancel(); listenerRetryWork = nil
+        listenerRetryPolicy.reset()
+    }
+
+    private func scheduleListenerRetry(after message: String) {
+        guard wantsServer else { return }
+        guard let retry = listenerRetryPolicy.schedule() else {
+            onServerStatus?("\(message) Automatic retries exhausted. Check the network, then choose Retry Nearby Discovery.")
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.wantsServer, self.listenerRetryPolicy.consume(retry.id) else { return }
+            self.listenerRetryWork = nil
+            self.beginServerAttempt()
+        }
+        listenerRetryWork = work
+        onServerStatus?("\(message) Retrying in \(retry.delaySeconds) seconds (\(listenerRetryPolicy.attemptCount)/3)…")
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(retry.delaySeconds), execute: work)
+    }
+
+    private func beginServerAttempt() {
+        guard wantsServer, listener == nil, listenerAwaitingRotation == nil else { return }
         do {
             let pairingSecret = try pairingSecretProvider()
             onPairingCode?(RelayPairingSecretStore.pairingCode(for: pairingSecret))
@@ -371,9 +421,9 @@ final class RelayTransport {
                 case .waiting(let error):
                     self.onServerStatus?("Waiting for network: \(error.localizedDescription)")
                 case .failed(let error):
-                    self.onServerStatus?("Relay listener failed: \(error.localizedDescription)")
                     self.listener = nil
                     listener.cancel()
+                    self.scheduleListenerRetry(after: "Relay listener failed: \(error.localizedDescription).")
                 case .cancelled:
                     self.onServerStatus?("Relay listener stopped")
                     if self.restartAfterListenerCancellation {
@@ -487,7 +537,9 @@ final class RelayTransport {
             listener.start(queue: .main)
         } catch {
             print("Failed to start listener:", error)
-            onServerStatus?("Could not start Relay listener: \(error.localizedDescription)")
+            let message = "Could not start Relay listener: \(error.localizedDescription)."
+            if error is RelayPairingSecretError { onServerStatus?(message) }
+            else { scheduleListenerRetry(after: message) }
         }
     }
 
@@ -594,6 +646,7 @@ final class RelayTransport {
     }
 
     private func receiveData(from connection: NWConnection) {
+        guard self.connection === connection else { return }
         connection.receive(
             minimumIncompleteLength: 1,
             maximumLength: 64 * 1024
@@ -627,6 +680,9 @@ final class RelayTransport {
     private func processReceivedData(_ data: Data, from connection: NWConnection) {
         // Keep framing behavior centralized in RelayCore instead of maintaining a second parser.
         for encodedPacket in streamDecoder.append(data) {
+            // A preceding frame in this same TCP read may have rejected and
+            // retired the connection. Do not admit its remaining buffered frames.
+            guard self.connection === connection else { return }
             guard let packet = RelayPacketCodec.decode(encodedPacket) else {
                 metrics.recordPacketDecodeFailure()
                 print("Failed to decode Relay packet")
@@ -637,6 +693,7 @@ final class RelayTransport {
 
             switch packet.type {
             case .audio:
+                guard activeSessionID != nil else { continue }
                 audioReceiver.receive(packet)
             case .control:
                 handleControlPacket(packet, over: connection)
@@ -684,6 +741,7 @@ final class RelayTransport {
             break
         case .hello:
             activeSessionID = message.requestID
+            cancelListenerRetry()
             onPeerReady?(true)
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")

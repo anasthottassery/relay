@@ -461,6 +461,7 @@ final class RelayTransport {
     }
 
     private func receiveData(from connection: NWConnection) {
+        guard self.connection === connection else { return }
         connection.receive(
             minimumIncompleteLength: 1,
             maximumLength: 64 * 1024
@@ -471,7 +472,7 @@ final class RelayTransport {
 
             if let data, !data.isEmpty {
                 self.metrics.recordTransportBytesReceived(data.count)
-                self.processReceivedData(data)
+                self.processReceivedData(data, from: connection)
             }
 
             if let error {
@@ -494,7 +495,7 @@ final class RelayTransport {
         }
     }
 
-    private func processReceivedData(_ data: Data) {
+    private func processReceivedData(_ data: Data, from connection: NWConnection) {
         let began = DispatchTime.now().uptimeNanoseconds
         defer {
             metrics.recordTiming(.receiveProcessing,
@@ -502,6 +503,7 @@ final class RelayTransport {
         }
         // TCP reads are arbitrary byte chunks. RelayStreamDecoder owns all outer-frame parsing.
         for encodedPacket in streamDecoder.append(data) {
+            guard self.connection === connection else { return }
             guard let packet = RelayPacketCodec.decode(encodedPacket) else {
                 metrics.recordPacketDecodeFailure()
                 print("Failed to decode Relay packet")
@@ -514,6 +516,7 @@ final class RelayTransport {
             case .control:
                 handleControlPacket(packet)
             case .audio:
+                guard activeSessionID != nil else { continue }
                 let began = DispatchTime.now().uptimeNanoseconds
                 audioReceiver.receive(packet)
                 metrics.recordTiming(.audioPlaybackEnqueue,

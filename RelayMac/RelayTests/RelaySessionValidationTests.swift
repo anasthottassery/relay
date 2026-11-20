@@ -19,6 +19,8 @@ import RelaySecurity
         let transport = RelayTransport(audioPlayer: RelayAudioPlayer(), pairingSecretProvider: { secret }, serverPort: .any)
         defer { transport.stopServer() }
         var status = ""
+        var peerReady = false
+        transport.onPeerReady = { peerReady = $0 }
         var serverStatus = ""
         transport.onServerStatus = { serverStatus = $0 }
         transport.onConnectionStatus = { status = $0 }
@@ -29,6 +31,7 @@ import RelaySecurity
         defer { rejected.stop() }
         try await eventually({ "rejection: \(status); closed=\(rejected.closed); state=\(rejected.state)" }) { rejected.closed && status.contains(expectedStatus) }
         XCTAssertFalse(rejected.acknowledged)
+        XCTAssertFalse(peerReady)
         let compatible = try ValidationTestClient(port: port, secret: secret,
             helloVersion: RelayControlMessage.currentProtocolVersion)
         defer { compatible.stop() }
@@ -64,7 +67,15 @@ import RelaySecurity
                        let payload = try? RelayControlCodec.encode(RelayControlMessage(kind: .hello, protocolVersion: helloVersion,
                             supportedAudioFormats: RelayAudioFormat.standardCapabilities)) {
                         let packet = RelayPacket(type: .control, sequence: 0, payload: payload)
-                        self.connection.send(content: RelayFramer.frame(RelayPacketCodec.encode(packet)), completion: .contentProcessed { _ in })
+                        var frames = RelayFramer.frame(RelayPacketCodec.encode(packet))
+                        if helloVersion != RelayControlMessage.currentProtocolVersion,
+                           let valid = try? RelayControlCodec.encode(RelayControlMessage(kind: .hello)) {
+                            // A later valid frame in the rejected read must not
+                            // resurrect the peer slot or publish ready UI state.
+                            frames.append(RelayFramer.frame(RelayPacketCodec.encode(
+                                RelayPacket(type: .control, sequence: 1, payload: valid))))
+                        }
+                        self.connection.send(content: frames, completion: .contentProcessed { _ in })
                     }
                 case .failed, .cancelled: self.closed = true
                 default: break

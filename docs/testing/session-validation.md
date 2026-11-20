@@ -6,6 +6,10 @@ reject incompatible decoded protocol versions and count a connection failure.
 Mac has a five-second post-TLS Hello deadline; iPhone has a five-second matching
 HelloAck deadline. These are separate from the existing eight-second TLS deadline.
 Application audio/negotiation messages cannot establish a session before Hello.
+After rejection, each endpoint also discards remaining frames in that same TCP
+read and does not schedule another receive on the retired connection. The Mac
+regression appends a valid Hello after an incompatible one in one send; it must
+not resurrect the peer slot or publish a ready state.
 
 Timeout and mismatch teardown release the peer slot and preserve pairing. The
 timeout callback checks connection identity, so an old attempt cannot close a new

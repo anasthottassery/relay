@@ -98,7 +98,7 @@ struct ContentView: View {
                 }
                 if !connected {
                     Text(serverStatus).font(.caption).foregroundStyle(.secondary)
-                    Button("Retry Nearby Discovery") { transport.startServer() }
+                    Button("Retry Nearby Discovery") { transport.retryServer() }
                 }
                 DisclosureGroup("Diagnostics") {
                     VStack(alignment: .leading, spacing: 10) {
