@@ -43,7 +43,8 @@ would trade more latency for tolerance; priority hints did not solve this test.
 | Keep Float32 PCM initially for comparison | PROVISIONAL | Isolate transport behavior before codec changes; bandwidth is still approximately 3.07 Mbit/s for stereo at 48 kHz |
 | Datagram application payload ceiling of 1,152 bytes | PROVISIONAL | Leaves space for UDP/IP and DTLS framing; validate real paths and IPv6 |
 | Render by a sample timeline; expire late audio and conceal gaps | LOCKED behavior | Datagram delivery alone does not provide usable playback |
-| Codec, target latency, drift correction and quality thresholds | OPEN | Require measured product tradeoffs, especially movie lip-sync |
+| Codec, target latency and quality thresholds | OPEN | Require measured product tradeoffs, especially movie lip-sync |
+| Continuous deadline and render clock correction | EXPERIMENTAL | Bounded feedback and fractional resampling pass simulated-clock tests; device quality remains unverified |
 
 RelayCore owns strict media envelope parsing, bounded reassembly and deterministic
 deadline/reordering policy. It owns no sockets, AVAudioEngine or permission APIs.
@@ -93,9 +94,12 @@ guarantee; see the [batch regression and queue contract](../testing/media-sender
 receiver keeps at most 24 partial packets for 120 ms, then uses an 80 ms initial
 deadline buffer with a 32-packet reorder window. Each missing deadline produces
 10 ms of silence. Late audio is discarded. Live playback now uses a separate
-[render-driven ring](render-driven-playback.md), with a 40 ms base prebuffer,
-raised to cover the actual render callback quantum plus two packets, capped at
-120 ms. The largest per-stream requirement is retained until stop. These are
+[render-driven ring](render-driven-playback.md), with a four-packet base target
+plus 32 interpolation-lookahead frames, raised to cover the rounded actual render
+quantum plus three packets and lookahead. Its logical storage cap is 24 packets;
+that cap is not an intentional startup delay. The largest per-stream target is
+retained until stop. See [clock discipline](clock-discipline.md) for the startup
+burst and drift headroom calculation. These are
 software buffer settings, not a measured end-to-end latency claim.
 
 Quality under loss remains experimental. A large forward sequence jump reanchors

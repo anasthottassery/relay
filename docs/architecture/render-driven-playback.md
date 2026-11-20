@@ -35,32 +35,40 @@ the playback clock. A bounded PCM buffer separates the worker from rendering.
 AVAudioPlayerNode scheduling. TCP fixtures retain their existing player so the
 change remains scoped to the product's live listening path.
 
-`RelayPCMRenderRing` in RelayCore owns only interleaved Float32 storage and pure
-copy/zero-fill rules. It has one producer and one consumer. The producer publishes
+`RelayPCMRenderRing` in RelayCore owns interleaved Float32 storage, copy/zero-fill
+rules and optional fractional resampling. The live path now enables
+[continuous clock discipline](clock-discipline.md); direct-copy mode remains
+available for existing callers. It has one producer and one consumer. The producer publishes
 written frames with release semantics; the consumer acquires that position before
-reading. The consumer releases its read position only after copying; the producer
+reading. The consumer releases its read position only after copying/resampling; the producer
 acquires it before reusing storage. Neither side changes the other side's cursor.
-Ring storage is preallocated at the next power-of-two size for safe cursor wrap,
-while admission enforces the smaller logical cap: 12 packets, or 120 ms.
+Ring storage is preallocated to a power-of-two size including interpolation
+lookahead, while admission enforces the smaller logical cap. The live path uses
+24 packets (240 ms of PCM capacity); standalone callers still default to 12.
 
 The iOS worker validates and writes PCM. A full ring refuses a complete new packet;
-it never overwrites data being rendered. The audio callback copies available frames
-into the engine's planar output, zeroes any shortfall and releases capacity directly.
+it never overwrites data being rendered. The audio callback resamples available
+source frames into the engine's planar output, zeroes any shortfall and releases
+consumed source capacity directly. Its coefficient table is built before rendering.
 There is no player completion callback in this path. Swift integer atomics require
 macOS 15/iOS 18 for the ring; Relay's current app targets are newer.
 
-**PROVISIONAL:** prebuffer at least four packets and at least one observed render
-quantum plus two packets, capped at 12 packets. Use actual callback frame requests,
+**EXPERIMENTAL:** the live target is at least four packets plus 32 lookahead frames,
+and at least the observed render quantum rounded up to whole packets plus three
+packets and lookahead, bounded by the 24-packet cap. Use actual callback frame requests,
 not only AVAudioSession's reported duration. Retain the largest requirement until
 stop. An actual starvation inserts silence and re-primes. Quanta larger than the
 cap cannot be serviced continuously by this policy and remain a release limitation.
-Continuous capture/playback clock-drift compensation remains **OPEN**.
+Continuous clock correction is implemented but physical listening, latency,
+power/CPU and quality acceptance remain open. Capacity accommodates startup bursts;
+it is not the target delay. The clock-discipline document gives the current policy
+and simulated-clock evidence, superseding the original fixed-rate ring settings.
 
 ## Metrics and lifecycle
 
 The render thread publishes integer counters only. The worker samples them at most
 four times a second and once at stop. New media counters `renderedFrames` count
-frames copied from the ring, including any silence already synthesized by the
+output frames produced from the ring, including any silence already synthesized by the
 network deadline layer. `renderSilenceFrames` counts zero fill at the renderer,
 including initial priming. Neither counter proves audible hardware output.
 Playback underruns now count actual ring starvation after priming. Pending-frame
@@ -69,11 +77,12 @@ rejected chunks and frames. AVAudioPlayerNode scheduled-buffer counters remain
 zero for this path; do not mistake that for failed live rendering.
 
 The report context identifies the player implementation, largest actual callback
-quantum, logical capacity and final target. Stop first quiesces the media receiver,
+quantum, logical capacity, final target, correction rate and consumed source frames.
+Source frames consumed can differ from output frames rendered. Stop first quiesces the media receiver,
 then stops the engine and records counters before releasing its ring and audio
 session lease. Live stop discards the remaining bounded audio immediately.
 
-## Validation
+## Original direct-copy validation
 
 Tests check exact mono/stereo samples, planar channel mapping, storage wraparound,
 varying render quantum sizes, full-buffer rejection, zero-fill and rebuffering,
@@ -95,7 +104,10 @@ enabled; display wakefulness is not required by the implementation.
 Validation for this integration: 99 shared tests passed (88 core XCTest, seven
 transport XCTest and four Swift Testing security cases); the device-targeted iOS
 build succeeded. The five ring tests also passed with Thread Sanitizer enabled.
-The next physical run must compare awake and screen-off listening, local ring
+For the current resampling path, see the newer tests and results in
+[clock discipline](clock-discipline.md). The original sanitizer result above does
+not independently validate the new interpolation path. The next physical run must
+compare awake and screen-off listening, local ring
 overflow/underruns, network concealment and actual render quantum. Keep the Mac,
 router, clip, transport and network deadline settings unchanged for that comparison.
 
