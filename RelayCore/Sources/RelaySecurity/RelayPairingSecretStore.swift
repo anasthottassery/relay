@@ -85,15 +85,35 @@ public enum RelayPairingSecretStore {
 
     public static func loadOrCreateHostSecret() throws -> Data {
         if let existing = try load(for: .macHost) { return existing }
+        let secret = try generateSecret()
+        try store(secret, for: .macHost)
+        return secret
+    }
 
+    public static func generateSecret() throws -> Data {
         var bytes = [UInt8](repeating: 0, count: secretLength)
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         guard status == errSecSuccess else {
             throw RelayPairingSecretError.randomGenerationFailed(status)
         }
-        let secret = Data(bytes)
-        try store(secret, for: .macHost)
-        return secret
+        return Data(bytes)
+    }
+
+    /// Intentionally not a URL: scanned data never triggers navigation or selects
+    /// a remote host. Show only inside the user's explicit pairing disclosure.
+    public static func qrPayload(for secret: Data) -> String? {
+        guard let code = pairingCode(for: secret) else { return nil }
+        return "relay-pair:v1:" + code.replacingOccurrences(of: "-", with: "")
+    }
+
+    public static func parsePairingInput(_ value: String) -> Data? {
+        guard value.utf8.count <= 256 else { return nil }
+        let input = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if input.hasPrefix("relay-pair:") {
+            guard input.hasPrefix("relay-pair:v1:") else { return nil }
+            return parsePairingCode(String(input.dropFirst("relay-pair:v1:".count)))
+        }
+        return parsePairingCode(input)
     }
 
     /// Parses a 64-character hexadecimal pairing code. Spaces and hyphens are

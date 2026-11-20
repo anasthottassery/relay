@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var errorMessage: String?
     @State private var reportURL: URL?
     @State private var showPairing = false
+    @State private var confirmResetPairing = false
 
     var body: some View {
         ScrollView {
@@ -80,7 +81,10 @@ struct ContentView: View {
                 }
                 DisclosureGroup("Pair an iPhone", isExpanded: $showPairing) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Keep both devices on the same Wi-Fi. Copy this secret code into Relay on your trusted iPhone. Pairing is saved for next time.")
+                        Text("Keep both devices on the same Wi-Fi. In Relay on your iPhone, choose Scan Mac QR Code. Pairing is saved for next time.")
+                        if !pairingCode.isEmpty { RelayPairingQRCode(code: pairingCode) }
+                        Text("This QR code grants access to your Relay Mac. Show it only to an iPhone you trust.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Text(pairingCode.isEmpty ? "Preparing pairing…" : pairingCode)
                             .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         HStack {
@@ -88,9 +92,13 @@ struct ContentView: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(pairingCode, forType: .string)
                             }.disabled(pairingCode.isEmpty)
-                            Button("Reset Pairing", role: .destructive) { transport.rotatePairingCode() }
+                            Button("Reset Pairing", role: .destructive) { confirmResetPairing = true }
                         }
                     }.padding(.top, 8)
+                }
+                if !connected {
+                    Text(serverStatus).font(.caption).foregroundStyle(.secondary)
+                    Button("Retry Nearby Discovery") { transport.startServer() }
                 }
                 DisclosureGroup("Diagnostics") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -117,6 +125,11 @@ struct ContentView: View {
             }.padding(28).frame(maxWidth: 620)
         }
         .frame(minWidth: 480, minHeight: 600)
+        .confirmationDialog("Reset pairing for this Mac?", isPresented: $confirmResetPairing) {
+            Button("Reset Pairing and Disconnect", role: .destructive) { transport.rotatePairingCode() }
+        } message: {
+            Text("All previously paired iPhones will need the new code. Any current sharing session will stop and Mac sound will return.")
+        }
         .onAppear {
             guard !configured else { return }
             configured = true

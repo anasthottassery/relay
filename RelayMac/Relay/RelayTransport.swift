@@ -94,19 +94,23 @@ final class RelayTransport {
 
     func rotatePairingCode() {
         do {
-            try RelayPairingSecretStore.delete(for: .macHost)
+            // Persist the replacement before revoking the working listener. A
+            // random-generation or Keychain failure must preserve existing trust.
+            let secret = try RelayPairingSecretStore.generateSecret()
+            try RelayPairingSecretStore.store(secret, for: .macHost)
+            onPairingCode?(RelayPairingSecretStore.pairingCode(for: secret))
         } catch {
             onServerStatus?("Could not rotate the Relay pairing secret: \(error.localizedDescription)")
             return
         }
 
-        guard let listener else {
-            startServer()
-            return
-        }
         if let connection {
             handleDisconnect(connection)
             connection.cancel()
+        }
+        guard let listener else {
+            startServer()
+            return
         }
         self.listener = nil
         listenerAwaitingRotation = listener
@@ -329,7 +333,7 @@ final class RelayTransport {
             let parameters = try RelayTLSParameters.make(preSharedKey: pairingSecret)
             let listener = try NWListener(using: parameters, on: 5001)
             listener.service = NWListener.Service(
-                name: "RelayMac",
+                name: RelayPeerBookmark.serviceName(from: Host.current().localizedName ?? "RelayMac"),
                 type: "_relay-audio._tcp"
             )
 
@@ -337,7 +341,8 @@ final class RelayTransport {
                 guard let self, let listener else { return }
                 if self.listener !== listener {
                     guard case .cancelled = state,
-                          self.restartAfterListenerCancellation else { return }
+                          self.restartAfterListenerCancellation,
+                          self.listenerAwaitingRotation === listener else { return }
                 }
                 print("Listener state:", state)
                 switch state {
@@ -347,6 +352,8 @@ final class RelayTransport {
                     self.onServerStatus?("Waiting for network: \(error.localizedDescription)")
                 case .failed(let error):
                     self.onServerStatus?("Relay listener failed: \(error.localizedDescription)")
+                    self.listener = nil
+                    listener.cancel()
                 case .cancelled:
                     self.onServerStatus?("Relay listener stopped")
                     if self.restartAfterListenerCancellation {
@@ -371,8 +378,8 @@ final class RelayTransport {
                 }
             }
 
-            listener.newConnectionHandler = { [weak self] newConnection in
-                guard let self else {
+            listener.newConnectionHandler = { [weak self, weak listener] newConnection in
+                guard let self, let listener, self.listener === listener else {
                     newConnection.cancel()
                     return
                 }
@@ -431,6 +438,12 @@ final class RelayTransport {
                         self.metricsRunActive = true
                         self.startPingTimer(for: newConnection)
                         self.receiveData(from: newConnection)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak newConnection] in
+                            guard let self, let newConnection, self.connection === newConnection,
+                                  self.activeSessionID == nil else { return }
+                            self.handleDisconnect(newConnection, status: "Relay compatibility check timed out. Update both apps and reconnect.")
+                            newConnection.cancel()
+                        }
                     case .failed(let error):
                         if !self.metricsRunActive {
                             self.metrics.beginRun()
@@ -624,7 +637,8 @@ final class RelayTransport {
         }
 
         guard message.protocolVersion == RelayControlMessage.currentProtocolVersion else {
-            print("Unsupported Relay control protocol version:", message.protocolVersion)
+            handleDisconnect(connection, status: "Relay versions are incompatible. Update both apps and reconnect.")
+            connection.cancel()
             return
         }
 

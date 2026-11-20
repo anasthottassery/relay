@@ -16,6 +16,7 @@ final class RelayTransport {
     static let shared = RelayTransport()
 
     private var connection: NWConnection?
+    private let pairingSecretProvider: () throws -> Data?
     private var streamDecoder = RelayStreamDecoder()
     private var nextControlSequence: UInt32 = 0
     private var pendingHelloRequestID: UUID?
@@ -50,8 +51,13 @@ final class RelayTransport {
     var onPeerAudioFormats: (([RelayAudioFormat]?) -> Void)?
     var onMacAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
     var onConnectionStatus: ((String) -> Void)?
+    var onConnectionPhase: ((RelayConnectionPhase) -> Void)?
+    private(set) var connectionPhase: RelayConnectionPhase = .disconnected {
+        didSet { onConnectionPhase?(connectionPhase) }
+    }
 
-    init() {
+    init(pairingSecretProvider: @escaping () throws -> Data? = { try RelayPairingSecretStore.load(for: .iosPeer) }) {
+        self.pairingSecretProvider = pairingSecretProvider
         print("Relay implementation:", RelayBuildIdentity.current)
         let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
         self.metrics = metrics
@@ -194,11 +200,12 @@ final class RelayTransport {
     }
 
     func connect(to endpoint: NWEndpoint) {
+        guard connectionPhase.canConnect else { return }
         onConnectionStatus?("Connecting to RelayMac…")
 
         let pairingSecret: Data
         do {
-            guard let savedSecret = try RelayPairingSecretStore.load(for: .iosPeer) else {
+            guard let savedSecret = try pairingSecretProvider() else {
                 onConnectionStatus?("Pair with RelayMac before connecting")
                 return
             }
@@ -216,6 +223,7 @@ final class RelayTransport {
             return
         }
 
+        connectionPhase = .connecting
         stopMediaReceiver()
         mediaPlayer.stop()
         listeningState.stop()
@@ -265,6 +273,7 @@ final class RelayTransport {
             switch state {
             case .ready:
                 self.cancelSecureHandshakeTimeout()
+                self.connectionPhase = .validating
                 self.onConnectionStatus?("Transport connected · validating Relay session…")
                 self.metrics.beginRun()
                 self.metricsRunActive = true
@@ -527,7 +536,9 @@ final class RelayTransport {
         }
 
         guard message.protocolVersion == RelayControlMessage.currentProtocolVersion else {
-            print("Unsupported Relay control protocol version:", message.protocolVersion)
+            if let connection {
+                handleDisconnect(connection, status: "Relay versions are incompatible. Update Relay on both devices, then reconnect.")
+            }
             return
         }
 
@@ -557,6 +568,7 @@ final class RelayTransport {
             pendingHelloRequestID = nil
             activeSessionID = message.requestID
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
+            connectionPhase = .connected
             onPeerAudioFormats?(peerAudioFormats)
             onConnectionStatus?("Connected to \(message.deviceName ?? "RelayMac")")
             print("Hello Relay acknowledged by:", message.deviceName ?? "peer")
@@ -881,6 +893,7 @@ final class RelayTransport {
             )
         }
         onConnectionStatus?(status)
+        connectionPhase = .disconnected
     }
 
     private func recordNetworkTermination(kind: String, detail: String) {

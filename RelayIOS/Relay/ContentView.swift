@@ -4,6 +4,8 @@ import Combine
 import AVFoundation
 import RelayCore
 import RelaySecurity
+import Network
+import VisionKit
 
 private enum AudioSourceSelection: String, CaseIterable, Identifiable {
     case microphone
@@ -36,7 +38,13 @@ struct ContentView: View {
     @State private var discoveryStatus = "Discovery is stopped"
     @State private var connectionStatus = "Disconnected"
     @State private var isBrowsing = false
-    @State private var isConnecting = false
+    @State private var connectionPhase: RelayConnectionPhase = .disconnected
+    @State private var pendingPeer: RelayPeerBookmark?
+    @AppStorage("relay.lastAuthenticatedMac.v1") private var savedMacData = Data()
+    @State private var confirmForget = false
+    @State private var showScanner = false
+    @State private var scannerMessage = "Point the camera at the QR code in Relay on your Mac."
+    @State private var requestingCamera = false
     @State private var pairingCodeInput = ""
     @State private var isPaired = false
     @State private var pairingStatus = "Pairing is not configured"
@@ -57,6 +65,11 @@ struct ContentView: View {
     @State private var liveActivityStatus: String?
     @State private var reportURL: URL?
     @State private var configured = false
+    private var isConnecting: Bool { connectionPhase.isBusy }
+    private var savedMac: RelayPeerBookmark? {
+        guard let peer = try? JSONDecoder().decode(RelayPeerBookmark.self, from: savedMacData), peer.isValid else { return nil }
+        return peer
+    }
 
     var body: some View {
         ScrollView {
@@ -95,75 +108,7 @@ struct ContentView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
 
-            Text(pairingStatus)
-                .font(.caption)
-                .multilineTextAlignment(.center)
-
-            if isPaired {
-                Button("Forget RelayMac Pairing") {
-                    transport.disconnect()
-                    do {
-                        try RelayPairingSecretStore.delete(for: .iosPeer)
-                        isPaired = false
-                        pairingStatus = "Pairing removed · enter the current code from RelayMac"
-                    } catch {
-                        pairingStatus = "Could not remove the pairing: \(error.localizedDescription)"
-                    }
-                }
-                .disabled(isConnecting || peerAudioFormats != nil)
-            } else {
-                SecureField("Pairing code from RelayMac", text: $pairingCodeInput)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-
-                Button("Save Pairing Code") {
-                    savePairingCode()
-                }
-                .disabled(pairingCodeInput.isEmpty)
-            }
-
-            HStack {
-                Button(isBrowsing ? "Stop Discovery" : "Find Relay Mac") {
-                    if isBrowsing {
-                        peerBrowser.stopBrowsing()
-                    } else {
-                        peerBrowser.startBrowsing()
-                    }
-                }
-                .disabled(isConnecting || peerAudioFormats != nil)
-            }
-
-            Text(discoveryStatus)
-                .font(.caption)
-                .multilineTextAlignment(.center)
-
-            Text(connectionStatus)
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-
-            if discoveredPeers.isEmpty {
-                Text("No Relay Macs found yet")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(discoveredPeers) { peer in
-                    Button("Connect to \(peer.name)") {
-                        transport.connect(to: peer.endpoint)
-                    }
-                    .disabled(!isPaired || isConnecting || peerAudioFormats != nil)
-                }
-            }
-
-            if peerAudioFormats != nil {
-                Button("Disconnect from Mac") {
-                    audioEngine.stop()
-                    transport.endAudioStream()
-                    transport.disconnect()
-                    isStreaming = false
-                    status = "Disconnected from Mac"
-                }
-            }
+            connectionCard
 
             DisclosureGroup("Developer audio sources") {
             Text(selectedFormat)
@@ -231,6 +176,31 @@ struct ContentView: View {
         }
         .padding()
         }
+        .confirmationDialog("Forget this Mac?", isPresented: $confirmForget) {
+            Button("Forget Pairing", role: .destructive) { forgetPairing() }
+        } message: {
+            Text("Listening will stop. You will need to scan or paste the Mac’s pairing code to connect again.")
+        }
+        .sheet(isPresented: $showScanner) {
+            NavigationStack {
+                RelayPairingScanner(onCode: { value in
+                    guard showScanner, !isPaired else { return }
+                    guard RelayPairingSecretStore.parsePairingInput(value) != nil else {
+                        scannerMessage = "This is not a supported Relay pairing code. Scan the code shown inside RelayMac."
+                        return
+                    }
+                    pairingCodeInput = value
+                    savePairingCode()
+                    showScanner = false
+                }, onError: { message in
+                    pairingStatus = message
+                    showScanner = false
+                })
+                .safeAreaInset(edge: .bottom) { Text(scannerMessage).padding().frame(maxWidth: .infinity).background(.regularMaterial) }
+                .navigationTitle("Scan Mac QR Code")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showScanner = false } } }
+            }
+        }
         .fileImporter(
             isPresented: $isImportingAudio,
             allowedContentTypes: [.audio],
@@ -254,7 +224,7 @@ struct ContentView: View {
                 isPaired = try RelayPairingSecretStore.load(for: .iosPeer) != nil
                 pairingStatus = isPaired
                     ? "This iPhone has a secure Relay pairing"
-                    : "Enter the current pairing code shown on RelayMac"
+                    : "Scan the QR code or paste the pairing code shown on your Mac."
             } catch {
                 pairingStatus = "Could not read pairing from Keychain: \(error.localizedDescription)"
             }
@@ -267,10 +237,15 @@ struct ContentView: View {
             }
             transport.onConnectionStatus = { message in
                 connectionStatus = message
-                isConnecting = message.hasPrefix("Connecting")
-                    || message.hasPrefix("Transport connected")
-                    || message.hasPrefix("Waiting for network")
             }
+            transport.onConnectionPhase = { phase in
+                connectionPhase = phase
+                if phase == .connected, let pendingPeer, pendingPeer.isValid,
+                   let data = try? JSONEncoder().encode(pendingPeer) { savedMacData = data }
+                if !phase.isBusy { pendingPeer = nil }
+                updateDiscovery()
+            }
+            connectionPhase = transport.connectionPhase
             transport.onMacAudioStreamState = { isActive, format in
                 DispatchQueue.main.async {
                     isReceiving = isActive
@@ -312,6 +287,7 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             updateDiscovery()
+            if phase == .background { showScanner = false }
             if phase == .active { transport.applicationBecameActive() }
         }
         .onOpenURL { url in
@@ -479,8 +455,124 @@ struct ContentView: View {
         }
     }
 
+    private var connectionCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                Label(isPaired ? "Your Mac" : "Pair your Mac", systemImage: isPaired ? "desktopcomputer" : "qrcode")
+                    .font(.headline)
+                Text(pairingStatus).font(.callout).foregroundStyle(.secondary)
+                if !isPaired {
+                    Button(action: beginScanning) {
+                        Label("Scan Mac QR Code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).disabled(requestingCamera)
+                        .accessibilityIdentifier("relay.pair.scan")
+                    Text("On your Mac, open Relay → Pair an iPhone.").font(.caption)
+                    DisclosureGroup("Paste or type a code instead") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SecureField("Pairing code from your Mac", text: $pairingCodeInput)
+                                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                                .textFieldStyle(.roundedBorder).accessibilityIdentifier("relay.pair.code")
+                            PasteButton(payloadType: String.self) { values in
+                                if let value = values.first { pairingCodeInput = String(value.prefix(256)) }
+                            }
+                            Button("Save Pairing Code", action: savePairingCode)
+                                .disabled(pairingCodeInput.isEmpty).accessibilityIdentifier("relay.pair.save")
+                        }.padding(.top, 8)
+                    }
+                    Button("Open Relay Permissions") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }.font(.caption)
+                }
+                if isConnecting {
+                    ProgressView(connectionPhase == .validating ? "Checking Relay compatibility…" : "Connecting securely…")
+                    Button("Cancel Connection") { transport.disconnect() }
+                        .accessibilityIdentifier("relay.connection.cancel")
+                } else if connectionPhase == .connected {
+                    Text(connectionStatus).font(.callout)
+                    Button("Disconnect from Mac") {
+                        audioEngine.stop()
+                        transport.endAudioStream()
+                        transport.disconnect()
+                        isStreaming = false
+                    }
+                } else {
+                    Text(connectionStatus).font(.callout).accessibilityIdentifier("relay.connection.status")
+                    if isPaired, let savedMac {
+                        Button("Reconnect to \(savedMac.name)") {
+                            connect(to: .service(name: savedMac.name, type: RelayPeerBrowser.serviceType,
+                                                 domain: savedMac.domain, interface: nil))
+                        }.buttonStyle(.borderedProminent).accessibilityIdentifier("relay.connection.reconnect")
+                    }
+                    Text("Nearby Macs").font(.subheadline.bold())
+                    if discoveredPeers.isEmpty {
+                        Text("Keep Relay open on your Mac and both devices on the same local network. If nothing appears, check Local Network access in Settings.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(discoveredPeers) { peer in
+                        Button { connect(to: peer.endpoint) } label: {
+                            Label(peer.name, systemImage: "desktopcomputer").frame(maxWidth: .infinity, alignment: .leading)
+                        }.disabled(!isPaired)
+                    }
+                    Text(discoveryStatus).font(.caption).foregroundStyle(.secondary)
+                    Button("Refresh Nearby Macs") { peerBrowser.stopBrowsing(); updateDiscovery() }
+                    if isPaired {
+                        Text("If pairing was reset on the Mac, forget this pairing and scan its new code.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if isPaired {
+                    Button("Forget Pairing…", role: .destructive) { confirmForget = true }
+                        .accessibilityIdentifier("relay.pair.forget")
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+        }
+    }
+
+    private func connect(to endpoint: NWEndpoint) {
+        guard isPaired, connectionPhase.canConnect else { return }
+        if case let .service(name, _, domain, _) = endpoint {
+            pendingPeer = RelayPeerBookmark(name: name, domain: domain)
+        }
+        transport.connect(to: endpoint)
+    }
+
+    private func beginScanning() {
+        guard DataScannerViewController.isSupported else {
+            pairingStatus = "QR scanning is not supported on this device. Paste the pairing code instead."
+            return
+        }
+        requestingCamera = true
+        Task { @MainActor in
+            defer { requestingCamera = false }
+            let allowed = await AVCaptureDevice.requestAccess(for: .video)
+            guard allowed, DataScannerViewController.isAvailable else {
+                pairingStatus = "Camera access is unavailable. Allow Camera in Relay Settings, or paste the pairing code."
+                return
+            }
+            guard scenePhase == .active, !isPaired else { return }
+            scannerMessage = "Point the camera at the QR code in Relay on your Mac."
+            showScanner = true
+        }
+    }
+
+    private func forgetPairing() {
+        do {
+            try RelayPairingSecretStore.delete(for: .iosPeer)
+            audioEngine.stop()
+            transport.disconnect()
+            isStreaming = false
+            savedMacData = Data()
+            pendingPeer = nil
+            isPaired = false
+            pairingCodeInput = ""
+            pairingStatus = "Pairing removed. Scan the QR code on your Mac to pair again."
+        } catch {
+            pairingStatus = "Could not remove pairing: \(error.localizedDescription)"
+        }
+    }
+
     private func updateDiscovery() {
-        if scenePhase == .active && peerAudioFormats == nil {
+        if scenePhase == .active && connectionPhase == .disconnected {
             peerBrowser.startBrowsing()
         } else {
             peerBrowser.stopBrowsing()
@@ -488,15 +580,16 @@ struct ContentView: View {
     }
 
     private func savePairingCode() {
-        guard let secret = RelayPairingSecretStore.parsePairingCode(pairingCodeInput) else {
-            pairingStatus = "Enter all 64 hexadecimal characters from RelayMac"
+        guard let secret = RelayPairingSecretStore.parsePairingInput(pairingCodeInput) else {
+            pairingStatus = "That code is incomplete or invalid. Scan the Mac QR code or paste the complete pairing code."
             return
         }
         do {
             try RelayPairingSecretStore.store(secret, for: .iosPeer)
             isPaired = true
+            savedMacData = Data()
             pairingCodeInput = ""
-            pairingStatus = "Secure pairing code stored in this iPhone's Keychain"
+            pairingStatus = "Pairing saved. Choose your Mac below to connect."
         } catch {
             pairingStatus = "Could not save pairing in Keychain: \(error.localizedDescription)"
         }

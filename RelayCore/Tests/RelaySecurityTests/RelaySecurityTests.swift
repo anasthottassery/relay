@@ -5,6 +5,22 @@ import XCTest
 @testable import RelaySecurity
 
 struct RelaySecurityTests {
+    @Test func qrAndManualInputPreserveTheFullPairingSecret() throws {
+        let secret = Data((0..<32).map(UInt8.init))
+        let qr = try #require(RelayPairingSecretStore.qrPayload(for: secret))
+        #expect(RelayPairingSecretStore.parsePairingInput(qr) == secret)
+        #expect(RelayPairingSecretStore.parsePairingInput("\n" + qr + "\n") == secret)
+        #expect(RelayPairingSecretStore.parsePairingInput(RelayPairingSecretStore.pairingCode(for: secret)!) == secret)
+        #expect(RelayPairingSecretStore.qrPayload(for: Data([1])) == nil)
+    }
+    @Test func unrelatedOrMalformedQRDoesNotBecomeTrustMaterial() {
+        let hex = String(repeating: "A", count: 64)
+        for value in ["https://example.com/" + hex, "relay-pair:v2:" + hex,
+                      "relay-pair:v1:" + hex + "&host=evil", "relay-pair:v1:ABCD",
+                      String(repeating: " ", count: 300) + hex] {
+            #expect(RelayPairingSecretStore.parsePairingInput(value) == nil)
+        }
+    }
     @Test func pairingCodeRoundTripsAndAcceptsVisualSeparators() {
         let secret = Data((0..<RelayPairingSecretStore.secretLength).map(UInt8.init))
         let code = RelayPairingSecretStore.pairingCode(for: secret)
