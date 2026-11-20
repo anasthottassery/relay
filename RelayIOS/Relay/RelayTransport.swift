@@ -98,12 +98,8 @@ final class RelayTransport {
     }
 
     func applicationBecameActive() {
-        // iOS does not guarantee an interruption-end notification after suspension.
-        // Foreground return permits an explicit activation retry, never autoplay.
-        if listeningState.interruptionActive {
-            listeningState.interruptionEnded(shouldResume: false)
-            publishListeningState()
-        }
+        // Recovery is available from explicit Resume (including AudioPlaybackIntent),
+        // not gated on foreground entry or a potentially missing end notification.
         liveActivity.refresh()
     }
 

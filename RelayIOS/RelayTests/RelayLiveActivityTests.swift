@@ -4,13 +4,13 @@ import Testing
 @testable import Relay
 
 @MainActor @Suite(.serialized) struct RelayLiveActivityTests {
-    @Test func activityReflectsPlayingAndInterruptionWithoutOfferingUnsafeResume() {
+    @Test func activityOffersExplicitActivationRetryAfterInterruption() {
         var state = RelayListeningState(); state.start()
         let playing = RelayLiveActivityController.content(for: state)
         #expect(!playing.paused)
         state.interruptionBegan()
         let interrupted = RelayLiveActivityController.content(for: state)
-        #expect(interrupted.paused); #expect(!interrupted.canResume)
+        #expect(interrupted.paused); #expect(interrupted.canResume)
         state.interruptionEnded(shouldResume: false)
         #expect(RelayLiveActivityController.content(for: state).canResume)
     }

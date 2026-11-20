@@ -91,10 +91,10 @@ import UIKit
     static func content(for state: RelayListeningState) -> RelayActivityAttributes.ContentState {
         let message: String
         switch state.reason {
-        case .interruption: message = "Paused for a call or other audio"
+        case .interruption: message = "Resume when your call or other audio finishes"
         case .otherAudio: message = "Resume when you’re ready"
         case .routeChanged: message = "Check your audio output before resuming"
-        case .audioUnavailable: message = "Open Relay to restore audio"
+        case .audioUnavailable: message = "Audio unavailable. Finish other audio, then try Resume."
         case .user: message = "Your Mac stays muted"
         case nil: message = "Mac audio on your iPhone"
         }

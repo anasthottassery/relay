@@ -13,8 +13,7 @@ final class RelayListeningStateTests: XCTestCase {
     }
     func testCallPausesAndRecommendedResumeRestoresPlayback() {
         var state = RelayListeningState(); state.start(); state.interruptionBegan()
-        XCTAssertEqual(state.phase, .paused); XCTAssertFalse(state.canResume)
-        state.resume(); XCTAssertEqual(state.phase, .paused)
+        XCTAssertEqual(state.phase, .paused); XCTAssertTrue(state.canResume)
         state.interruptionEnded(shouldResume: true)
         XCTAssertEqual(state.phase, .playing)
     }
@@ -47,5 +46,20 @@ final class RelayListeningStateTests: XCTestCase {
         state.interruptionEnded(shouldResume: true); state.resume()
         XCTAssertEqual(state.phase, .stopped)
         state.start(); XCTAssertEqual(state.phase, .playing); XCTAssertFalse(state.interruptionActive)
+    }
+    func testExplicitResumeCanRetryWithoutAnInterruptionEndNotification() {
+        var state = RelayListeningState(); state.start(); state.interruptionBegan()
+        XCTAssertTrue(state.canResume)
+        state.resume()
+        XCTAssertFalse(state.interruptionActive)
+        XCTAssertEqual(state.phase, .playing)
+        // Platform activation may still fail during a call. Failure must return
+        // to a retryable pause, never force playing or wait for foreground entry.
+        state.pause(reason: .audioUnavailable)
+        state.interruptionEnded(shouldResume: true)
+        XCTAssertEqual(state.phase, .paused)
+        XCTAssertTrue(state.canResume)
+        state.resume()
+        XCTAssertEqual(state.phase, .playing)
     }
 }

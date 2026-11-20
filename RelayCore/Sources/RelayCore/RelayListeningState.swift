@@ -6,7 +6,9 @@ public struct RelayListeningState: Equatable, Sendable {
     public private(set) var reason: PauseReason?
     public private(set) var interruptionActive = false
     private var manuallyPaused = false
-    public var canResume: Bool { phase == .paused && !interruptionActive }
+    /// Permission to request activation, not evidence that iOS will grant it.
+    /// An omitted interruption-end event must not permanently disable the action.
+    public var canResume: Bool { phase == .paused }
     public init() {}
 
     public mutating func start() { self = Self(); phase = .playing }
@@ -17,6 +19,7 @@ public struct RelayListeningState: Equatable, Sendable {
     }
     public mutating func resume() {
         guard canResume else { return }
+        interruptionActive = false
         manuallyPaused = false; phase = .playing; reason = nil
     }
     public mutating func interruptionBegan() {

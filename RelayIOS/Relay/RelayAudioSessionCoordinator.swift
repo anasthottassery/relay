@@ -40,9 +40,10 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
                 options: capturing ? [.defaultToSpeaker] : []
             )
         }
-        if captureLeaseCount + playbackLeaseCount == 0 {
-            try session.setActive(true)
-        }
+        // Lease counts describe our owners, not the OS session's active state.
+        // An interruption can deactivate it while another owner still has a lease.
+        // Every explicit acquisition asks iOS; a higher-priority call can refuse.
+        try session.setActive(true)
         updateCount()
     }
 
