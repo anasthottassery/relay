@@ -443,6 +443,7 @@ final class RelayTransport {
                   let connection,
                   self.connection === connection,
                   self.pendingHelloRequestID == hello.requestID else { return }
+            self.metrics.recordConnectionFailure()
             self.handleDisconnect(connection, status: "Relay session negotiation timed out")
             connection.cancel()
         }
@@ -536,11 +537,14 @@ final class RelayTransport {
         }
 
         guard message.protocolVersion == RelayControlMessage.currentProtocolVersion else {
+            metrics.recordConnectionFailure()
             if let connection {
                 handleDisconnect(connection, status: "Relay versions are incompatible. Update Relay on both devices, then reconnect.")
             }
             return
         }
+
+        guard activeSessionID != nil || message.kind == .hello || message.kind == .helloAck else { return }
 
         switch message.kind {
         case .listeningState:

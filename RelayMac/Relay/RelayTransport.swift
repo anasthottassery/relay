@@ -56,6 +56,12 @@ final class RelayTransport {
     private var pingTimer: DispatchSourceTimer?
     private var pendingPings: [UUID: UInt64] = [:]
     private var secureHandshakeTimeout: DispatchWorkItem?
+    private let pairingSecretProvider: () throws -> Data
+    private let serverPort: NWEndpoint.Port
+    var boundServerPort: NWEndpoint.Port? {
+        guard let listener, case .ready = listener.state else { return nil }
+        return listener.port
+    }
     private var restartAfterListenerCancellation = false
 
     var onIncomingAudioStreamState: ((Bool, RelayAudioFormat?) -> Void)?
@@ -65,7 +71,11 @@ final class RelayTransport {
     var onPairingCode: ((String?) -> Void)?
     var onPeerReady: ((Bool) -> Void)?
 
-    init(audioPlayer: RelayAudioPlayer) {
+    init(audioPlayer: RelayAudioPlayer,
+         pairingSecretProvider: @escaping () throws -> Data = { try RelayPairingSecretStore.loadOrCreateHostSecret() },
+         serverPort: NWEndpoint.Port = 5001) {
+        self.pairingSecretProvider = pairingSecretProvider
+        self.serverPort = serverPort
         let metrics = RelayMetricsCollector(endpoint: .macEndpoint)
         self.metrics = metrics
         self.audioReceiver = AudioPacketReceiver(audioPlayer: audioPlayer, metrics: metrics)
@@ -325,13 +335,23 @@ final class RelayTransport {
         onMacOutgoingAudioStreamState?(false, nil)
     }
 
+    func stopServer() {
+        restartAfterListenerCancellation = false
+        listenerAwaitingRotation?.cancel(); listenerAwaitingRotation = nil
+        let previous = listener
+        listener = nil
+        previous?.cancel()
+        disconnectPeer()
+        onServerStatus?("Relay listener stopped")
+    }
+
     func startServer() {
         guard listener == nil else { return }
         do {
-            let pairingSecret = try RelayPairingSecretStore.loadOrCreateHostSecret()
+            let pairingSecret = try pairingSecretProvider()
             onPairingCode?(RelayPairingSecretStore.pairingCode(for: pairingSecret))
             let parameters = try RelayTLSParameters.make(preSharedKey: pairingSecret)
-            let listener = try NWListener(using: parameters, on: 5001)
+            let listener = try NWListener(using: parameters, on: serverPort)
             listener.service = NWListener.Service(
                 name: RelayPeerBookmark.serviceName(from: Host.current().localizedName ?? "RelayMac"),
                 type: "_relay-audio._tcp"
@@ -441,6 +461,7 @@ final class RelayTransport {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak newConnection] in
                             guard let self, let newConnection, self.connection === newConnection,
                                   self.activeSessionID == nil else { return }
+                            self.metrics.recordConnectionFailure()
                             self.handleDisconnect(newConnection, status: "Relay compatibility check timed out. Update both apps and reconnect.")
                             newConnection.cancel()
                         }
@@ -637,10 +658,14 @@ final class RelayTransport {
         }
 
         guard message.protocolVersion == RelayControlMessage.currentProtocolVersion else {
+            metrics.recordConnectionFailure()
             handleDisconnect(connection, status: "Relay versions are incompatible. Update both apps and reconnect.")
             connection.cancel()
             return
         }
+
+        // TLS authentication does not yet establish application compatibility.
+        guard activeSessionID != nil || message.kind == .hello else { return }
 
         switch message.kind {
         case .listeningState:
