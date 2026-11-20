@@ -34,8 +34,10 @@ and identifies to the system as an audio playback action.
 The intent carries explicit desired state and the activity's stream UUID. The
 transport rejects controls for a different or ended stream. Missing handlers and
 rejected stream IDs produce an intent error rather than silently succeeding. Duplicate controls
-are idempotent. While interrupted, Resume is disabled; foreground return permits
-a manual activation retry if iOS never delivered an interruption-end notification.
+are idempotent. A paused stream offers explicit Resume even if iOS never delivered
+an interruption-end notification. Resume requests session activation; an ongoing
+call may reject it, leaving a retryable pause and an intent error. Foreground entry
+only refreshes presentation. See [interruption retry](../testing/interruption-retry.md).
 No automatic playback is triggered by opening Relay.
 
 ### Resume follow-up (2026-11-19)

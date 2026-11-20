@@ -30,7 +30,9 @@ an audio interruption and still requires reconnection if the OS closes the flow.
 A Live Activity does not grant background execution time.
 
 The listening card now exposes Pause/Resume and explains why playback is paused.
-Resume is disabled while an interruption is active. Duplicate pause/resume
+Resume allows an explicit activation attempt even while the interruption marker
+remains set; iOS retains authority to reject activation. See the
+[missing-end notification fix](interruption-retry.md). Duplicate pause/resume
 requests are idempotent and do not rebuild a running renderer. Local listening
 pause is the immediate mute fallback; Mac source-app control is a separate layer.
 

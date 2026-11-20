@@ -70,10 +70,13 @@ so an old attempt cannot finish a newer one. The existing TLS and iOS Hello dead
 remain bounded. Mac now also has a five-second post-TLS Hello deadline, and both
 apps explicitly reject an incompatible decoded protocol version.
 
-The Mac clears and cancels a failed listener, so **Retry Nearby Discovery** can
-start a new one. It does not reset trust, start capture or interrupt an authenticated
-session. This fixes the failed-listener retry path; it does not claim general
-automatic network recovery or a fix for errors 53 / −65569 during paused sessions.
+The Mac retires failed listeners and makes up to three automatic retries with
+1/2/4-second delays. **Retry Nearby Discovery** resets that budget, and can cancel
+a waiting listener before binding its replacement. It refuses to evict a connected
+or handshaking peer. Stop invalidates pending retries. This does not reset trust,
+start capture or reconnect an already lost session. See
+[listener recovery](../testing/listener-recovery.md); errors 53 / −65569 during
+paused sessions remain a separate deferred issue.
 
 `RelayPeerBookmark` contains only name/domain. Decoding stored preferences does not
 bypass validation. An unavailable Keychain leaves Connect available with a visible

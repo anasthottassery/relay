@@ -32,14 +32,16 @@ building; a plist usage message alone is not a capability declaration.
 The HAL callback copies into 16 preallocated slots of up to 4096 frames. A single
 producer and a single consumer use acquire/release atomic indices to transfer
 ownership. Overflow fails explicitly. Conversion and packet creation run on a
-worker queue, and a bounded handoff sends batches to the transport. The tap's
+worker queue, which directly admits batches to the stream's bounded sender. The tap's
 actual format determines the converter input; wire PCM remains 48 kHz stereo.
 
-A busy MainActor handoff now pauses conversion until the next worker tick, leaving
-data in the bounded ring. The sender drains a separate bounded FIFO as local sends
-complete. See [send backpressure](../testing/send-backpressure.md) for ownership,
-limits, diagnostics and regression tests. Brief scheduling contention is not
-treated as evidence of weak Wi-Fi.
+Live capture delivery does not dispatch through MainActor. Its Sendable sink
+captures the particular stream's thread-safe datagram sender; UI and stream
+lifecycle remain on MainActor. The sender drains its bounded queue as local sends
+complete. See [capture delivery](../testing/capture-worker-delivery.md) for the
+regression that blocks MainActor while conversion and delivery continue, and
+[datagram backpressure](../testing/media-sender-batches.md) for queue limits.
+Brief scheduling contention is not treated as evidence of weak Wi-Fi.
 
 Stop is idempotent: mark stopped, stop IO, destroy IOProc, drain the conversion
 worker, destroy aggregate, destroy tap. Partial startup failures follow the same

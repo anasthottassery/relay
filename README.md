@@ -9,9 +9,9 @@ The first iPhone-to-Mac audio proof of concept was completed before this V1 road
 - **iOS source:** microphone, bundled mono/stereo fixtures, generated tone, or a user-selected audio file.
 - **Primary Mac source:** an audio-only Core Audio process tap, converted to 48 kHz stereo PCM. Bundled fixtures remain available in the source code for diagnostics.
 - **Audio formats:** Float32 little-endian interleaved PCM; 44.1 kHz or 48 kHz; mono or stereo.
-- **Transport:** Bonjour discovery followed by TLS 1.2 PSK with a 256-bit key over TCP. Network.framework's PSK API does not support TLS 1.3.
+- **Transport:** Bonjour discovery, TLS 1.2 PSK control over TCP, and authenticated DTLS media over UDP for live Mac audio. Diagnostic sources retain TCP. Both paths use the paired 256-bit key.
 - **Session:** Hello/ack protocol validation and negotiated stream formats.
-- **Playback:** bounded fixed or adaptive buffers, with independent state and metrics for both directions.
+- **Playback:** live Mac audio uses deadline-based playout and continuous clock correction; diagnostic sources retain fixed/adaptive buffering. Each direction owns its state and metrics.
 - **Peer count:** one Mac host and one active iPhone peer at a time.
 
 This branch is a development candidate, not a certified production release. It does not register a selectable virtual macOS output device, guarantee protected-content capture, run an always-on Mac service, or connect over the internet. The private audio tap suppresses captured applications' Mac output while sharing so the iPhone acts as wireless headphones. Local silence, restoration after stop/failure, and movie lip-sync require device evaluation. Simultaneous diagnostic speaker-to-microphone operation has no echo cancellation.
@@ -36,9 +36,9 @@ The validation script runs the Swift package tests and builds both app schemes w
 
 ## Pair and connect
 
-1. Launch RelayMac and expand **Pair an iPhone**. Copy the pairing code stored in the Mac Keychain.
-2. Enter that code in RelayIOS and save it. The iPhone stores the same secret in its Keychain.
-3. Use **Find Relay Mac**, select the Mac, and confirm the Relay hello exchange completes.
+1. Launch RelayMac and expand **Pair an iPhone** to reveal its QR code.
+2. Choose **Scan Mac QR Code** on iPhone, or paste/type the full code. The iPhone stores the secret in Keychain.
+3. Select the Mac in **Nearby Macs** and wait for compatibility validation. Later sessions offer explicit reconnect to the last authenticated Mac.
 4. Select **Share Mac Audio** on the Mac and grant macOS capture permission. Play a music file or video. Adjust listening volume on the iPhone. Use **Stop Sharing** to end capture.
 5. Use **Reset Pairing** on the Mac to revoke the shared key. Enter the new code on the iPhone before reconnecting.
 
@@ -50,6 +50,9 @@ The pairing code is a secret. Share it only with the device being paired. Relay 
 - [System audio capture and concurrency](docs/architecture/system-audio-capture.md)
 - [Listening interface and lifecycle](docs/architecture/listening-experience.md)
 - [Playback session checks](docs/testing/listening-playback.md)
+- [Audit fixes 5, 6, 8 and 9: changes, evidence and study order](docs/testing/audit-recovery-20261120.md)
+- [Pairing and reconnect UX](docs/architecture/pairing-reconnect-ux.md)
+- [Live media architecture](docs/architecture/audio-datagram-plan.md)
 
 - [P5 audio format and negotiation](docs/architecture/p5-audio-format.md)
 - [P6 adaptive playback](docs/architecture/p6-adaptive-playback.md)
@@ -68,4 +71,4 @@ The pairing code is a secret. Share it only with the device being paired. Relay 
 - `RelayIOS` — iOS capture, playback, peer discovery, and session UI.
 - `RelayMac` — Bonjour host, system audio capture, diagnostic file source, playback, and session UI.
 
-The app protocol version is independent of the packet-envelope version. V1 currently requires control protocol version 4 and a matching TLS pairing secret on both peers.
+The app protocol version is independent of the packet-envelope version. V1 currently requires control protocol version 6 and a matching pairing secret on both peers.

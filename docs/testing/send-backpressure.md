@@ -1,6 +1,14 @@
 # Sender overload and stale completions
 
-## Completion-driven queue (current)
+## Scope: diagnostic TCP queue
+
+The live Mac-to-iPhone stream now uses the
+[bounded datagram sender](media-sender-batches.md). Its capture worker
+[delivers directly](capture-worker-delivery.md) without a MainActor handoff.
+The TCP queue below remains relevant to the diagnostic source path; the capture
+handoff paragraph records the earlier implementation.
+
+## Completion-driven TCP queue
 
 On 2026-11-11 the user heard iPhone audio briefly, then the Mac showed “The network
 cannot keep up.” This text came from a local 12-send reservation limit, not from
@@ -21,8 +29,8 @@ of audio in this queue. This is not an end-to-end latency bound: it excludes the
 capture ring, TCP buffers, network, receiver and output device. The queue owns
 only validated, bounded Relay audio packets; platform code owns socket calls.
 
-The conversion worker reserves its one pending MainActor handoff before draining
-the capture ring. If that handoff is busy, it leaves data in the bounded ring
+Historically, the conversion worker reserved its one pending MainActor handoff before draining
+the capture ring. If that handoff was busy, it left data in the bounded ring
 instead of converting another batch and failing immediately. The ring can still
 overflow under sustained load; this remains explicit and independently reported.
 
