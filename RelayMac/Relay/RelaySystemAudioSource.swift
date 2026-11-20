@@ -5,7 +5,7 @@ import OSLog
 import RelayCore
 
 /// HAL callback: bounded copies into a preallocated SPSC ring only. Worker:
-/// conversion/packetization. MainActor: lifecycle and transport handoff.
+/// conversion/packetization and bounded sender admission. MainActor: lifecycle only.
 nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     private let worker = DispatchQueue(label: "relay.mac.tap-conversion", qos: .userInitiated)
     private let stopped = Atomic<Bool>(false)
@@ -13,7 +13,6 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     private let captureFailure = Atomic<Int>(0)
     private let written = Atomic<Int>(0)
     private let read = Atomic<Int>(0)
-    private let handoff = DispatchSemaphore(value: 1)
     // Each slot's timestamp and samples have the same release/acquire ownership.
     private var slots: [CaptureSlot] = []
     private var previousCaptureTime: UInt64?
@@ -28,12 +27,12 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
     @MainActor private var deviceID = AudioObjectID(kAudioObjectUnknown)
     @MainActor private var ioProc: AudioDeviceIOProcID?
     @MainActor private var deviceStarted = false
-    private let onPackets: @MainActor @Sendable ([RelayPacket]) -> Void
+    private let onPackets: @Sendable ([RelayPacket]) -> Void
     private let onFailure: @MainActor @Sendable (String) -> Void
     private let onTiming: @Sendable (RelayTimingStage, UInt64) -> Void
     private let logger = Logger(subsystem: "mdat.Relay", category: "Capture")
 
-    init(onPackets: @escaping @MainActor @Sendable ([RelayPacket]) -> Void,
+    init(onPackets: @escaping @Sendable ([RelayPacket]) -> Void,
          onFailure: @escaping @MainActor @Sendable (String) -> Void,
          onTiming: @escaping @Sendable (RelayTimingStage, UInt64) -> Void = { _, _ in }) {
         self.onPackets = onPackets
@@ -64,24 +63,10 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             address = property(kAudioTapPropertyFormat)
             size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
             try check(AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, &asbd), "Read tap format")
-            guard let format = AVAudioFormat(streamDescription: &asbd),
-                  format.sampleRate >= 8_000, format.sampleRate <= 192_000,
-                  format.channelCount == 2,
-                  let wire = AVAudioFormat(commonFormat: .pcmFormatFloat32,
-                    sampleRate: 48_000, channels: 2, interleaved: true),
-                  let converter = AVAudioConverter(from: format, to: wire),
-                  let output = AVAudioPCMBuffer(pcmFormat: wire,
-                    frameCapacity: AVAudioFrameCount(ceil(Double(slotCapacity) * 48_000 / format.sampleRate) + 256)) else {
+            guard let format = AVAudioFormat(streamDescription: &asbd) else {
                 throw CaptureError(message: "Unsupported system audio format. Select a stereo Mac output and retry.")
             }
-            self.converter = converter
-            self.output = output
-            slots = try (0..<slotCount).map { _ in
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: slotCapacity) else {
-                    throw CaptureError(message: "Could not allocate the capture buffers.")
-                }
-                return CaptureSlot(buffer: buffer)
-            }
+            try prepareProcessing(format: format)
             let aggregate: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "Relay Private Audio Capture",
                 kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -96,11 +81,6 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             try check(AudioDeviceCreateIOProcIDWithBlock(&ioProc, deviceID, nil) { [weak self] _, input, _, _, _ in
                 self?.copyInput(input)
             }, "Attach capture callback")
-            let timer = DispatchSource.makeTimerSource(queue: worker)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
-            timer.setEventHandler { [weak self] in self?.drain() }
-            self.timer = timer
-            timer.resume()
             try check(AudioDeviceStart(deviceID, ioProc), "Start system audio capture")
             deviceStarted = true
             logger.info("System audio tap started at \(format.sampleRate) Hz, \(format.channelCount) channels")
@@ -110,8 +90,34 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
         }
     }
 
+    /// Prepare the conversion consumer independently of the HAL device. This also
+    /// permits deterministic synthetic input through the production capture path.
+    @MainActor func prepareProcessing(format: AVAudioFormat) throws {
+        guard !stopped.load(ordering: .acquiring), converter == nil, timer == nil,
+              format.sampleRate >= 8_000, format.sampleRate <= 192_000, format.channelCount == 2,
+              let wire = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true),
+              let converter = AVAudioConverter(from: format, to: wire),
+              let output = AVAudioPCMBuffer(pcmFormat: wire,
+                frameCapacity: AVAudioFrameCount(ceil(Double(slotCapacity) * 48_000 / format.sampleRate) + 256)) else {
+            throw CaptureError(message: "Unsupported or already-started capture configuration.")
+        }
+        self.converter = converter
+        self.output = output
+        slots = try (0..<slotCount).map { _ in
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: slotCapacity) else {
+                throw CaptureError(message: "Could not allocate the capture buffers.")
+            }
+            return CaptureSlot(buffer: buffer)
+        }
+        let timer = DispatchSource.makeTimerSource(queue: worker)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in self?.drain() }
+        self.timer = timer
+        timer.resume()
+    }
+
     // Single producer; no locks, allocation, conversion, logging or dispatch here.
-    private func copyInput(_ input: UnsafePointer<AudioBufferList>) {
+    func copyInput(_ input: UnsafePointer<AudioBufferList>) {
         guard !stopped.load(ordering: .relaxed) else { return }
         let writeIndex = written.load(ordering: .relaxed)
         guard writeIndex &- read.load(ordering: .acquiring) < slotCount else {
@@ -141,11 +147,6 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
         default: break
         }
         guard let converter, let output else { return }
-        // If MainActor is still handling the previous batch, leave captured data
-        // in the bounded ring. A busy handoff is backpressure, not a failure.
-        guard handoff.wait(timeout: .now()) == .success else { return }
-        var handedOff = false
-        defer { if !handedOff { handoff.signal() } }
         var index = read.load(ordering: .relaxed)
         let available = written.load(ordering: .acquiring)
         var packets: [RelayPacket] = []
@@ -179,17 +180,10 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             onTiming(.packetization, DispatchTime.now().uptimeNanoseconds - packetizationStarted)
         }
         guard !packets.isEmpty else { return }
-        let batch = packets
-        handedOff = true
         let handoffStarted = DispatchTime.now().uptimeNanoseconds
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            defer { self.handoff.signal() }
-            if !self.stopped.load(ordering: .acquiring) {
-                self.onTiming(.captureHandoff, DispatchTime.now().uptimeNanoseconds - handoffStarted)
-                self.onPackets(batch)
-            }
-        }
+        guard !stopped.load(ordering: .acquiring) else { return }
+        onPackets(packets)
+        onTiming(.captureHandoff, DispatchTime.now().uptimeNanoseconds - handoffStarted)
     }
 
     @MainActor func stop() {

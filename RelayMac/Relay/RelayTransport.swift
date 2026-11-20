@@ -1081,14 +1081,12 @@ final class RelayTransport {
     }
 
     private func startSystemAudioStream(requestID: UUID, format: RelayAudioFormat, over connection: NWConnection) {
-        guard self.connection === connection, activeMacStreamRequestID == requestID else { return }
-        let source = RelaySystemAudioSource(onPackets: { [weak self, weak connection] packets in
-            guard let self, let connection, self.connection === connection,
-                  self.activeMacStreamRequestID == requestID else { return }
-            if packets.count > 12 {
-                self.logger.notice("Capture delivered a batch of \(packets.count) audio packets")
-            }
-            self.mediaSender?.send(packets)
+        guard self.connection === connection, activeMacStreamRequestID == requestID,
+              let sender = mediaSender else { return }
+        // Capture this stream's thread-safe sender, never the mutable MainActor
+        // transport. A retired source cannot deliver into a replacement stream.
+        let source = RelaySystemAudioSource(onPackets: { [sender] packets in
+            sender.send(packets)
         }, onFailure: { [weak self, weak connection] message in
             guard let self, let connection, self.connection === connection,
                   self.activeMacStreamRequestID == requestID else { return }
