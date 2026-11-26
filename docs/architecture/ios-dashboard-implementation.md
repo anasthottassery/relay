@@ -125,6 +125,16 @@ in the simulator. This is not a claim of full device, accessibility or energy QA
 
 ## Learning sequence
 
+### Empty available section — 2026-11-26
+
+The Available card now uses the same filtered collections as its rows to decide
+whether to appear. It is omitted when connected/connecting with no other rows,
+instead of drawing an empty padded card. Disconnected discovery retains its
+guidance. A legacy connection with no device groups also hides the orphaned
+Devices heading. This is presentation-only; discovery still stops on connection.
+Manual acceptance: connect the only paired Mac, confirm only its Connected card
+remains, then disconnect and confirm discovery guidance returns.
+
 ### Compact idle status and unknown-device routing — 2026-11-26
 
 Removed the fixed progress-control spacer: the controls stack now exists only

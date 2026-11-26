@@ -40,17 +40,21 @@ struct ContentView: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.title)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.statusDetail)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.connection)
-                Text("Devices").font(.title3.bold()).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                if !store.connected || store.selected != nil || !store.devices.isEmpty || !store.peers.isEmpty {
+                    Text("Devices").font(.title3.bold()).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                }
                 VStack(spacing: 20) {
                     if let selected = store.selected, store.connected || store.busy { deviceGroup(store.connected ? "Connected" : "Connecting") { row(selected, active: true) } }
-                    deviceGroup("Available") {
-                        ForEach(store.devices.filter { store.available($0) && !isActive($0) }) { row($0) }
-                        ForEach(store.peers.filter { peer in !store.devices.contains { $0.service == peer.name } }) { peer in
+                    if !availableDevices.isEmpty || !unidentifiedPeers.isEmpty || (!store.connected && !store.busy) {
+                      deviceGroup("Available") {
+                        ForEach(availableDevices) { row($0) }
+                        ForEach(unidentifiedPeers) { peer in
                             Button { store.connectLegacy(peer) } label: {
                                 Label(peer.name.hasPrefix("Relay-") ? "Relay Mac · scan QR to identify" : peer.name, systemImage: "laptopcomputer")
                             }.disabled(store.busy || store.connected)
                         }
-                        if store.peers.isEmpty && !store.connected { Text("Keep Relay open on your Mac and use the same local network. Tap + to scan its code.").foregroundStyle(.secondary) }
+                        if availableDevices.isEmpty && unidentifiedPeers.isEmpty { Text("Keep Relay open on your Mac and use the same local network. Tap + to scan its code.").foregroundStyle(.secondary) }
+                      }
                     }
                     if store.devices.contains(where: { !store.available($0) && !isActive($0) }) {
                         deviceGroup("Unavailable") { ForEach(store.devices.filter { !store.available($0) && !isActive($0) }) { row($0) } }
@@ -86,6 +90,12 @@ struct ContentView: View {
             .onChange(of: scenePhase) { _, phase in if phase == .active || phase == .background { store.setForeground(phase == .active) } }
             .onOpenURL { _ in store.setForeground(scenePhase == .active) }
         }
+    }
+    private var availableDevices: [RelayDashboardStore.Device] {
+        store.devices.filter { store.available($0) && !isActive($0) }
+    }
+    private var unidentifiedPeers: [RelayDiscoveredPeer] {
+        store.peers.filter { peer in !store.devices.contains { $0.service == peer.name } }
     }
     private func deviceGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
