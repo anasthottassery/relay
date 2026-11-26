@@ -1,7 +1,7 @@
 # Device ranking policy
 
-The shared pure `RelayDeviceRanking` service is intended to feed both the main
-list and the quick-connect sheet. It is not wired into the existing UI yet.
+The shared pure `RelayDeviceRanking` service feeds both the main device list and
+the quick-connect sheet through the dashboard store.
 
 Weights are 40% successful-connection recency, 25% frequency, 20% reliability and
 15% explicit selection. Recency has a seven-day half-life; preference has a
@@ -25,3 +25,11 @@ the record and preferred flag. Trust belongs to authenticated pairing, not ranki
 Tests cover 1/2/7 devices, deterministic ties, new-device eligibility, pins,
 availability, revoked trust, cooldown, decay, bounded history, frozen duplicate
 events, corrupt archives, failed writes, persistence round-trip and forgetting.
+
+## Integration update — 2026-11-26
+
+The dashboard and quick-connect sheet now consume the same ordering. Explicit
+pinning supports a new device with no connection history by creating an empty
+record; it does not increment success or preference-selection counters. A unit
+test protects this distinction. See `ios-dashboard-implementation.md` for popup
+cooldown, lifecycle and device acceptance checks.

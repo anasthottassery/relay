@@ -30,7 +30,10 @@ public struct RelayDeviceHistoryStore {
         return persist()
     }
     public mutating func prefer(_ id: String?) -> Bool {
-        guard id == nil || records[id!] != nil else { return false }
+        if let id {
+            guard !id.isEmpty, id.utf8.count <= 128 else { return false }
+            if records[id] == nil { records[id] = .init() }
+        }
         preferredID = id
         return persist()
     }

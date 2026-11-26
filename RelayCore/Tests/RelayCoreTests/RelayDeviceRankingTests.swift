@@ -3,6 +3,13 @@ import XCTest
 
 final class RelayDeviceRankingTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func testNewDeviceCanBePinnedWithoutInventingSuccessfulConnections() {
+        var store = RelayDeviceHistoryStore(data: nil, save: { _ in })
+        XCTAssertTrue(store.prefer("new-mac"))
+        XCTAssertEqual(store.preferredID, "new-mac")
+        XCTAssertNil(store.records["new-mac"]?.lastSuccess)
+        XCTAssertTrue(store.records["new-mac"]?.days.isEmpty == true)
+    }
     func testOneTwoAndManyDevicesHaveDeterministicOrder() {
         let policy = RelayDeviceRanking()
         for count in [1, 2, 7] {
