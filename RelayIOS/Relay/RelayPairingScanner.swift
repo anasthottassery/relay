@@ -1,7 +1,6 @@
 import SwiftUI
 import VisionKit
 import Vision
-import Vision
 
 /// Camera frames stay inside Apple's scanner. Only a QR payload is handed back;
 /// the pairing parser decides whether it is a supported Relay code.

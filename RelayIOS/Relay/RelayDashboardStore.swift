@@ -1,0 +1,321 @@
+import SwiftUI
+import Combine
+import Network
+import AVFoundation
+import RelayCore
+import RelaySecurity
+
+@MainActor final class RelayDashboardStore: ObservableObject {
+    enum ConnectionState { case disconnected, discovering, available, connecting, connected, disconnecting, reconnecting, unavailable, error }
+    enum SharingState { case idle, sharing, paused }
+    struct Device: Identifiable, Codable, Equatable {
+        var id: UUID
+        var name: String
+        var trusted: Bool = false
+        var service: String { "Relay-" + id.uuidString }
+    }
+    @Published private(set) var connection: ConnectionState = .disconnected
+    @Published private(set) var sharing: SharingState = .idle
+    @Published private(set) var devices: [Device] = []
+    @Published private(set) var peers: [RelayDiscoveredPeer] = []
+    @Published private(set) var selected: Device?
+    @Published private(set) var message = "Pair your Mac to get started."
+    @Published private(set) var sourceStatus: String?
+    @Published private(set) var activityStatus: String?
+    @Published private(set) var suggestions: [Device] = []
+    @Published var showQuickConnect = false
+    @Published var showScanner = false
+    @Published var pairingText = ""
+    @Published var pairingMessage = "Open Relay on your Mac and choose Pair an iPhone."
+    @Published var reportURL: URL?
+    @Published var developerSource = 0
+    @Published var importedURL: URL?
+    @Published private(set) var developerRunning = false
+    @Published private(set) var developerBusy = false
+    @Published private(set) var canResume = false
+    @Published private(set) var connectionError: String?
+    @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private let transport: RelayTransport
+    private let browser = RelayPeerBrowser()
+    private let engine = RelayAudioEngine()
+    private var formats: [RelayAudioFormat]?
+    private let defaults: UserDefaults
+    private var history: RelayDeviceHistoryStore
+    private var foreground = false
+    private var observers: [NSObjectProtocol] = []
+    private var cooldown: [UUID: Date] = [:]
+    private var popupAfter: Date
+    private var manualDisconnect = false
+    private var attemptRecorded = false
+    private var pairingTimeout: Task<Void, Never>?
+    private var pendingPair: UUID?
+    @Published private(set) var legacy = false
+    private var developerGeneration = UUID()
+    var pairingInProgress: Bool { pendingPair != nil }
+    var busy: Bool { connection == .connecting || connection == .reconnecting || connection == .disconnecting }
+    var connected: Bool { connection == .connected }
+    var canRunDeveloper: Bool { connected && formats != nil && !developerBusy }
+    var eligibleCount: Int { devices.filter { eligible($0) }.count }
+    var preferredID: String? { history.preferredID }
+    var title: String {
+        if busy { return "Connecting to \(selected?.name ?? "Mac")" }
+        if connected {
+            switch sharing {
+            case .sharing: return "Listening to \(selected?.name ?? "your Mac")"
+            case .paused: return "Listening paused"
+            case .idle: return "Connected to \(selected?.name ?? "your Mac")"
+            }
+        }
+        return "Not connected"
+    }
+    init(transport: RelayTransport? = nil, defaults: UserDefaults = .standard) {
+        let transport = transport ?? RelayTransport.shared
+        self.transport = transport; self.defaults = defaults
+        history = RelayDeviceHistoryStore(data: defaults.data(forKey: "relay.deviceHistory.v1"), save: { defaults.set($0, forKey: "relay.deviceHistory.v1") })
+        popupAfter = defaults.object(forKey: "relay.suggestionsAfter.v1") as? Date ?? .distantPast
+        if let data = defaults.data(forKey: "relay.devices.v2"), data.count < 100_000,
+           let saved = try? JSONDecoder().decode([Device].self, from: data) {
+            var seen = Set<UUID>()
+            devices = Array(saved.filter { !$0.name.isEmpty && $0.name.utf8.count <= 200 && seen.insert($0.id).inserted }.prefix(64))
+        }
+        legacy = (try? RelayPairingSecretStore.load(for: .iosPeer)) != nil
+        browser.onState = { [weak self] text, active in
+            guard let self, !self.connected, !self.busy else { return }
+            self.message = text
+            self.connection = active ? (self.peers.isEmpty ? .discovering : .available) : .unavailable
+        }
+        browser.onPeers = { [weak self] peers in
+            guard let self else { return }
+            self.peers = peers
+            self.rank()
+            if !self.busy && !self.connected { self.connection = peers.isEmpty ? .discovering : .available }
+            if let id = self.pendingPair, let device = self.devices.first(where: { $0.id == id }), self.available(device), !self.busy, !self.connected { self.connect(device) }
+            self.offerSuggestions()
+        }
+        transport.onConnectionStatus = { [weak self] text in
+            self?.message = text
+            if self?.showScanner == true { self?.pairingMessage = text }
+            if self?.connection == .error { self?.connectionError = text }
+        }
+        transport.onConnectionPhase = { [weak self] phase in self?.received(phase) }
+        transport.onPeerAudioFormats = { [weak self] in self?.formats = $0 }
+        transport.onMacAudioStreamState = { [weak self] active, _ in
+            guard let self else { return }
+            if !active { self.sharing = .idle }
+        }
+        transport.onListeningState = { [weak self] state, error in
+            guard let self else { return }
+            self.sharing = self.connected ? (state.phase == .playing ? .sharing : state.phase == .paused ? .paused : .idle) : .idle
+            self.canResume = state.canResume
+            if let error { self.message = error }
+            else if let reason = state.reason {
+                self.message = reason == .interruption ? "Paused for a call or other audio. Resume when ready." : "Resume returns to live audio. Your Mac stays muted."
+            } else { self.message = self.sharing == .sharing ? "Use your iPhone volume buttons. Your Mac is muted while sharing." : "Ready. Choose Share Mac Audio on your Mac." }
+        }
+        transport.onSourcePlaybackStatus = { [weak self] in self?.sourceStatus = $0 }
+        transport.onLiveActivityStatus = { [weak self] in self?.activityStatus = $0 }
+        observers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, raw == AVAudioSession.InterruptionType.began.rawValue else { return }
+            MainActor.assumeIsolated { self?.stopDeveloper() }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt, raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+            MainActor.assumeIsolated { self?.stopDeveloper() }
+        })
+    }
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        pairingTimeout?.cancel()
+    }
+    var metricsSummary: String {
+        let snapshot = transport.currentMetricsSnapshot()
+        return "\(snapshot.counters.sentAudioPackets) packets sent · \(snapshot.counters.receivedAudioPackets) received · \(snapshot.counters.playbackBuffer?.underruns ?? 0) playback underruns"
+    }
+    func setForeground(_ active: Bool) {
+        foreground = active
+        if active { transport.applicationBecameActive(); if !connected && !busy { browser.startBrowsing() } }
+        else {
+            showQuickConnect = false; showScanner = false; pendingPair = nil; pairingTimeout?.cancel()
+            browser.stopBrowsing()
+            if !connected || (sharing != .sharing && !developerRunning) { disconnect() }
+        }
+    }
+    func available(_ device: Device) -> Bool { peers.contains { $0.name == device.service } }
+    func eligible(_ device: Device) -> Bool {
+        available(device) && device.trusted && (try? RelayDeviceIdentity.secret(for: device.id)) != nil && (cooldown[device.id] ?? .distantPast) <= Date()
+    }
+    private func rank() {
+        let policy = RelayDeviceRanking()
+        let input = devices.map { RelayDeviceRanking.Device(id: $0.id.uuidString, available: available($0), trusted: $0.trusted,
+            pinned: history.preferredID == $0.id.uuidString, cooldownUntil: cooldown[$0.id], history: history.records[$0.id.uuidString] ?? .init()) }
+        let order = policy.ordered(input, now: Date(), previous: devices.map { $0.id.uuidString }, freeze: showQuickConnect || busy).map(\.id)
+        let values = Dictionary(uniqueKeysWithValues: devices.map { ($0.id.uuidString, $0) })
+        devices = order.compactMap { values[$0] }
+    }
+    private func offerSuggestions() {
+        guard foreground, !connected, !busy, !showScanner, !showQuickConnect, pendingPair == nil,
+              Date() >= popupAfter else { return }
+        suggestions = Array(devices.filter { eligible($0) }.prefix(2))
+        showQuickConnect = !suggestions.isEmpty
+    }
+    func dismissSuggestions() {
+        popupAfter = Date().addingTimeInterval(600)
+        defaults.set(popupAfter, forKey: "relay.suggestionsAfter.v1")
+        showQuickConnect = false
+        rank()
+    }
+    func connect(_ device: Device) {
+        guard !connected, !busy, available(device) else { return }
+        selected = device; manualDisconnect = false; attemptRecorded = false
+        connectionError = nil
+        connection = .connecting
+        transport.connect(to: .service(name: device.service, type: RelayPeerBrowser.serviceType, domain: "local.", interface: nil), deviceID: device.id)
+        if transport.connectionPhase == .disconnected { connection = .error; connectionError = message; failedAttempt() }
+    }
+    func connectLegacy(_ peer: RelayDiscoveredPeer) {
+        guard legacy, !connected, !busy else { pairingMessage = "Scan this Mac’s QR code first."; showScanner = true; return }
+        selected = nil; manualDisconnect = false; attemptRecorded = false; connectionError = nil; connection = .connecting
+        transport.connect(to: peer.endpoint)
+        if transport.connectionPhase == .disconnected { connection = .error; connectionError = message }
+    }
+    private func received(_ phase: RelayConnectionPhase) {
+        switch phase {
+        case .connecting, .validating: connection = .connecting
+        case .connected:
+            connection = .connected; sharing = .idle
+            if var device = selected, transport.authenticatedDeviceID == device.id {
+                device.trusted = true; selected = device
+                if let index = devices.firstIndex(where: { $0.id == device.id }) { devices[index] = device }
+                _ = history.record(id: device.id.uuidString, success: true, explicitSelection: true)
+                attemptRecorded = true; cooldown[device.id] = nil; persistDevices()
+            }
+            pendingPair = nil; pairingTimeout?.cancel(); showScanner = false
+            showQuickConnect = false; dismissSuggestions(); browser.stopBrowsing()
+            message = "Ready. Choose Share Mac Audio on your Mac."
+            UIAccessibility.post(notification: .announcement, argument: title)
+        case .disconnected:
+            let failed = busy && !manualDisconnect
+            if !manualDisconnect { failedAttempt() }
+            connection = failed ? .error : .disconnected; sharing = .idle; sourceStatus = nil
+            if failed { connectionError = message; pairingMessage = message }
+            stopDeveloper(); pendingPair = nil; pairingTimeout?.cancel()
+            if foreground { browser.startBrowsing() }
+        }
+    }
+    private func failedAttempt() {
+        if let device = selected, !attemptRecorded {
+            _ = history.record(id: device.id.uuidString, success: false, explicitSelection: true)
+            cooldown[device.id] = Date().addingTimeInterval(30); attemptRecorded = true
+        }
+    }
+    func disconnect() {
+        manualDisconnect = true; pendingPair = nil; pairingTimeout?.cancel()
+        stopDeveloper(); transport.disconnect(); connection = .disconnected; sharing = .idle
+        dismissSuggestions()
+        if foreground { browser.startBrowsing() }
+    }
+    func forgetLegacyPairing() {
+        do {
+            try RelayPairingSecretStore.delete(for: .iosPeer)
+            if selected == nil { disconnect() }
+            legacy = false
+            defaults.removeObject(forKey: "relay.lastAuthenticatedMac.v1")
+        } catch { message = "Could not remove legacy pairing. Unlock your iPhone and try again." }
+    }
+    func pauseResume() { if sharing == .sharing { transport.pauseListening() } else if connected && sharing == .paused { transport.resumeListening() } }
+    func refresh() { guard foreground, !connected, !busy else { return }; browser.stopBrowsing(); browser.startBrowsing() }
+    func prefer(_ device: Device) { _ = history.prefer(history.preferredID == device.id.uuidString ? nil : device.id.uuidString); rank() }
+    func forget(_ device: Device) {
+        do {
+            try RelayDeviceIdentity.forget(device.id)
+            if selected?.id == device.id { disconnect(); selected = nil }
+            devices.removeAll { $0.id == device.id }; _ = history.forget(device.id.uuidString)
+            persistDevices(); suggestions.removeAll { $0.id == device.id }
+        } catch { message = "Could not remove pairing. Unlock your iPhone and try again." }
+    }
+    private func persistDevices() {
+        if let data = try? JSONEncoder().encode(devices) { defaults.set(data, forKey: "relay.devices.v2") }
+    }
+    func openScanner() {
+        guard !connected, !busy else { message = "Disconnect before pairing another Mac."; return }
+        dismissSuggestions(); pairingMessage = "Open Relay on your Mac and choose Pair an iPhone."; showScanner = true
+    }
+    func cancelScanner() { pendingPair = nil; pairingTimeout?.cancel(); if busy { disconnect() }; showScanner = false; pairingText = "" }
+    func acceptCode(_ value: String) {
+        guard pendingPair == nil, !busy, !connected else { return }
+        if let identity = RelayPairingIdentity.parse(value) {
+            guard devices.count < 64 || devices.contains(where: { $0.id == identity.id }) else { pairingMessage = "Remove an old device before adding another."; return }
+            do {
+                try RelayDeviceIdentity.save(identity.secret, for: identity.id)
+                let device = Device(id: identity.id, name: identity.name)
+                if let index = devices.firstIndex(where: { $0.id == identity.id }) { devices[index] = device }
+                else { devices.append(device) }
+                persistDevices(); pendingPair = device.id; pairingText = ""
+                pairingMessage = "Code saved. Finding and authenticating \(device.name)…"
+                pairingTimeout?.cancel()
+                pairingTimeout = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(20))
+                    guard !Task.isCancelled, let self, self.pendingPair != nil else { return }
+                    if self.busy { self.disconnect() }
+                    self.pendingPair = nil
+                    self.pairingMessage = "Mac not available. Keep Relay open on the same local network, then connect from Devices."
+                }
+                if available(device) { connect(device) } else { refresh() }
+            } catch { pairingMessage = "Could not save pairing. Unlock your iPhone and try again." }
+        } else if let secret = RelayPairingSecretStore.parsePairingInput(value) {
+            do {
+                try RelayPairingSecretStore.store(secret, for: .iosPeer)
+                legacy = true; pairingText = ""; showScanner = false
+                message = "Legacy code saved. Select your Mac below; scan an updated QR for recognized-device suggestions."
+            } catch { pairingMessage = "Could not save pairing. Unlock your iPhone and retry." }
+        } else { pairingMessage = "Unsupported or invalid Relay QR. Scan the code inside Relay on your Mac." }
+    }
+    func scannerFailed(_ text: String) { pairingMessage = text }
+    func saveReport() { reportURL = transport.exportMetricsReport(); if reportURL == nil { message = "Connect before saving a report." } }
+    func stopDeveloper() { developerGeneration = UUID(); engine.stop(); transport.endAudioStream(); developerRunning = false; developerBusy = false }
+    func startDeveloper() {
+        guard canRunDeveloper, let formats else { return }
+        let source: RelayAudioSource
+        switch developerSource {
+        case 0: source = MicrophoneAudioSource()
+        case 1: source = GeneratedToneAudioSource()
+        case 2, 3:
+            let name = developerSource == 2 ? "relay-mono-440hz-48khz-5s" : "relay-stereo-left-440hz-right-880hz-48khz-5s"
+            guard let url = Bundle.main.url(forResource: name, withExtension: "wav", subdirectory: "AudioFixtures") ?? Bundle.main.url(forResource: name, withExtension: "wav") else { message = "Fixture missing."; return }
+            source = PCMFileAudioSource(url: url)
+        default: guard let importedURL else { message = "Choose an audio file first."; return }; source = PCMFileAudioSource(url: importedURL)
+        }
+        do {
+            let prepared = try engine.prepare(source: source)
+            guard let format = RelayAudioFormatNegotiator.select(sourceSampleRateHz: prepared.sourceFormat.sampleRate, sourceChannelCount: UInt16(prepared.sourceFormat.channelCount), peerCapabilities: formats) else { engine.cancelPreparation(prepared); return }
+            developerBusy = true
+            let generation = UUID()
+            developerGeneration = generation
+            transport.negotiateAudioFormat(format) { [weak self] result in
+                guard let self else { return }
+                guard self.developerGeneration == generation else { self.engine.cancelPreparation(prepared); return }
+                self.developerBusy = false
+                guard self.connected else { self.engine.cancelPreparation(prepared); return }
+                do {
+                    let accepted = try result.get()
+                    var context = prepared.metricsContext
+                    context["sourceSampleRateHz"] = String(prepared.sourceFormat.sampleRate)
+                    context["sourceChannels"] = String(prepared.sourceFormat.channelCount)
+                    context["wireAudioFormat"] = accepted.identifier
+                    context["audioSampleRateHz"] = String(accepted.sampleRateHz)
+                    context["audioChannels"] = String(accepted.channelCount)
+                    context["audioSampleFormat"] = "Float32 little-endian interleaved"
+                    self.transport.setMetricsContext(context)
+                    try self.engine.start(preparedSource: prepared, using: accepted,
+                        onPrepared: { _, _, _ in self.developerRunning = true },
+                        onAudioPacket: { [weak self] in self?.transport.send($0) },
+                        onCompletion: { [weak self] _ in self?.stopDeveloper() })
+                } catch { self.engine.cancelPreparation(prepared); self.message = "Source could not start: \(error.localizedDescription)" }
+            }
+        } catch { message = "Source unavailable: \(error.localizedDescription)" }
+    }
+}
+

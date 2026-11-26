@@ -2,6 +2,9 @@
 
 Date: 2026-11-21. Branch: `scratch/relay-v1-roadmap`.
 
+Implementation and acceptance evidence: [dashboard implementation](ios-dashboard-implementation.md)
+and [device identity pairing](device-identity-pairing.md), updated 2026-11-26.
+
 The original product proposal supersedes the later requirement to always stop
 on backgrounding. Preserve active screen-off audio and the existing interruption
 resume policy. Do not resume a lost stream after reconnect or app relaunch.

@@ -1,0 +1,124 @@
+# iOS dashboard implementation and acceptance
+
+Implemented 2026-11-26 on `scratch/relay-v1-roadmap`.
+
+## Ownership and data flow
+
+`RelayDashboardStore` is the observable presentation owner. Views send intents;
+they do not create connections or negotiate audio. Existing transport, browser,
+audio engine, listening policy and Live Activity integrations remain responsible
+for their platform work. The first successful iPhone-to-Mac audio proof of concept
+remains achieved; its diagnostic source path remains available in Debug builds.
+
+```mermaid
+flowchart LR
+    Dashboard[Dashboard / device list] -->|intents| Store[RelayDashboardStore]
+    Popup[Quick-connect sheet] -->|intents| Store
+    Scanner[QR scanner / manual input] -->|validated input| Store
+    Store --> Transport[Existing RelayTransport]
+    Browser[Existing Bonjour browser] -->|available peers| Store
+    Transport -->|authenticated connection / listening events| Store
+    Store --> Rank[Shared RelayDeviceRanking]
+    History[Bounded local history] --> Rank
+    Rank -->|one ordering| Store
+    Store -->|published state| Dashboard
+    Store -->|frozen top two| Popup
+```
+
+Connection and sharing are orthogonal. Only the transport's compatible,
+authenticated connection event produces Connected. Connection does not start
+sharing. Loss clears sharing; reconnect and relaunch never restart a lost stream.
+Repeated Connect taps cannot replace the chosen in-progress peer. Cancelling a
+developer-source negotiation invalidates its completion before it can start audio.
+
+## Screens
+
+- Dashboard: connection/listening status, pause/resume, bounded native device list,
+  available/unavailable grouping, refresh, contextual pin/forget, safe-area +.
+- More menu: settings and permissions; Debug-only developer sources and diagnostics.
+  Microphone, generated tone, bundled mono/stereo and imported file sources remain.
+  Diagnostics retain metrics export and a live summary while the panel is open.
+- Quick-connect: one or two available, trusted devices with usable credentials and
+  no retry cooldown. Same ranking as the list. View All appears only above two
+  eligible devices. No internal scrolling. The snapshot stays fixed while shown;
+  an offline device retains its slot with disabled Connect, preventing a moving
+  target. Connection failures remain visible. No fake devices exist in production.
+- Scanner: full-screen native camera, dimmed surround, guide, restrained scan
+  animation, flashlight, glass Close, manual/paste fallback and pairing progress.
+  Unsupported hardware and denied camera access use recovery text and Settings.
+  Pairing waits at most 20 seconds, then permits retry from the list. Invalid QR,
+  authentication and unavailable-Mac failures do not claim success.
+
+## Ranking and persistence
+
+Weights, decay, smoothing and hysteresis live in the existing pure shared policy.
+History uses 30 daily buckets and at most 64 devices, with no event log or cloud
+sync. An explicit pin can create an empty history record without inventing a
+successful connection. Device registry and history use separate versioned local
+archives; credentials stay in Keychain. Invalid archives reset safely.
+
+Popup dismissal is a **global ten-minute cooldown persisted across relaunch**,
+not a per-device timer. Failed connection attempts also exclude that device from
+new suggestions for 30 seconds in the current process. Manual selection remains
+possible. Sorting freezes during presentation/connection. Existing foreground
+discovery retry remains bounded; connection retry is explicit, not automatic.
+
+## Lifecycle and accessibility
+
+Active listening retains the original screen-off behavior and interruption policy.
+The user explicitly superseded the later proposal to always stop on background or
+always disable interruption resume. Foreground discovery stops in background;
+idle/paused connections disconnect. No silent audio is added. Audio-session
+activation still belongs to explicit audio operations, not idle dashboard rendering.
+
+The UI uses system fonts, native controls and lists, VoiceOver labels and a
+connection announcement. Reduce Motion disables custom animations; Reduce
+Transparency selects opaque controls/overlays. Glass controls have an availability
+guard and material/system-background fallback. Low Power Mode is shown. Camera,
+transport and discovery failures provide recovery guidance; Bluetooth is not
+required. A browser failure alone cannot conclusively identify permission denial.
+
+## Mac/protocol follow-ups
+
+1. Remote Start Sharing needs an authenticated command and Mac capture-consent
+   handling. The dashboard truthfully asks users to start sharing on the Mac.
+2. Zero media transmission during pause needs coordinated Mac capture suspension
+   and resume. Existing listening pause releases playback and discards incoming
+   media; it does not prove that the Mac stopped sending.
+3. Expiring QR codes, remote decline, individual client revocation and immediate
+   trust-invalidated notifications need protocol support. They are not simulated.
+4. Universal Mac source playback control remains limited by existing app support
+   and permissions; source-control status is displayed without claiming a pause
+   succeeded when it only muted listening.
+
+## Verification and physical-device checklist
+
+Automated evidence: 140 shared package tests passed (131 XCTest and 9 Swift
+Testing); all 11 iOS simulator tests passed, including state invariants, corrupt
+registry handling and identity-bound TLS; all 16 Mac tests passed (17 parameterized
+runs). The final QR validation also passed its three targeted tests. Simulator,
+physical-iOS and clean Mac builds succeeded. Mac signature and helper sandbox
+inheritance were verified. The disconnected light-mode dashboard was visually inspected
+in the simulator. This is not a claim of full device, accessibility or energy QA.
+
+- Scan a current QR; verify name, authentication, idle connection, then start on Mac.
+- Confirm legacy manual pairing, disconnect, forget, and rescan still work.
+- With 1, 2, and 3+ real paired Macs: compare popup/list ordering, pin a low-ranked
+  Mac, remove a shown Mac from the network, dismiss and relaunch within ten minutes.
+- Tap Connect repeatedly, cancel, switch device after cancellation, test timeout,
+  stale secret and Local Network denial; no false Connected or restarted audio.
+- Play, pause/resume, lock/unlock, receive a call and disconnect. Check Live Activity
+  controls, Mac mute/restore and existing interruption policy on physical devices.
+- Deny/revoke camera access, test flashlight and manual entry, background scanning.
+- Check light/dark, largest Dynamic Type, VoiceOver, Reduce Motion and Reduce
+  Transparency on the smallest supported screen. Check popup text remains usable.
+- Run developer sources and export a report. Measure idle/playing energy with
+  Instruments on device; no energy improvement is claimed without measurement.
+
+## Learning sequence
+
+Study identity first: locator versus authentication, backward-compatible fields,
+and credential ownership. Then study the presentation store: event-derived state,
+one active attempt, cancellation and lifecycle. Finally trace the shared ranking
+and view intents. Review each commit with its tests and documentation rather than
+treating the redesign as one large unexplained change.
