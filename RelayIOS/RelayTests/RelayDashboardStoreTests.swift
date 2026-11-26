@@ -1,8 +1,33 @@
 import XCTest
 import RelayCore
+import Network
 @testable import Relay
 
 @MainActor final class RelayDashboardStoreTests: XCTestCase {
+    func testUnrecognizedPeerOpensScannerWithoutAttemptingTransport() throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let suite = "RelayDashboardTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var credentialReads = 0
+        let transport = RelayTransport(pairingSecretProvider: {
+            credentialReads += 1
+            return Data(repeating: 1, count: 32)
+        })
+        let store = RelayDashboardStore(transport: transport, defaults: defaults)
+        let peer = RelayDiscoveredPeer(endpoint: .service(name: "Unrecognized Mac", type: "_relay-audio._tcp", domain: "local.", interface: nil))
+        store.connectLegacy(peer)
+        XCTAssertTrue(store.showScanner)
+        XCTAssertFalse(store.busy)
+        XCTAssertEqual(transport.connectionPhase, .disconnected)
+        XCTAssertEqual(credentialReads, 0)
+        store.cancelScanner()
+        transport.onConnectionPhase?(.connected)
+        store.connectLegacy(peer)
+        XCTAssertFalse(store.showScanner)
+        XCTAssertTrue(store.connected)
+    }
     func testStatusDoesNotFlickerThroughTransportMessages() throws {
         let original = RelayActivityActions.apply
         defer { RelayActivityActions.apply = original }

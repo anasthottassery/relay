@@ -8,7 +8,6 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var statusControlHeight = 76.0
     @State private var panel: String?
     @State private var importing = false
     @State private var forgetting: RelayDashboardStore.Device?
@@ -25,19 +24,22 @@ struct ContentView: View {
                         .contentTransition(.opacity)
                     if let error = store.connectionError { Text(error).font(.caption).foregroundStyle(.red) }
                     if store.sharing != .idle, let status = store.sourceStatus { Text(status).font(.caption).foregroundStyle(.secondary) }
-                    VStack(spacing: 8) {
+                    if store.busy || (store.connected && store.sharing != .idle) || store.connection == .discovering {
+                      VStack(spacing: 8) {
                     if store.busy { ProgressView("Connecting securely…"); Button("Cancel", action: store.disconnect) }
                     else if store.connected && store.sharing != .idle {
                         Button(store.sharing == .sharing ? "Pause listening" : "Resume listening", systemImage: store.sharing == .sharing ? "pause.fill" : "play.fill", action: store.pauseResume)
                             .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("relay.listening.pauseResume")
                             .disabled(store.sharing == .paused && !store.canResume)
                     } else if store.connection == .discovering { ProgressView("Looking for nearby Macs…").font(.caption) }
-                    }.frame(minHeight: statusControlHeight)
+                      }
+                    }
                     if store.lowPower { Text("Low Power Mode is on").font(.caption).foregroundStyle(.secondary) }
                     if store.connected && store.selected == nil { Button("Disconnect", action: store.disconnect) }
                 }.multilineTextAlignment(.center).padding(24)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.title)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.statusDetail)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.connection)
                 Text("Devices").font(.title3.bold()).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
                 VStack(spacing: 20) {
                     if let selected = store.selected, store.connected || store.busy { deviceGroup(store.connected ? "Connected" : "Connecting") { row(selected, active: true) } }

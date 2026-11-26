@@ -125,6 +125,24 @@ in the simulator. This is not a claim of full device, accessibility or energy QA
 
 ## Learning sequence
 
+### Compact idle status and unknown-device routing — 2026-11-26
+
+Removed the fixed progress-control spacer: the controls stack now exists only
+while it has content. Its appearance/disappearance uses the existing short status
+transition and respects Reduce Motion. Idle/available states no longer reserve
+empty connecting space above Devices.
+
+An unidentified Bonjour service now opens QR/manual pairing. The presence of a
+legacy Keychain secret is not evidence that it belongs to that service. Only
+fresh manual code entry permits one explicit unidentified-device selection;
+this permission is consumed by the attempt and cleared on background or opening
+a new scanner flow. Recognized device connections retain their UUID-bound route.
+A regression test verifies unknown-device selection opens the scanner without
+reading transport credentials, and cannot interrupt an existing connection.
+Manual check: tap a new Mac with an old pairing already stored, scan its QR, then
+verify subsequent recognized-device taps connect directly. Also check idle versus
+connecting spacing and fresh manual-code pairing.
+
 ### Stable connection status — 2026-11-26
 
 The dashboard previously rendered raw transport, discovery and listening messages
@@ -135,8 +153,9 @@ connection errors and listening errors retain separate recovery text. No timer
 delays the actual connection state or keeps a lost connection looking connected.
 
 Title/detail changes use a local 200 ms ease-in/out opacity transition, disabled
-with Reduce Motion. Space for progress/actions scales with Dynamic Type to reduce
-vertical jumps. The former screen-wide sharing spring is removed so device rows
+with Reduce Motion. Progress/actions use their natural size and animate with the
+connection state (the later compact-status revision removed reserved blank space).
+The former screen-wide sharing spring is removed so device rows
 do not animate merely because listening changes. A regression test feeds rapid
 transport/validation messages and a late stopped-listening event through the store
 and checks stable copy without suppressing connected/disconnected transitions.

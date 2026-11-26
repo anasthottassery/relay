@@ -51,6 +51,9 @@ import RelaySecurity
     private var pairingTimeout: Task<Void, Never>?
     private var pendingPair: UUID?
     @Published private(set) var legacy = false
+    // A stored legacy secret has no device identity. Only a freshly entered
+    // manual code authorizes one explicit selection of an unidentified peer.
+    private var legacySelectionPending = false
     private var developerGeneration = UUID()
     var pairingInProgress: Bool { pendingPair != nil }
     var busy: Bool { connection == .connecting || connection == .reconnecting || connection == .disconnecting }
@@ -158,6 +161,7 @@ import RelaySecurity
         foreground = active
         if active { transport.applicationBecameActive(); if !connected && !busy { browser.startBrowsing() } }
         else {
+            legacySelectionPending = false
             showQuickConnect = false; showScanner = false; pendingPair = nil; pairingTimeout?.cancel()
             browser.stopBrowsing()
             if !connected || (sharing != .sharing && !developerRunning) { disconnect() }
@@ -196,7 +200,13 @@ import RelaySecurity
         if transport.connectionPhase == .disconnected { connection = .error; connectionError = message; failedAttempt() }
     }
     func connectLegacy(_ peer: RelayDiscoveredPeer) {
-        guard legacy, !connected, !busy else { pairingMessage = "Scan this Mac’s QR code first."; showScanner = true; return }
+        guard !connected, !busy else { return }
+        guard legacy, legacySelectionPending else {
+            openScanner()
+            pairingMessage = "Scan this Mac’s QR code, or enter its pairing code manually."
+            return
+        }
+        legacySelectionPending = false
         selected = nil; manualDisconnect = false; attemptRecorded = false; connectionError = nil; connection = .connecting
         transport.connect(to: peer.endpoint)
         if transport.connectionPhase == .disconnected { connection = .error; connectionError = message }
@@ -242,6 +252,7 @@ import RelaySecurity
             try RelayPairingSecretStore.delete(for: .iosPeer)
             if selected == nil { disconnect() }
             legacy = false
+            legacySelectionPending = false
             defaults.removeObject(forKey: "relay.lastAuthenticatedMac.v1")
         } catch { message = "Could not remove legacy pairing. Unlock your iPhone and try again." }
     }
@@ -261,6 +272,7 @@ import RelaySecurity
     }
     func openScanner() {
         guard !connected, !busy else { message = "Disconnect before pairing another Mac."; return }
+        legacySelectionPending = false
         dismissSuggestions(); pairingMessage = "Open Relay on your Mac and choose Pair an iPhone."; showScanner = true
     }
     func cancelScanner() { pendingPair = nil; pairingTimeout?.cancel(); if busy { disconnect() }; showScanner = false; pairingText = "" }
@@ -288,7 +300,7 @@ import RelaySecurity
         } else if let secret = RelayPairingSecretStore.parsePairingInput(value) {
             do {
                 try RelayPairingSecretStore.store(secret, for: .iosPeer)
-                legacy = true; pairingText = ""; showScanner = false
+                legacy = true; legacySelectionPending = true; pairingText = ""; showScanner = false
                 message = "Legacy code saved. Select your Mac below; scan an updated QR for recognized-device suggestions."
             } catch { pairingMessage = "Could not save pairing. Unlock your iPhone and retry." }
         } else { pairingMessage = "Unsupported or invalid Relay QR. Scan the code inside Relay on your Mac." }
