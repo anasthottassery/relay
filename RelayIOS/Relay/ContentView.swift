@@ -13,7 +13,8 @@ struct ContentView: View {
     @State private var forgetting: RelayDashboardStore.Device?
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
+            ScrollView {
+              VStack(spacing: 20) {
                 VStack(spacing: 12) {
                     Image(systemName: store.sharing == .sharing ? "hifispeaker.fill" : store.sharing == .paused ? "pause.circle" : "laptopcomputer.and.iphone")
                         .font(.system(size: typeSize.isAccessibilitySize ? 28 : 44)).foregroundStyle(.tint).accessibilityHidden(true)
@@ -30,10 +31,10 @@ struct ContentView: View {
                     if store.lowPower { Text("Low Power Mode is on").font(.caption).foregroundStyle(.secondary) }
                     if store.connected && store.selected == nil { Button("Disconnect", action: store.disconnect) }
                 }.multilineTextAlignment(.center).padding(24)
-                HStack { Text("Devices").font(.title3.bold()); Spacer(); Button("Refresh", systemImage: "arrow.clockwise", action: store.refresh).labelStyle(.iconOnly).disabled(store.connected || store.busy) }.padding(.horizontal, 24)
-                List {
-                    if let selected = store.selected, store.connected || store.busy { Section(store.connected ? "Connected" : "Connecting") { row(selected, active: true) } }
-                    Section("Available") {
+                Text("Devices").font(.title3.bold()).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                VStack(spacing: 20) {
+                    if let selected = store.selected, store.connected || store.busy { deviceGroup(store.connected ? "Connected" : "Connecting") { row(selected, active: true) } }
+                    deviceGroup("Available") {
                         ForEach(store.devices.filter { store.available($0) && !isActive($0) }) { row($0) }
                         ForEach(store.peers.filter { peer in !store.devices.contains { $0.service == peer.name } }) { peer in
                             Button { store.connectLegacy(peer) } label: {
@@ -43,11 +44,13 @@ struct ContentView: View {
                         if store.peers.isEmpty && !store.connected { Text("Keep Relay open on your Mac and use the same local network. Tap + to scan its code.").foregroundStyle(.secondary) }
                     }
                     if store.devices.contains(where: { !store.available($0) && !isActive($0) }) {
-                        Section("Unavailable") { ForEach(store.devices.filter { !store.available($0) && !isActive($0) }) { row($0) } }
+                        deviceGroup("Unavailable") { ForEach(store.devices.filter { !store.available($0) && !isActive($0) }) { row($0) } }
                     }
-                }.listStyle(.insetGrouped)
+                }
+              }.padding(.horizontal, 24).padding(.bottom, 16)
             }.background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Relay")
+            .refreshable { store.refresh() }
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -74,6 +77,14 @@ struct ContentView: View {
             .onAppear { store.setForeground(scenePhase == .active) }
             .onChange(of: scenePhase) { _, phase in if phase == .active || phase == .background { store.setForeground(phase == .active) } }
             .onOpenURL { _ in store.setForeground(scenePhase == .active) }
+        }
+    }
+    private func deviceGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 16, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
         }
     }
     private func isActive(_ device: RelayDashboardStore.Device) -> Bool { (store.connected || store.busy) && store.selected?.id == device.id }

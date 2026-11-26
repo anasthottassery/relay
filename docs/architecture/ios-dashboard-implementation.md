@@ -33,8 +33,11 @@ developer-source negotiation invalidates its completion before it can start audi
 
 ## Screens
 
-- Dashboard: connection/listening status, pause/resume, bounded native device list,
-  available/unavailable grouping, refresh, contextual pin/forget, safe-area +.
+- Dashboard: connection/listening status, pause/resume, available/unavailable
+  device groups, contextual pin/forget, safe-area +. Following device feedback,
+  status and devices now share one scroll view, with pull-to-refresh and no large
+  Relay navigation heading. Group headings scroll with their content; there is
+  no independently scrolling inner list or pinned Devices label.
 - More menu: settings and permissions; Debug-only developer sources and diagnostics.
   Microphone, generated tone, bundled mono/stereo and imported file sources remain.
   Diagnostics retain metrics export and a live summary while the panel is open.
@@ -43,8 +46,10 @@ developer-source negotiation invalidates its completion before it can start audi
   eligible devices. No internal scrolling. The snapshot stays fixed while shown;
   an offline device retains its slot with disabled Connect, preventing a moving
   target. Connection failures remain visible. No fake devices exist in production.
-- Scanner: full-screen native camera, dimmed surround, guide, restrained scan
-  animation, flashlight, glass Close, manual/paste fallback and pairing progress.
+- Scanner: full-screen native camera, glass Close, keyboard button, manual/paste
+  entry sheet and pairing progress. The custom dark surround, dotted guide,
+  scanning animation and flashlight were removed after device feedback. The
+  keyboard button opens a dedicated sheet; dismissing it returns to scanning.
   Unsupported hardware and denied camera access use recovery text and Settings.
   Pairing waits at most 20 seconds, then permits retry from the list. Invalid QR,
   authentication and unavailable-Mac failures do not claim success.
@@ -109,13 +114,29 @@ in the simulator. This is not a claim of full device, accessibility or energy QA
   stale secret and Local Network denial; no false Connected or restarted audio.
 - Play, pause/resume, lock/unlock, receive a call and disconnect. Check Live Activity
   controls, Mac mute/restore and existing interruption policy on physical devices.
-- Deny/revoke camera access, test flashlight and manual entry, background scanning.
+- Deny/revoke camera access, open/dismiss manual entry, pair from the sheet and
+  background scanning. Verify there is no custom mask, animation or torch button.
+- Pull down to rediscover while disconnected; scroll through device groups and
+  confirm status, Devices and group headings all move together.
 - Check light/dark, largest Dynamic Type, VoiceOver, Reduce Motion and Reduce
   Transparency on the smallest supported screen. Check popup text remains usable.
 - Run developer sources and export a report. Measure idle/playing energy with
   Instruments on device; no energy improvement is claimed without measurement.
 
 ## Learning sequence
+
+### UI feedback revision — 2026-11-26
+
+The mixed scrolling behavior came from a fixed status stack above a separate
+List inside a navigation view with a collapsing title. A single ScrollView now
+owns all dashboard content; only the menu and add-device control remain fixed.
+Native pull-to-refresh calls the existing discovery refresh intent, which remains
+disabled by its state guard while connected or connecting. The scanner's manual
+sheet stops camera scanning while open and returns to scanning when dismissed.
+Device and simulator builds passed for this layout revision, and the updated
+dashboard was visually inspected in the simulator. No additional automated tests
+were run for this presentation-only revision; physical gesture and camera checks
+remain necessary.
 
 Study identity first: locator versus authentication, backward-compatible fields,
 and credential ownership. Then study the presentation store: event-derived state,
