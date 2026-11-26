@@ -125,6 +125,24 @@ in the simulator. This is not a claim of full device, accessibility or energy QA
 
 ## Learning sequence
 
+### Stable connection status — 2026-11-26
+
+The dashboard previously rendered raw transport, discovery and listening messages
+in one label. Connect/disconnect produced several short-lived strings, including
+ready-to-share copy during teardown. `statusDetail` now derives user-facing copy
+from connection and sharing state. Raw messages remain available in diagnostics;
+connection errors and listening errors retain separate recovery text. No timer
+delays the actual connection state or keeps a lost connection looking connected.
+
+Title/detail changes use a local 200 ms ease-in/out opacity transition, disabled
+with Reduce Motion. Space for progress/actions scales with Dynamic Type to reduce
+vertical jumps. The former screen-wide sharing spring is removed so device rows
+do not animate merely because listening changes. A regression test feeds rapid
+transport/validation messages and a late stopped-listening event through the store
+and checks stable copy without suppressing connected/disconnected transitions.
+The iOS test suite passed. Physical rapid connect/cancel/disconnect and Reduce
+Motion checks remain necessary to judge the animation on device.
+
 ### UI feedback revision — 2026-11-26
 
 The mixed scrolling behavior came from a fixed status stack above a separate

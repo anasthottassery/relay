@@ -3,6 +3,33 @@ import RelayCore
 @testable import Relay
 
 @MainActor final class RelayDashboardStoreTests: XCTestCase {
+    func testStatusDoesNotFlickerThroughTransportMessages() throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let suite = "RelayDashboardTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let transport = RelayTransport(pairingSecretProvider: { nil })
+        let store = RelayDashboardStore(transport: transport, defaults: defaults)
+        transport.onConnectionPhase?(.connecting)
+        let connectingDetail = store.statusDetail
+        transport.onConnectionStatus?("TCP ready")
+        transport.onConnectionPhase?(.validating)
+        transport.onConnectionStatus?("Checking protocol compatibility")
+        XCTAssertEqual(store.statusDetail, connectingDetail)
+        XCTAssertFalse(store.connected)
+        transport.onConnectionPhase?(.connected)
+        let readyDetail = store.statusDetail
+        transport.onConnectionStatus?("Connected to RelayMac")
+        XCTAssertEqual(store.statusDetail, readyDetail)
+        XCTAssertTrue(store.connected)
+        transport.onConnectionPhase?(.disconnected)
+        let disconnectedDetail = store.statusDetail
+        transport.onListeningState?(RelayListeningState(), nil)
+        transport.onConnectionStatus?("Disconnected")
+        XCTAssertEqual(store.statusDetail, disconnectedDetail)
+        XCTAssertFalse(store.connected)
+    }
     func testConnectionDoesNotStartSharingAndLossClearsSharing() throws {
         let original = RelayActivityActions.apply
         defer { RelayActivityActions.apply = original }

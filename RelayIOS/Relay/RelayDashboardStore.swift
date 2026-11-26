@@ -34,6 +34,7 @@ import RelaySecurity
     @Published private(set) var developerBusy = false
     @Published private(set) var canResume = false
     @Published private(set) var connectionError: String?
+    @Published private(set) var listeningDetail: String?
     @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private let transport: RelayTransport
     private let browser = RelayPeerBrowser()
@@ -57,6 +58,21 @@ import RelaySecurity
     var canRunDeveloper: Bool { connected && formats != nil && !developerBusy }
     var eligibleCount: Int { devices.filter { eligible($0) }.count }
     var preferredID: String? { history.preferredID }
+    /// Dashboard copy follows semantic state, not every browser/transport log.
+    /// Keep raw `message` available in diagnostics and pairing recovery.
+    var statusDetail: String {
+        if busy { return "Establishing a secure connection…" }
+        if connected {
+            if let listeningDetail { return listeningDetail }
+            switch sharing {
+            case .idle: return "Ready. Choose Share Mac Audio on your Mac."
+            case .sharing: return "Use your iPhone volume buttons. Your Mac is muted while sharing."
+            case .paused: return "Resume returns to live audio. Your Mac stays muted."
+            }
+        }
+        if connection == .unavailable { return "Discovery is unavailable. Check Wi-Fi and Local Network access in Settings." }
+        return "Choose a nearby Mac, or tap + to pair one."
+    }
     var title: String {
         if busy { return "Connecting to \(selected?.name ?? "Mac")" }
         if connected {
@@ -101,12 +117,16 @@ import RelaySecurity
         transport.onPeerAudioFormats = { [weak self] in self?.formats = $0 }
         transport.onMacAudioStreamState = { [weak self] active, _ in
             guard let self else { return }
-            if !active { self.sharing = .idle }
+            if !active { self.sharing = .idle; self.listeningDetail = nil }
         }
         transport.onListeningState = { [weak self] state, error in
             guard let self else { return }
             self.sharing = self.connected ? (state.phase == .playing ? .sharing : state.phase == .paused ? .paused : .idle) : .idle
             self.canResume = state.canResume
+            self.listeningDetail = self.connected ? error : nil
+            if self.connected && state.reason == .interruption && error == nil {
+                self.listeningDetail = "Paused for a call or other audio. Resume when ready."
+            }
             if let error { self.message = error }
             else if let reason = state.reason {
                 self.message = reason == .interruption ? "Paused for a call or other audio. Resume when ready." : "Resume returns to live audio. Your Mac stays muted."
@@ -185,7 +205,7 @@ import RelaySecurity
         switch phase {
         case .connecting, .validating: connection = .connecting
         case .connected:
-            connection = .connected; sharing = .idle
+            connection = .connected; sharing = .idle; listeningDetail = nil
             if var device = selected, transport.authenticatedDeviceID == device.id {
                 device.trusted = true; selected = device
                 if let index = devices.firstIndex(where: { $0.id == device.id }) { devices[index] = device }
@@ -199,7 +219,7 @@ import RelaySecurity
         case .disconnected:
             let failed = busy && !manualDisconnect
             if !manualDisconnect { failedAttempt() }
-            connection = failed ? .error : .disconnected; sharing = .idle; sourceStatus = nil
+            connection = failed ? .error : .disconnected; sharing = .idle; sourceStatus = nil; listeningDetail = nil
             if failed { connectionError = message; pairingMessage = message }
             stopDeveloper(); pendingPair = nil; pairingTimeout?.cancel()
             if foreground { browser.startBrowsing() }

@@ -8,6 +8,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var statusControlHeight = 76.0
     @State private var panel: String?
     @State private var importing = false
     @State private var forgetting: RelayDashboardStore.Device?
@@ -19,18 +20,24 @@ struct ContentView: View {
                     Image(systemName: store.sharing == .sharing ? "hifispeaker.fill" : store.sharing == .paused ? "pause.circle" : "laptopcomputer.and.iphone")
                         .font(.system(size: typeSize.isAccessibilitySize ? 28 : 44)).foregroundStyle(.tint).accessibilityHidden(true)
                     Text(store.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Text(store.message).font(.subheadline).foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                    Text(store.statusDetail).font(.subheadline).foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
                     if let error = store.connectionError { Text(error).font(.caption).foregroundStyle(.red) }
                     if store.sharing != .idle, let status = store.sourceStatus { Text(status).font(.caption).foregroundStyle(.secondary) }
+                    VStack(spacing: 8) {
                     if store.busy { ProgressView("Connecting securely…"); Button("Cancel", action: store.disconnect) }
                     else if store.connected && store.sharing != .idle {
                         Button(store.sharing == .sharing ? "Pause listening" : "Resume listening", systemImage: store.sharing == .sharing ? "pause.fill" : "play.fill", action: store.pauseResume)
                             .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("relay.listening.pauseResume")
                             .disabled(store.sharing == .paused && !store.canResume)
                     } else if store.connection == .discovering { ProgressView("Looking for nearby Macs…").font(.caption) }
+                    }.frame(minHeight: statusControlHeight)
                     if store.lowPower { Text("Low Power Mode is on").font(.caption).foregroundStyle(.secondary) }
                     if store.connected && store.selected == nil { Button("Disconnect", action: store.disconnect) }
                 }.multilineTextAlignment(.center).padding(24)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.title)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.statusDetail)
                 Text("Devices").font(.title3.bold()).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
                 VStack(spacing: 20) {
                     if let selected = store.selected, store.connected || store.busy { deviceGroup(store.connected ? "Connected" : "Connecting") { row(selected, active: true) } }
@@ -67,7 +74,6 @@ struct ContentView: View {
                     .modifier(RelayGlassControl(reduceTransparency: reduceTransparency)).accessibilityLabel("Add Mac by scanning QR code")
                     .disabled(store.connected || store.busy).padding(.trailing, 24).padding(.bottom, 8)
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.9), value: store.sharing)
             .sheet(isPresented: $store.showQuickConnect, onDismiss: store.dismissSuggestions) { quickConnect }
             .fullScreenCover(isPresented: $store.showScanner) { RelayScannerScreen(store: store) }
             .sheet(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) { secondary }
