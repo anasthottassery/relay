@@ -403,7 +403,7 @@ final class RelayTransport {
             let parameters = try RelayTLSParameters.make(preSharedKey: pairingSecret)
             let listener = try NWListener(using: parameters, on: serverPort)
             listener.service = NWListener.Service(
-                name: RelayPeerBookmark.serviceName(from: Host.current().localizedName ?? "RelayMac"),
+                name: "Relay-" + RelayDeviceIdentity.hostID().uuidString,
                 type: "_relay-audio._tcp"
             )
 
@@ -750,6 +750,7 @@ final class RelayTransport {
                 kind: .helloAck,
                 requestID: message.requestID,
                 deviceName: "RelayMac",
+                deviceID: RelayDeviceIdentity.hostID(),
                 supportedAudioFormats: RelayAudioFormat.standardCapabilities
             )
             sendControlMessage(acknowledgement, over: connection)

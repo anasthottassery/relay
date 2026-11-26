@@ -107,6 +107,7 @@ public enum RelayPairingSecretStore {
     }
 
     public static func parsePairingInput(_ value: String) -> Data? {
+        if let identity = RelayPairingIdentity.parse(value) { return identity.secret }
         guard value.utf8.count <= 256 else { return nil }
         let input = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if input.hasPrefix("relay-pair:") {

@@ -71,6 +71,32 @@ import RelaySecurity
         XCTFail("Timed out waiting for transport state")
         throw NSError(domain: "RelayConnectionTests", code: 1)
     }
+
+    func testIdentityBoundConnectionRejectsWrongMacAndAcceptsMatchingMac() async throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let id = UUID()
+        let secret = Data(repeating: 0x69, count: 32)
+        try RelayDeviceIdentity.save(secret, for: id)
+        defer { try? RelayDeviceIdentity.forget(id) }
+        let server = try ConnectionTestServer(secret: secret)
+        server.replyToHello = true
+        server.deviceID = UUID()
+        defer { server.stop() }
+        try await eventually { server.port != nil }
+        let transport = RelayTransport(pairingSecretProvider: { XCTFail("Identity path must not use legacy secret"); return nil })
+        defer { transport.disconnect() }
+        var status = ""
+        transport.onConnectionStatus = { status = $0 }
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: try XCTUnwrap(server.port))
+        transport.connect(to: endpoint, deviceID: id)
+        try await eventually { status.contains("identity did not match") }
+        XCTAssertEqual(transport.connectionPhase, .disconnected)
+        server.deviceID = id
+        transport.connect(to: endpoint, deviceID: id)
+        try await eventually { transport.connectionPhase == .connected }
+        XCTAssertEqual(transport.authenticatedDeviceID, id)
+    }
 }
 
 @MainActor private final class ConnectionTestServer {
@@ -79,6 +105,7 @@ import RelaySecurity
     private(set) var port: NWEndpoint.Port?
     var replyToHello = false
     var version = RelayControlMessage.currentProtocolVersion
+    var deviceID: UUID?
     init(secret: Data) throws {
         listener = try NWListener(using: RelayTLSParameters.make(preSharedKey: secret))
         listener.stateUpdateHandler = { [weak self] state in
@@ -92,7 +119,7 @@ import RelaySecurity
                 let peer = ConnectionTestPeer(connection: connection) { [weak self] hello in
                     guard let self, self.replyToHello else { return nil }
                     return RelayControlMessage(kind: .helloAck, protocolVersion: self.version,
-                        requestID: hello.requestID, deviceName: "Test Mac",
+                        requestID: hello.requestID, deviceName: "Test Mac", deviceID: self.deviceID,
                         supportedAudioFormats: RelayAudioFormat.standardCapabilities)
                 }
                 self.peers.append(peer)

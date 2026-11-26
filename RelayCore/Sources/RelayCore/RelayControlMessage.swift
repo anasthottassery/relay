@@ -24,6 +24,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     public let protocolVersion: UInt16
     public let requestID: UUID
     public let deviceName: String?
+    public let deviceID: UUID?
     public let supportedAudioFormats: [RelayAudioFormat]?
     public let audioFormat: RelayAudioFormat?
     public let rejectionReason: String?
@@ -37,6 +38,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         protocolVersion: UInt16 = RelayControlMessage.currentProtocolVersion,
         requestID: UUID = UUID(),
         deviceName: String? = nil,
+        deviceID: UUID? = nil,
         supportedAudioFormats: [RelayAudioFormat]? = nil,
         audioFormat: RelayAudioFormat? = nil,
         rejectionReason: String? = nil,
@@ -48,6 +50,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         self.protocolVersion = protocolVersion
         self.requestID = requestID
         self.deviceName = deviceName
+        self.deviceID = deviceID
         self.supportedAudioFormats = supportedAudioFormats
         self.audioFormat = audioFormat
         self.rejectionReason = rejectionReason

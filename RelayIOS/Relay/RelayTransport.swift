@@ -17,6 +17,8 @@ final class RelayTransport {
 
     private var connection: NWConnection?
     private let pairingSecretProvider: () throws -> Data?
+    private var expectedDeviceID: UUID?
+    private(set) var authenticatedDeviceID: UUID?
     private var streamDecoder = RelayStreamDecoder()
     private var nextControlSequence: UInt32 = 0
     private var pendingHelloRequestID: UUID?
@@ -195,13 +197,15 @@ final class RelayTransport {
         connect(to: .hostPort(host: NWEndpoint.Host(host), port: port))
     }
 
-    func connect(to endpoint: NWEndpoint) {
+    func connect(to endpoint: NWEndpoint, deviceID: UUID? = nil) {
         guard connectionPhase.canConnect else { return }
+        expectedDeviceID = deviceID
+        authenticatedDeviceID = nil
         onConnectionStatus?("Connecting to RelayMac…")
 
         let pairingSecret: Data
         do {
-            guard let savedSecret = try pairingSecretProvider() else {
+            guard let savedSecret = try deviceID.map({ try RelayDeviceIdentity.secret(for: $0) }) ?? pairingSecretProvider() else {
                 onConnectionStatus?("Pair with RelayMac before connecting")
                 return
             }
@@ -568,6 +572,11 @@ final class RelayTransport {
                 print("Ignoring unmatched Hello Relay acknowledgement")
                 return
             }
+            if let expectedDeviceID, message.deviceID != expectedDeviceID {
+                if let connection { handleDisconnect(connection, status: "Mac identity did not match. Scan the code on your Mac again.") }
+                return
+            }
+            authenticatedDeviceID = message.deviceID
             pendingHelloRequestID = nil
             activeSessionID = message.requestID
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)

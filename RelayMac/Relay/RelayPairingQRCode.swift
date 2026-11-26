@@ -20,7 +20,8 @@ struct RelayPairingQRCode: View {
 
     static func makeImage(code: String) -> NSImage? {
         guard let secret = RelayPairingSecretStore.parsePairingCode(code),
-              let payload = RelayPairingSecretStore.qrPayload(for: secret) else { return nil }
+              let payload = RelayPairingIdentity(id: RelayDeviceIdentity.hostID(),
+                name: String((Host.current().localizedName ?? "Relay Mac").prefix(50)), secret: secret).payload else { return nil }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(payload.utf8)
         filter.correctionLevel = "M"
