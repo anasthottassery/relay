@@ -54,3 +54,6 @@ Settings, Diagnostics, Quit Relay and Close Window controls. The screenshot
 service returned ScreenCaptureKit error -3812, so menu-bar appearance and Dock
 visibility were not visually verified. Closing/reopening is covered by the
 app-hosted test above; no automated visual pass is claimed.
+
+The user-supplied logo replacement, conversion and validation are documented in
+[Control logo assets](control-logo-assets.md).

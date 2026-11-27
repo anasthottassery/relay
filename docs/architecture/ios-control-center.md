@@ -58,3 +58,6 @@ labels. No on-device success is claimed from simulator tests alone.
 References: [Apple control templates](https://developer.apple.com/documentation/swiftui/controlwidget),
 [Apple control guidance](https://developer.apple.com/design/human-interface-guidelines/controls),
 [creating controls](https://developer.apple.com/documentation/widgetkit/creating-controls-to-perform-actions-across-the-system).
+
+The user-supplied logo replacement, conversion and validation are documented in
+[Control logo assets](control-logo-assets.md).

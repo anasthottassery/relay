@@ -14,8 +14,7 @@ struct RelayMenuBar: View {
             }
             Button(action: model.toggleSharing) {
                 VStack(spacing: 10) {
-                    Image("RelayLogo").resizable().scaledToFit().frame(width: 60, height: 60)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    Image("RelayLogo").renderingMode(.template).resizable().scaledToFit().frame(width: 60, height: 60)
                         .opacity(model.sharing ? 1 : 0.55)
                         .scaleEffect(model.sharing ? 1.06 : 1)
                     Text(model.starting ? "Cancel Starting" : model.sharing ? "Stop Sharing" : "Share Mac Audio")

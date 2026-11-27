@@ -11,10 +11,14 @@ import Combine
     private var sharingObservation: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: 32)
         statusItem = item
         let image = NSImage(named: "RelayLogo")?.copy() as? NSImage
-        image?.size = NSSize(width: 18, height: 18)
+        // Preserve the supplied wide mark instead of stretching it into a square.
+        if let image, image.size.width > 0 {
+            image.size = NSSize(width: 24, height: 24 * image.size.height / image.size.width)
+            image.isTemplate = true
+        }
         item.button?.image = image ?? NSImage(systemSymbolName: "link", accessibilityDescription: "Relay")
         item.button?.target = self
         item.button?.action = #selector(togglePopover)

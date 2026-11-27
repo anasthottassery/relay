@@ -12,7 +12,11 @@ import AppKit
         let owner = try XCTUnwrap(window.delegate as? RelayAppDelegate)
         let transport = owner.model.transport
         let item = try XCTUnwrap(owner.statusItem)
-        XCTAssertNotNil(item.button?.image)
+        let logo = try XCTUnwrap(item.button?.image)
+        XCTAssertTrue(logo.isTemplate)
+        XCTAssertEqual(logo.size.width, 24)
+        XCTAssertGreaterThan(logo.size.width / logo.size.height, 1.6)
+        XCTAssertLessThan(logo.size.width / logo.size.height, 1.8)
         XCTAssertTrue(window.isVisible)
         XCTAssertEqual(NSApp.activationPolicy(), .regular)
         window.performClose(nil)
