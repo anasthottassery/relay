@@ -4,7 +4,10 @@ import SwiftUI
 import WidgetKit
 
 @main struct RelayLiveActivityBundle: WidgetBundle {
-    var body: some Widget { RelayListeningActivity() }
+    var body: some Widget {
+        RelayListeningActivity()
+        RelayListeningControl()
+    }
 }
 
 struct RelayListeningActivity: Widget {
