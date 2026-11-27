@@ -4,9 +4,11 @@ import WidgetKit
 struct RelayListeningControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: RelayControlSnapshot.kind, provider: Provider()) { state in
-            ControlWidgetToggle("Relay", isOn: state.isOn && state.isFresh(),
-                                action: RelayControlIntent(streamID: state.streamID ?? "")) { isOn in
-                Label(isOn ? "Listening" : state.streamID == nil ? "Not connected" : "Paused", image: "RelayMark")
+            ControlWidgetToggle(isOn: state.isOn && state.isFresh(),
+                                action: RelayControlIntent(streamID: state.streamID ?? "")) {
+                Label { Text("Relay") } icon: { Image("RelayMark", bundle: .main) }
+            } valueLabel: { isOn in
+                Text(isOn ? "Listening" : state.streamID == nil ? "Not connected" : "Paused")
                     .controlWidgetActionHint(isOn ? "Pause listening" : "Resume connected stream")
             }
         }

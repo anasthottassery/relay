@@ -31,15 +31,22 @@ The control uses a custom symbol based on Relay's interlocking logo. Apple contr
 the toggle's tint and transition; arbitrary app-style animation is not assumed in
 Control Center. Mac controls reuse the original app-logo image and animate locally.
 
+After a missing-logo report, the symbol moved to the shared resource folder so both
+app and widget extension contain it. Small/medium/large variants are provided. The
+primary ControlWidgetToggle label now supplies an explicit Image; its secondary
+value label supplies status text only. A test loads the compiled asset as a UIKit
+symbol at all three sizes. A device visual check remains necessary; asset loading
+does not alone prove Control Center rendered it. If iOS retains the old tile
+presentation after updating, remove and re-add Relay listening once.
+
 ## Validation
 
-The iOS suite passed 15 tests, including explicit SetValue dispatch, error
+The iOS suite passed 16 tests, including compiled logo loading at three sizes, explicit SetValue dispatch, error
 propagation, snapshot round trips, expiry and future timestamps. Device signing
-and compilation succeeded. Installation and real Control Center rendering/actions
-require the paired iPhone to be reachable.
-The installation attempt returned CoreDevice error 4016; device discovery then
-reported the paired iPhone unavailable. The signed build is retained at
-`/private/tmp/relay-controls-20261127/Relay.app` for installation when it reconnects.
+and compilation succeeded. After reconnecting the unlocked iPhone over USB, the
+updated build installed and launched successfully. Real Control Center logo
+rendering and pause/resume actions still require an on-device check; installation
+success is not visual acceptance.
 
 On-device checklist: add the control, start a real stream, pause/resume repeatedly,
 then lock the phone and repeat. End sharing and try a stale tile; it must not start

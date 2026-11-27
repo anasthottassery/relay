@@ -1,9 +1,18 @@
 import Foundation
 import RelayCore
 import Testing
+import UIKit
 @testable import Relay
 
 @MainActor @Suite(.serialized) struct RelayLiveActivityTests {
+    @Test func controlLogoLoadsAsASymbolAtControlSizes() throws {
+        for scale in [UIImage.SymbolScale.small, .medium, .large] {
+            let image = try #require(UIImage(named: "RelayMark", in: .main,
+                with: UIImage.SymbolConfiguration(pointSize: 24, weight: .regular, scale: scale)))
+            #expect(image.isSymbolImage)
+            #expect(image.size.width > 0 && image.size.height > 0)
+        }
+    }
     @Test func controlCenterUsesExplicitStateAndRejectsUnavailableStream() async throws {
         let original = RelayActivityActions.apply
         defer { RelayActivityActions.apply = original }
