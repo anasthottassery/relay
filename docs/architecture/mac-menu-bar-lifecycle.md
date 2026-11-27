@@ -2,43 +2,55 @@
 
 2026-11-27 — `scratch/relay-v1-roadmap`.
 
-This supersedes the phone-like Mac dashboard navigation. Relay is a menu-bar
-utility: `MenuBarExtra` is the primary surface, the detail window is optional and
-suppressed at launch, and `LSUIElement` keeps Relay out of the Dock/app switcher.
-There is no automatic launch-at-login change.
+Corrected after device feedback: Relay launches with its main window and Dock
+icon visible. Close Window (or the red window button) hides the window and switches
+to accessory activation policy, leaving the status-bar control and session alive.
+Open Relay from that control restores regular activation policy, the same window
+and its Dock icon. Quit stops sharing and exits. `LSUIElement` and suppressed
+window launch were removed. There is no automatic launch-at-login change.
 
 ## Ownership
 
-`RelayApp` owns one `RelayMacModel` via StateObject. The model owns the transport,
-listening server and published capture/connection state. Both the menu-bar popover
-and detail window observe that same instance. Neither closing a popover nor closing
-the detail window releases the session. The app delegate returns false from
-`applicationShouldTerminateAfterLastWindowClosed`. Startup is idempotent even if
-both surfaces appear. This is a lifetime change, not an audio transport rewrite.
+`RelayAppDelegate` owns one `RelayMacModel`, one retained NSWindow and one explicit
+NSStatusItem. It creates the item and starts the model from application launch,
+independently of SwiftUI menu-label rendering. The model owns the transport,
+server and capture/connection state. Window and popover observe the same model.
+Neither closing releases the session. The delegate returns false from
+`applicationShouldTerminateAfterLastWindowClosed`. Reopening restores the retained
+window rather than creating another server. Quit and application termination
+stop the existing outgoing stream and disconnect.
 
 The menu control uses the existing logo asset. Off/on changes fade the menu icon;
 the popover control also scales subtly. Reduce Motion disables custom animation.
 Sharing can only start after a compatible iPhone connection. Disconnect remains
 available; Quit explicitly stops sharing, disconnects and terminates the app.
 
-The detail window uses named native toolbar buttons for pairing/settings and
-Debug diagnostics. There is no three-dot menu or floating +. QR pairing has an
+The detail window uses always-visible named buttons for pairing/settings and
+Debug diagnostics, plus explicit Close Window and Quit buttons. It no longer uses
+a toolbar that can collapse into macOS's overflow menu at narrow widths. There is
+no three-dot menu or floating +. QR pairing has an
 explicit keyboard/manual-entry button leading to a separate page with Copy and
 Back to QR; it is no longer a disclosure dropdown. Reset still requires confirmation.
 
 ## Platform references
 
-- [Apple: MenuBarExtra](https://developer.apple.com/documentation/swiftui/menubarextra)
+- [Apple: activation policy](https://developer.apple.com/documentation/appkit/nsapplication/setactivationpolicy(_:))
 - [Apple: last-window termination policy](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminateafterlastwindowclosed(_:))
 
 ## Acceptance checks
 
-The build and all 16 Mac tests passed (17 parameterized runs). Device/window behavior must also be checked:
+All 17 Mac tests passed (18 parameterized runs), including an app-hosted test which checks initial
+window visibility and regular activation, closes it, checks accessory activation,
+then reopens it. The test confirms the same status item, loaded icon and transport
+survive closing. Device/audio behavior must also be checked:
 start sharing, close the detail window, confirm uninterrupted iPhone playback,
 then stop from the menu-bar control and verify Mac sound returns. Open pairing
-and settings repeatedly without creating another server. Confirm no Dock icon,
+and settings repeatedly without creating another server. Confirm Dock visibility follows the window,
 working Quit, disabled start without a connected phone, accessible on/off labels,
 and reduced motion. System-owned control positioning and permission dialogs still
 need inspection on the real Mac; no visual acceptance is inferred from compilation.
-The final computer-use inspection could not capture the menu bar because its
-ScreenCaptureKit service returned -3811. No automated visual pass is claimed.
+The final accessibility inspection found the main window and named Pair iPhone,
+Settings, Diagnostics, Quit Relay and Close Window controls. The screenshot
+service returned ScreenCaptureKit error -3812, so menu-bar appearance and Dock
+visibility were not visually verified. Closing/reopening is covered by the
+app-hosted test above; no automated visual pass is claimed.

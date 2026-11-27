@@ -4,6 +4,7 @@ import RelayCore
 
 struct ContentView: View {
     @ObservedObject var model: RelayMacModel
+    var closeWindow: () -> Void = {}
     @State private var panel: Panel?
     @State private var confirmResetPairing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,6 +27,15 @@ struct ContentView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
+                HStack {
+                    Button("Pair iPhone", systemImage: "qrcode") { panel = .pairing }
+                    Button("Settings", systemImage: "gearshape") { panel = .settings }
+                    #if DEBUG
+                    Button("Diagnostics", systemImage: "chart.bar") { panel = .diagnostics }
+                    #endif
+                    Spacer(minLength: 0)
+                }
+
                 VStack(spacing: 12) {
                     Image(systemName: model.sharing ? "hifispeaker.fill" : "laptopcomputer.and.iphone")
                         .font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
@@ -83,14 +93,12 @@ struct ContentView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 420, minHeight: 420)
-        .toolbar {
-            ToolbarItemGroup {
-                Button("Pair iPhone", systemImage: "qrcode") { panel = .pairing }
-                Button("Settings", systemImage: "gearshape") { panel = .settings }
-                #if DEBUG
-                Button("Diagnostics", systemImage: "chart.bar") { panel = .diagnostics }
-                #endif
-            }
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Button("Quit Relay", action: model.quit)
+                Spacer()
+                Button("Close Window", action: closeWindow).keyboardShortcut("w")
+            }.padding(16).background(Color(nsColor: .windowBackgroundColor))
         }
         .sheet(item: $panel) { panel in
             VStack(spacing: 0) {

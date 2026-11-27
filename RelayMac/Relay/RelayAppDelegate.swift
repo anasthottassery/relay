@@ -1,0 +1,77 @@
+import AppKit
+import SwiftUI
+import Combine
+
+/// Owns the session and status item independently of window visibility.
+@MainActor final class RelayAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let model = RelayMacModel()
+    private var mainWindow: NSWindow?
+    private(set) var statusItem: NSStatusItem?
+    private let popover = NSPopover()
+    private var sharingObservation: AnyCancellable?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = item
+        let image = NSImage(named: "RelayLogo")?.copy() as? NSImage
+        image?.size = NSSize(width: 18, height: 18)
+        item.button?.image = image ?? NSImage(systemSymbolName: "link", accessibilityDescription: "Relay")
+        item.button?.target = self
+        item.button?.action = #selector(togglePopover)
+        item.button?.toolTip = "Relay — Open controls"
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: RelayMenuBar(model: model) { [weak self] panel in
+            self?.showWindow(panel: panel)
+        })
+        sharingObservation = model.$sharing.sink { [weak self] active in
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
+                self?.statusItem?.button?.animator().alphaValue = active ? 1 : 0.65
+            }
+            self?.statusItem?.button?.toolTip = active ? "Relay — Sharing on" : "Relay — Sharing off"
+        }
+        model.start()
+        showWindow()
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem?.button else { return }
+        if popover.isShown { popover.performClose(nil) }
+        else { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
+    }
+
+    func showWindow(panel: String? = nil) {
+        popover.performClose(nil)
+        NSApp.setActivationPolicy(.regular)
+        if mainWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "Relay"
+            window.identifier = NSUserInterfaceItemIdentifier("relay.main")
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.contentView = NSHostingView(rootView: ContentView(model: model) { [weak self] in
+                self?.mainWindow?.performClose(nil)
+            })
+            window.center()
+            mainWindow = window
+        }
+        model.requestedPanel = panel
+        mainWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        NSApp.setActivationPolicy(.accessory)
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow(); return true
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.transport.stopMacTestFixture()
+        model.transport.disconnectPeer()
+    }
+}

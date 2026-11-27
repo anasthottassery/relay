@@ -1,20 +1,9 @@
 import SwiftUI
 import AppKit
 
-struct RelayMenuBarIcon: View {
-    @ObservedObject var model: RelayMacModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        Image("RelayLogo").resizable().scaledToFit().frame(width: 20, height: 20)
-            .opacity(model.sharing ? 1 : 0.55)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.sharing)
-            .accessibilityLabel(model.sharing ? "Relay sharing on" : "Relay sharing off")
-    }
-}
-
 struct RelayMenuBar: View {
     @ObservedObject var model: RelayMacModel
-    @Environment(\.openWindow) private var openWindow
+    var openDetails: (String?) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -47,12 +36,6 @@ struct RelayMenuBar: View {
         }.padding(18).frame(width: 280)
     }
     private func show(_ panel: String?) {
-        model.requestedPanel = panel
-        openWindow(id: "relay")
-        NSApp.activate(ignoringOtherApps: true)
+        openDetails(panel)
     }
-}
-
-final class RelayAppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
