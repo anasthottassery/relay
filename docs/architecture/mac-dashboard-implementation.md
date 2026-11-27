@@ -2,6 +2,10 @@
 
 Date: 2026-11-27. Branch: `scratch/relay-v1-roadmap`.
 
+The navigation/lifetime decisions below were superseded by the
+[menu-bar lifecycle revision](mac-menu-bar-lifecycle.md): no phone-style three-dot
+menu, no floating +, no manual-code dropdown, and no required main window.
+
 ## Presentation decisions
 
 The Mac now follows the iPhone dashboard's visual structure: centered status,
