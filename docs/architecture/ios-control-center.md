@@ -61,3 +61,29 @@ References: [Apple control templates](https://developer.apple.com/documentation/
 
 The user-supplied logo replacement, conversion and validation are documented in
 [Control logo assets](control-logo-assets.md).
+
+## Device-list access (2026-11-28)
+
+Control Center's normal tap on Relay listening continues to pause/resume the
+current stream. Public ControlWidget APIs offer button/toggle templates and
+configuration; a configurable control's long press in edit mode is system-owned.
+They do not expose an arbitrary long-press sheet for a live nearby-device list.
+We therefore do not present a fake AirPlay-style device picker or intercept the
+system gesture.
+
+A separate **Relay devices** control uses an `OpenIntent` in both app and extension
+targets. It opens Relay and requests navigation to the actual dashboard device
+list. Navigation is a one-shot in-memory request; no credentials or discovery
+results are written into the extension. Existing foreground browsing, ranking,
+trust, QR pairing and connect actions remain authoritative. Opening devices does
+not automatically connect, start capture or resume audio. It dismisses dashboard
+overlays and reveals the list, including on a cold launch.
+
+The iOS suite passed 19 tests on 2026-11-28, including the new navigation-intent
+check and receiver-command tests. The signed device build succeeded. Actual Control Center launching/scroll position
+still needs an iPhone check: add Relay devices, use it with the app closed and
+already open, then choose a real nearby Mac. Inspect both control sizes and the
+logo, and pause/resume a real connected stream with Relay listening.
+
+Apple references: [control configuration and long press](https://developer.apple.com/documentation/widgetkit/adding-refinements-and-configuration-to-controls),
+[opening the app from a control](https://developer.apple.com/documentation/widgetkit/creating-controls-to-perform-actions-across-the-system).

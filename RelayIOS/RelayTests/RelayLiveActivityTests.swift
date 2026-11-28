@@ -39,6 +39,17 @@ import UIKit
         #expect(acknowledged)
     }
 
+    @Test func devicesControlRequestsNavigationWithoutPlayback() async throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original; RelayControlNavigation.shared.devicesRequest = nil }
+        var playbackCalls = 0
+        RelayActivityActions.apply = { _, _ in playbackCalls += 1 }
+        RelayControlNavigation.shared.devicesRequest = nil
+        _ = try await RelayDevicesIntent().perform()
+        #expect(RelayControlNavigation.shared.devicesRequest != nil)
+        #expect(playbackCalls == 0)
+    }
+
     @Test func controlLogoLoadsAsASymbolAtControlSizes() throws {
         for scale in [UIImage.SymbolScale.small, .medium, .large] {
             let image = try #require(UIImage(named: "RelayMark", in: .main,

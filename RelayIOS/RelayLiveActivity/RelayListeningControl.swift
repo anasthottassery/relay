@@ -20,3 +20,17 @@ struct RelayListeningControl: ControlWidget {
         func currentValue() async throws -> RelayControlSnapshot { .read() }
     }
 }
+
+/// Public WidgetKit controls cannot supply a custom long-press device browser.
+/// This companion control opens the app's actual foreground discovery list.
+struct RelayDevicesControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "RelayDevicesControl") {
+            ControlWidgetButton(action: RelayDevicesIntent()) {
+                Label("Relay devices", systemImage: "laptopcomputer.and.iphone")
+            }
+        }
+        .displayName("Relay devices")
+        .description("Open Relay to choose a nearby Mac or pair a new one.")
+    }
+}

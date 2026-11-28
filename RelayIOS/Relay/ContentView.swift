@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import RelayCore
 
 struct ContentView: View {
+    @ObservedObject private var controlNavigation = RelayControlNavigation.shared
     @StateObject private var store = RelayDashboardStore()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,6 +14,7 @@ struct ContentView: View {
     @State private var forgetting: RelayDashboardStore.Device?
     var body: some View {
         NavigationStack {
+          ScrollViewReader { scroll in
             ScrollView {
               VStack(spacing: 20) {
                 VStack(spacing: 12) {
@@ -59,7 +61,7 @@ struct ContentView: View {
                     if store.devices.contains(where: { !store.available($0) && !isActive($0) }) {
                         deviceGroup("Unavailable") { ForEach(store.devices.filter { !store.available($0) && !isActive($0) }) { row($0) } }
                     }
-                }
+                }.id("relay.devices")
               }.padding(.horizontal, 24).padding(.bottom, 16)
             }.background(Color(uiColor: .systemGroupedBackground))
             .refreshable { store.refresh() }
@@ -89,6 +91,15 @@ struct ContentView: View {
             .onAppear { store.setForeground(scenePhase == .active) }
             .onChange(of: scenePhase) { _, phase in if phase == .active || phase == .background { store.setForeground(phase == .active) } }
             .onOpenURL { _ in store.setForeground(scenePhase == .active) }
+            .onReceive(controlNavigation.$devicesRequest) { request in
+                guard request != nil else { return }
+                panel = nil
+                if store.showScanner { store.cancelScanner() }
+                store.dismissSuggestions()
+                scroll.scrollTo("relay.devices", anchor: .top)
+                controlNavigation.devicesRequest = nil
+            }
+          }
         }
     }
     private var availableDevices: [RelayDashboardStore.Device] {
