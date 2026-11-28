@@ -27,15 +27,6 @@ struct ContentView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
-                HStack {
-                    Button("Pair iPhone", systemImage: "qrcode") { panel = .pairing }
-                    Button("Settings", systemImage: "gearshape") { panel = .settings }
-                    #if DEBUG
-                    Button("Diagnostics", systemImage: "chart.bar") { panel = .diagnostics }
-                    #endif
-                    Spacer(minLength: 0)
-                }
-
                 VStack(spacing: 12) {
                     Image(systemName: model.sharing ? "hifispeaker.fill" : "laptopcomputer.and.iphone")
                         .font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
@@ -82,7 +73,7 @@ struct ContentView: View {
                     } else {
                         card {
                             Label("Connect from your iPhone", systemImage: "iphone").font(.headline)
-                            Text("Choose this Mac in Relay on your iPhone. For a new pairing, choose Pair iPhone to show the QR code.")
+                            Text("Choose this Mac in Relay on your iPhone. For a new pairing, choose Relay → Pair iPhone in the menu bar.")
                                 .foregroundStyle(.secondary)
                             Button("Retry Nearby Discovery") { model.transport.retryServer() }
                             Text(model.serverStatus).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)

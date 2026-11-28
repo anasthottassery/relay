@@ -68,6 +68,9 @@ import Combine
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
             window.title = "Relay"
+            window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
+            window.standardWindowButton(.zoomButton)?.isHidden = true
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.identifier = NSUserInterfaceItemIdentifier("relay.main")
             window.isReleasedWhenClosed = false
             window.delegate = self

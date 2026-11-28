@@ -25,9 +25,12 @@ the popover control also scales subtly. Reduce Motion disables custom animation.
 Sharing can only start after a compatible iPhone connection. Disconnect remains
 available; Quit explicitly stops sharing, disconnects and terminates the app.
 
-The detail window uses always-visible named buttons for pairing/settings and
-Debug diagnostics, plus explicit Close Window and Quit buttons. It no longer uses
-a toolbar that can collapse into macOS's overflow menu at narrow widths. There is
+As of 2026-11-28, pairing, Settings (Cmd-,), and Debug-only Diagnostics live in
+the native Relay application menu on the left of the system menu bar. The detail
+window retains Close Window and Quit, and removes the three top content buttons.
+The window remains resizable/minimizable, but explicitly disables full-screen and
+full-screen tiling, hides/disables the green zoom button, and removes the default
+window-size command group. There is
 no three-dot menu or floating +. QR pairing has an
 explicit keyboard/manual-entry button leading to a separate page with Copy and
 Back to QR; it is no longer a disclosure dropdown. Reset still requires confirmation.
@@ -60,3 +63,17 @@ The user-supplied logo replacement, conversion and validation are documented in
 
 Normal/secondary click routing and receiver-confirmed pause/resume are specified
 in [Menu-bar playback actions](menu-bar-playback-actions.md).
+
+## System capture indicator
+
+Relay creates exactly one `NSStatusItem`, bearing the supplied logo. Its current
+system-audio source uses a private Core Audio process tap, not screen-video
+capture. macOS may also show its own purple capture/privacy indicator while audio
+is captured. That indicator is system-owned and is not replaced by Relay's logo.
+No unsupported indicator suppression or system privacy setting change is made.
+
+The 2026-11-28 Mac suite passed 19 tests (20 runs), including assertions for full-screen/tiling
+opt-out, disabled zoom, and retained close/reopen behavior. Physical menu placement
+and sharing gestures still require a check on the updated app.
+
+Reference: [Apple menu-bar privacy indicators](https://support.apple.com/en-gb/guide/mac-help/mchlp1446/26/mac/26).
