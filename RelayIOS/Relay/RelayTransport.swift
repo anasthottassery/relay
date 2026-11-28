@@ -551,7 +551,8 @@ final class RelayTransport {
 
         switch message.kind {
         case .listeningState:
-            break // Only the receiving iPhone can request Mac source controls.
+            RelayActivityActions.handleRemoteRequest(streamID: message.requestID, paused: message.playbackPaused, activeStreamID: activeMacAudioStreamRequestID,
+                acknowledge: { self.sendCurrentListeningState() })
         case .sourcePlaybackStatus:
             guard message.requestID == activeMacAudioStreamRequestID,
                   message.playbackPaused == (listeningState.phase == .paused) else { return }

@@ -21,24 +21,40 @@ import Combine
         }
         item.button?.image = image ?? NSImage(systemSymbolName: "link", accessibilityDescription: "Relay")
         item.button?.target = self
-        item.button?.action = #selector(togglePopover)
+        item.button?.action = #selector(statusItemClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.toolTip = "Relay — Open controls"
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: RelayMenuBar(model: model) { [weak self] panel in
             self?.showWindow(panel: panel)
         })
-        sharingObservation = model.$sharing.sink { [weak self] active in
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
-                self?.statusItem?.button?.animator().alphaValue = active ? 1 : 0.65
+        sharingObservation = Publishers.CombineLatest3(model.$sharing, model.$listeningPaused, model.$connected)
+            .sink { [weak self] sharing, paused, connected in
+                let playing = sharing && !paused
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
+                    self?.statusItem?.button?.animator().alphaValue = playing ? 1 : 0.65
+                }
+                let action = !connected ? "Connection controls" : !sharing ? "Start sharing" : paused ? "Resume listening" : "Pause listening"
+                self?.statusItem?.button?.toolTip = "Relay — \(action). Right-click for menu."
+                self?.statusItem?.button?.setAccessibilityLabel("Relay — \(action)")
             }
-            self?.statusItem?.button?.toolTip = active ? "Relay — Sharing on" : "Relay — Sharing off"
-        }
         model.start()
         showWindow()
     }
 
-    @objc private func togglePopover() {
+    @objc private func statusItemClicked() {
+        let event = NSApp.currentEvent
+        let secondary = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
+        switch RelayMenuBarAction.resolve(secondary: secondary, connected: model.connected) {
+        case .menu: togglePopover()
+        case .listening:
+            popover.performClose(nil)
+            model.toggleListening()
+        }
+    }
+
+    private func togglePopover() {
         guard let button = statusItem?.button else { return }
         if popover.isShown { popover.performClose(nil) }
         else { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
@@ -77,5 +93,13 @@ import Combine
     func applicationWillTerminate(_ notification: Notification) {
         model.transport.stopMacTestFixture()
         model.transport.disconnectPeer()
+    }
+}
+
+/// Click routing is independent of view visibility and never connects implicitly.
+enum RelayMenuBarAction: Equatable {
+    case menu, listening
+    static func resolve(secondary: Bool, connected: Bool) -> Self {
+        secondary || !connected ? .menu : .listening
     }
 }

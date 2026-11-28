@@ -57,3 +57,6 @@ app-hosted test above; no automated visual pass is claimed.
 
 The user-supplied logo replacement, conversion and validation are documented in
 [Control logo assets](control-logo-assets.md).
+
+Normal/secondary click routing and receiver-confirmed pause/resume are specified
+in [Menu-bar playback actions](menu-bar-playback-actions.md).

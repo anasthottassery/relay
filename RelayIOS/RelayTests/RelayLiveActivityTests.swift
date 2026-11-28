@@ -5,6 +5,40 @@ import UIKit
 @testable import Relay
 
 @MainActor @Suite(.serialized) struct RelayLiveActivityTests {
+    @Test func remotePauseUsesExactStreamAndAcknowledgesDuplicateRequests() {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let stream = UUID()
+        var values: [Bool] = []
+        var acknowledgements = 0
+        RelayActivityActions.apply = { id, paused in
+            #expect(id == stream.uuidString)
+            values.append(paused)
+        }
+        for paused in [true, true, false] {
+            RelayActivityActions.handleRemoteRequest(streamID: stream, paused: paused, activeStreamID: stream) {
+                acknowledgements += 1
+            }
+        }
+        #expect(values == [true, true, false])
+        #expect(acknowledgements == 3)
+        RelayActivityActions.handleRemoteRequest(streamID: UUID(), paused: false, activeStreamID: stream) { acknowledgements += 1 }
+        RelayActivityActions.handleRemoteRequest(streamID: stream, paused: nil, activeStreamID: stream) { acknowledgements += 1 }
+        RelayActivityActions.handleRemoteRequest(streamID: stream, paused: false, activeStreamID: nil) { acknowledgements += 1 }
+        #expect(values.count == 3)
+        #expect(acknowledgements == 3)
+    }
+
+    @Test func failedRemoteResumeStillReportsActualState() {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let stream = UUID()
+        var acknowledged = false
+        RelayActivityActions.apply = { _, _ in throw RelayActivityControlError.audioUnavailable }
+        RelayActivityActions.handleRemoteRequest(streamID: stream, paused: false, activeStreamID: stream) { acknowledged = true }
+        #expect(acknowledged)
+    }
+
     @Test func controlLogoLoadsAsASymbolAtControlSizes() throws {
         for scale in [UIImage.SymbolScale.small, .medium, .large] {
             let image = try #require(UIImage(named: "RelayMark", in: .main,

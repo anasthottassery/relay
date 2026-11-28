@@ -21,7 +21,9 @@ paused to resume. This is not a recorded timeshift buffer.
 
 Both endpoints must update. `listeningState` carries `playbackPaused` and uses the
 active stream UUID as `requestID`. Only a paired iPhone's current Mac media stream
-can invoke Mac source controls. Missing flags and stale stream IDs are ignored.
+can invoke Mac source controls. The Mac menu-bar control can now send a matching
+`listeningState` request to that receiver; iOS replies with actual state before
+Mac source controls run. See [Menu-bar playback actions](menu-bar-playback-actions.md). Missing flags and stale stream IDs are ignored.
 `sourcePlaybackStatus` echoes the stream and paused flag with a short display
 message. The iPhone ignores replies for a previous stream or opposite pause state.
 The peer cannot supply an application ID, script, command, path or webpage code.

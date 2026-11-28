@@ -10,21 +10,22 @@ struct RelayMenuBar: View {
             HStack {
                 Text("Relay").font(.headline)
                 Spacer()
-                Text(model.sharing ? "On" : "Off").foregroundStyle(.secondary)
+                Text(model.sharing ? (model.listeningPaused ? "Paused" : "On") : "Off").foregroundStyle(.secondary)
             }
-            Button(action: model.toggleSharing) {
+            Button(action: model.toggleListening) {
                 VStack(spacing: 10) {
                     Image("RelayLogo").renderingMode(.template).resizable().scaledToFit().frame(width: 60, height: 60)
-                        .opacity(model.sharing ? 1 : 0.55)
-                        .scaleEffect(model.sharing ? 1.06 : 1)
-                    Text(model.starting ? "Cancel Starting" : model.sharing ? "Stop Sharing" : "Share Mac Audio")
+                        .opacity(model.sharing && !model.listeningPaused ? 1 : 0.55)
+                        .scaleEffect(model.sharing && !model.listeningPaused ? 1.06 : 1)
+                    Text(model.listeningActionTitle)
                 }.frame(maxWidth: .infinity).padding(.vertical, 8)
-            }.buttonStyle(.plain).disabled(!model.connected && !model.starting)
-                .accessibilityLabel(model.sharing ? "Stop sharing Mac audio" : "Start sharing Mac audio")
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.sharing)
+            }.buttonStyle(.plain).disabled((!model.connected && !model.starting) || model.changingListening)
+                .accessibilityLabel(model.listeningActionTitle)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.sharing && !model.listeningPaused)
             if model.starting { ProgressView("Starting…").controlSize(.small) }
             Text(model.connected ? "iPhone connected" : "Connect from Relay on your iPhone.").font(.caption).foregroundStyle(.secondary)
             if let error = model.errorMessage { Text(error).font(.caption).foregroundStyle(.orange) }
+            if model.sharing { Button("Stop Sharing", action: model.toggleSharing) }
             Divider()
             Button("Pair an iPhone…") { show("Pair an iPhone") }
             Button("Settings…") { show("Settings") }

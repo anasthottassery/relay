@@ -7,6 +7,43 @@ import AppKit
     @Published var connected = false
     @Published var sharing = false
     @Published var starting = false
+    @Published private(set) var listeningPaused = false
+    @Published private(set) var changingListening = false
+    private var requestedPause: Bool?
+    private var listeningTimeout: Task<Void, Never>?
+
+    var listeningActionTitle: String {
+        if changingListening { return "Waiting for iPhone…" }
+        if starting { return "Cancel Starting" }
+        return sharing ? (listeningPaused ? "Resume Listening" : "Pause Listening") : "Share Mac Audio"
+    }
+
+    func toggleListening() {
+        guard connected, !changingListening else { return }
+        guard sharing else { toggleSharing(); return }
+        errorMessage = nil
+        changingListening = true
+        requestedPause = !listeningPaused
+        guard transport.requestListeningPaused(!listeningPaused) else {
+            finishListeningRequest()
+            errorMessage = "No active iPhone stream. Start sharing again."
+            return
+        }
+        // Report actual receiver state only. Old clients ignore this request.
+        listeningTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard let self else { return }
+            self.requestedPause = nil
+            self.changingListening = false
+            self.errorMessage = "The iPhone did not confirm playback. Check Relay on the phone and update both apps."
+        }
+    }
+
+    private func finishListeningRequest() {
+        listeningTimeout?.cancel(); listeningTimeout = nil
+        changingListening = false
+        requestedPause = nil
+    }
     private var configured = false
     @Published var remotePlaybackStatus: String?
     @Published var peerStatus = "Open Relay on your iPhone to connect"
@@ -20,11 +57,24 @@ import AppKit
             configured = true
             transport.onServerStatus = { [weak self] in self?.serverStatus = $0 }
             transport.onConnectionStatus = { [weak self] in self?.peerStatus = $0 }
-            transport.onPeerReady = { [weak self] in self?.connected = $0 }
+            transport.onPeerReady = { [weak self] ready in
+                self?.connected = ready
+                if !ready { self?.finishListeningRequest(); self?.listeningPaused = false }
+            }
+            transport.onRemoteListeningState = { [weak self] paused in
+                if let wanted = self?.requestedPause, wanted != paused {
+                    self?.errorMessage = "The iPhone could not change playback. Check for a call or other audio, then retry."
+                }
+                self?.listeningPaused = paused
+                self?.finishListeningRequest()
+            }
             transport.onPairingCode = { [weak self] in self?.pairingCode = $0 ?? "" }
             transport.onSharingError = { [weak self] in self?.errorMessage = $0 }
             transport.onRemotePlaybackStatus = { [weak self] in self?.remotePlaybackStatus = $0 }
-            transport.onMacOutgoingAudioStreamState = { [weak self] active, _ in self?.sharing = active }
+            transport.onMacOutgoingAudioStreamState = { [weak self] active, _ in
+                self?.sharing = active
+                if !active { self?.finishListeningRequest(); self?.listeningPaused = false }
+            }
             transport.startServer()
     }
     func toggleSharing() {

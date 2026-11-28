@@ -23,6 +23,15 @@ struct RelayListeningIntent: AudioPlaybackIntent {
 
 @MainActor enum RelayActivityActions {
     static var apply: ((String, Bool) throws -> Void)?
+
+    /// The receiver remains authoritative. Always acknowledge matching requests,
+    /// including duplicate pauses and failed audio activation, with actual state.
+    static func handleRemoteRequest(streamID: UUID, paused: Bool?, activeStreamID: UUID?,
+                                    acknowledge: () -> Void) {
+        guard streamID == activeStreamID, let paused, let apply else { return }
+        try? apply(streamID.uuidString, paused)
+        acknowledge()
+    }
 }
 
 enum RelayActivityControlError: LocalizedError {
