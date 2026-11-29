@@ -73,7 +73,9 @@ discovery retry remains bounded; connection retry is explicit, not automatic.
 Active listening retains the original screen-off behavior and interruption policy.
 The user explicitly superseded the later proposal to always stop on background or
 always disable interruption resume. Foreground discovery stops in background;
-idle/paused connections disconnect. No silent audio is added. Audio-session
+as of 2026-11-29, established idle/paused connections are retained too. Only
+incomplete connection attempts are canceled. iOS can still suspend the app or
+close a transport; no silent audio is added. See [background connection behavior](ios-background-connection-behavior.md). Audio-session
 activation still belongs to explicit audio operations, not idle dashboard rendering.
 
 The UI uses system fonts, native controls and lists, VoiceOver labels and a

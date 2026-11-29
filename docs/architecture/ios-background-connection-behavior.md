@@ -1,51 +1,60 @@
 # iPhone background connection behavior
 
-2026-11-28 — `scratch/relay-v1-roadmap`.
+2026-11-29 — `scratch/relay-v1-roadmap`.
 
-## Observed report and boundary
+## Product contract
 
-The user clarified that the reported disconnect occurs while **not sharing** and
-outside the iPhone app. The dashboard deliberately disconnects idle or paused
-sessions on background entry. This is not evidence that active playback crashed.
-A saved-report transfer timed out, so no new device trace was used to establish an
-active-playback failure. If active audio stops on lock, investigate it separately.
+An established connection is independent of sharing. Locking the iPhone or
+switching to another app must not make Relay deliberately cancel that connection,
+whether listening is idle, paused, or playing. The user explicitly requested this
+behavior on 2026-11-29. It supersedes the earlier idle/paused background-disconnect
+policy and its explanatory UI from 2026-11-28.
 
-Active live playback uses AVAudioSession `.playback`, an AVAudioSourceNode engine,
-and the declared `UIBackgroundModes` audio capability. Backgrounding does not stop
-that active session. A call, route change, network failure or OS suspension can
-still alter the state. Idle transport alone does not justify background audio,
-and no silent-audio or keep-alive workaround is added.
+Background entry still stops foreground Bonjour discovery, dismisses discovery/
+pairing UI, cancels pairing timeouts, and cancels incomplete connection attempts.
+It does not tear down an established transport, activate an audio session, start
+capture, manufacture silent audio, resume paused audio, or reconnect automatically.
+Returning to the foreground leaves an existing idle session idle and a paused
+session paused. The transient inactive phase remains separate from backgrounding.
 
-## Changes
+## Operating-system boundary
 
-- The Ready status warns that idle connections close when Relay leaves the
-  foreground. After idle/paused background cleanup, the dashboard explains why it
-  disconnected and directs the user to choose the Mac again.
-- The explanation survives ordinary foreground discovery updates, clears on an
-  explicit connection attempt, successful connection or manual disconnect, and
-  does not treat deliberate idle cleanup as a pairing/reliability failure.
-- Diagnostics record `networkTerminationKind = backgroundIdle` and a specific
-  termination detail before teardown. Ordinary control failures retain `control`.
-- Initial appearance, deep links and scene-phase changes now use the same phase
-  mapping: active enters foreground, background performs cleanup, and inactive
-  does neither. Inactive can represent Control Center or a permission overlay.
-- Reconnection stays idle. No lifecycle path starts or resumes audio implicitly.
+This removes an app-initiated disconnect; it cannot guarantee perpetual idle
+execution on iOS. iOS may suspend or terminate an idle app, and Wi-Fi/network
+changes may invalidate the connection. Existing NWConnection failure/closure
+callbacks remain authoritative and clear the dashboard's connection/sharing state.
+If the connection was lost, foreground discovery can restart; reconnection does
+not resume audio. No fake connected state or new background keepalive is added.
 
-## Validation
+Active live audio continues to use the existing `.playback` audio session,
+AVAudioSourceNode engine, and background-audio capability. This change does not
+modify the audio pipeline or wire protocol. Normal transport ping/pong and failure
+handling remain in place; no new timer or special background entitlement is used.
+Starting Mac sharing while iOS has suspended the idle receiver is not guaranteed
+to wake it. Physical-device acceptance must distinguish Relay canceling a session
+from iOS denying execution; the latter remains a platform limitation.
 
-The iOS suite passed 20 tests. After preserving the explanation across repeated
-background events, the focused dashboard suite passed all 5 tests. The signed
-iPhone build succeeded. A dashboard regression test drives real store callbacks: playing + background
-keeps the connected/sharing state; paused + background disconnects with an
-explanation; a new connection clears the notice and stays idle; connected idle +
-background closes cleanly. These are state tests, not physical background-audio
-or operating-system scheduling tests.
+## Implementation and validation
 
-Physical checklist: connect without starting audio, leave Relay, then return and
-check the explanation. Reconnect and start a continuous clip; lock for 60 seconds
-and switch to another non-audio app. Audio should continue. Pause, background and
-return; the idle cleanup explanation should appear, with no automatic restart.
-Also open Control Center and permission overlays briefly; a transient inactive
-phase must not be treated as background entry.
+`RelayDashboardStore.setForeground(false)` now disconnects only when there is no
+established connection. The obsolete backgroundIdle transport parameter and
+idle-disconnect notices were removed. The Ready copy again describes a connected
+receiver waiting for an explicit sharing action.
 
-Reference: [Apple playback category and background audio](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback).
+Regression tests cover an idle background/foreground cycle with no audio packets,
+repeated background events, active and paused sessions, real transport-loss
+callbacks, manual disconnect, reconnect remaining idle, and cancellation of an
+incomplete connection with pairing/discovery UI dismissed. These tests verify the
+state and teardown decisions, not how long a physical iPhone remains executable.
+
+Validation: all 21 iOS simulator tests passed, with zero failures. The signed
+iPhone build succeeded and was installed on the paired iPhone 13. Physical
+idle/paused lock-screen persistence has not yet been verified.
+
+Device checklist: connect without sharing; go Home and return, then lock for
+60 seconds and unlock. Confirm the Mac remains connected if iOS retains the
+transport. Repeat paused and actively playing. Verify no audio starts on unlock.
+Finally switch Wi-Fi off or quit the Mac app and verify actual connection loss
+clears the UI. Record exact OS/network errors if a long idle lock still drops it.
+
+Reference: [Apple background execution sequence](https://developer.apple.com/documentation/uikit/about-the-background-execution-sequence).
