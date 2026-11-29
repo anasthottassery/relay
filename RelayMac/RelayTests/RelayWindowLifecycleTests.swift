@@ -3,6 +3,28 @@ import AppKit
 @testable import Relay
 
 @MainActor final class RelayWindowLifecycleTests: XCTestCase {
+    func testNativeMenuContainsSetupActions() async throws {
+        for _ in 0..<100 {
+            if NSApp.windows.contains(where: { $0.identifier?.rawValue == "relay.main" }) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        func titles(_ menu: NSMenu) -> [String] {
+            menu.items.flatMap { [$0.title] + ($0.submenu.map(titles) ?? []) }
+        }
+        let menu = try XCTUnwrap(NSApp.mainMenu)
+        let items = titles(menu)
+        let headings = menu.items.map(\.title)
+        XCTAssertTrue(headings.contains("Pair iPhone"))
+        XCTAssertTrue(headings.contains("Settings"))
+        XCTAssertTrue(items.contains("Show Pairing Code…"))
+        XCTAssertTrue(items.contains("Open Relay Settings…"))
+        XCTAssertTrue(items.contains("Settings…"))
+        #if DEBUG
+        XCTAssertTrue(headings.contains("Diagnostics"))
+        XCTAssertTrue(items.contains("Open Diagnostics…"))
+        #endif
+    }
+
     func testLaunchCloseAndReopenKeepTheSameSessionAndStatusItem() async throws {
         for _ in 0..<100 {
             if NSApp.windows.contains(where: { $0.identifier?.rawValue == "relay.main" }) { break }
