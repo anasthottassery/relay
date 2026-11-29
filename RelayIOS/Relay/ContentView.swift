@@ -88,9 +88,9 @@ struct ContentView: View {
             .confirmationDialog("Forget this Mac?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } })) {
                 Button("Forget Mac", role: .destructive) { if let device = forgetting { store.forget(device) }; forgetting = nil }
             } message: { Text("Listening will stop. You will need to scan its QR code again.") }
-            .onAppear { store.setForeground(scenePhase == .active) }
-            .onChange(of: scenePhase) { _, phase in if phase == .active || phase == .background { store.setForeground(phase == .active) } }
-            .onOpenURL { _ in store.setForeground(scenePhase == .active) }
+            .onAppear { updateForegroundState() }
+            .onChange(of: scenePhase) { _, _ in updateForegroundState() }
+            .onOpenURL { _ in updateForegroundState() }
             .onReceive(controlNavigation.$devicesRequest) { request in
                 guard request != nil else { return }
                 panel = nil
@@ -100,6 +100,14 @@ struct ContentView: View {
                 controlNavigation.devicesRequest = nil
             }
           }
+        }
+    }
+    private func updateForegroundState() {
+        switch scenePhase {
+        case .active: store.setForeground(true)
+        case .background: store.setForeground(false)
+        case .inactive: break // Control Center and permission sheets are not backgrounding.
+        @unknown default: break
         }
     }
     private var availableDevices: [RelayDashboardStore.Device] {

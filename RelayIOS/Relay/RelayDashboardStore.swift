@@ -35,6 +35,7 @@ import RelaySecurity
     @Published private(set) var canResume = false
     @Published private(set) var connectionError: String?
     @Published private(set) var listeningDetail: String?
+    @Published private(set) var backgroundDisconnectNotice: String?
     @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private let transport: RelayTransport
     private let browser = RelayPeerBrowser()
@@ -68,12 +69,13 @@ import RelaySecurity
         if connected {
             if let listeningDetail { return listeningDetail }
             switch sharing {
-            case .idle: return "Ready. Choose Share Mac Audio on your Mac."
+            case .idle: return "Ready. Start sharing on your Mac. Idle connections close when Relay leaves the foreground."
             case .sharing: return "Use your iPhone volume buttons. Your Mac is muted while sharing."
             case .paused: return "Resume returns to live audio. Your Mac stays muted."
             }
         }
         if connection == .unavailable { return "Discovery is unavailable. Check Wi-Fi and Local Network access in Settings." }
+        if let backgroundDisconnectNotice { return backgroundDisconnectNotice }
         return "Choose a nearby Mac, or tap + to pair one."
     }
     var title: String {
@@ -164,7 +166,14 @@ import RelaySecurity
             legacySelectionPending = false
             showQuickConnect = false; showScanner = false; pendingPair = nil; pairingTimeout?.cancel()
             browser.stopBrowsing()
-            if !connected || (sharing != .sharing && !developerRunning) { disconnect() }
+            if !connected || (sharing != .sharing && !developerRunning) {
+                let wasConnected = connected
+                let previousNotice = backgroundDisconnectNotice
+                disconnect(backgroundIdle: wasConnected)
+                if wasConnected {
+                    backgroundDisconnectNotice = "Relay disconnected because listening was idle or paused in the background. Choose your Mac to reconnect. Active audio can continue with the screen locked."
+                } else { backgroundDisconnectNotice = previousNotice }
+            }
         }
     }
     func available(_ device: Device) -> Bool { peers.contains { $0.name == device.service } }
@@ -193,6 +202,7 @@ import RelaySecurity
     }
     func connect(_ device: Device) {
         guard !connected, !busy, available(device) else { return }
+        backgroundDisconnectNotice = nil
         selected = device; manualDisconnect = false; attemptRecorded = false
         connectionError = nil
         connection = .connecting
@@ -206,6 +216,7 @@ import RelaySecurity
             pairingMessage = "Scan this Mac’s QR code, or enter its pairing code manually."
             return
         }
+        backgroundDisconnectNotice = nil
         legacySelectionPending = false
         selected = nil; manualDisconnect = false; attemptRecorded = false; connectionError = nil; connection = .connecting
         transport.connect(to: peer.endpoint)
@@ -215,6 +226,7 @@ import RelaySecurity
         switch phase {
         case .connecting, .validating: connection = .connecting
         case .connected:
+            backgroundDisconnectNotice = nil
             connection = .connected; sharing = .idle; listeningDetail = nil
             if var device = selected, transport.authenticatedDeviceID == device.id {
                 device.trusted = true; selected = device
@@ -241,9 +253,11 @@ import RelaySecurity
             cooldown[device.id] = Date().addingTimeInterval(30); attemptRecorded = true
         }
     }
-    func disconnect() {
+    func disconnect() { disconnect(backgroundIdle: false) }
+    private func disconnect(backgroundIdle: Bool) {
+        backgroundDisconnectNotice = nil
         manualDisconnect = true; pendingPair = nil; pairingTimeout?.cancel()
-        stopDeveloper(); transport.disconnect(); connection = .disconnected; sharing = .idle
+        stopDeveloper(); transport.disconnect(backgroundIdle: backgroundIdle); connection = .disconnected; sharing = .idle
         dismissSuggestions()
         if foreground { browser.startBrowsing() }
     }

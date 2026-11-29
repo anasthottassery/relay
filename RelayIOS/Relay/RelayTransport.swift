@@ -356,9 +356,11 @@ final class RelayTransport {
         metricsContext = context
     }
 
-    func disconnect() {
+    func disconnect(backgroundIdle: Bool = false) {
         guard let connection else { return }
-        handleDisconnect(connection)
+        handleDisconnect(connection,
+            status: backgroundIdle ? "Idle connection closed when Relay entered the background" : "Disconnected",
+            terminationKind: backgroundIdle ? "backgroundIdle" : "control")
         connection.cancel()
     }
 
@@ -874,9 +876,9 @@ final class RelayTransport {
         }
     }
 
-    private func handleDisconnect(_ connection: NWConnection, status: String = "Disconnected") {
+    private func handleDisconnect(_ connection: NWConnection, status: String = "Disconnected", terminationKind: String = "control") {
         guard self.connection === connection else { return }
-        recordNetworkTermination(kind: "control", detail: status)
+        recordNetworkTermination(kind: terminationKind, detail: status)
         cancelSecureHandshakeTimeout()
         stopMediaReceiver()
         mediaPlayer.stop()

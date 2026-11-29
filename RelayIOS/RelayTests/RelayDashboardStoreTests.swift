@@ -82,6 +82,38 @@ import Network
         transport.onConnectionPhase?(.connected)
         XCTAssertEqual(store.sharing, .idle)
     }
+    func testBackgroundKeepsActivePlaybackButExplainsIdleDisconnect() throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let suite = "RelayBackgroundTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let transport = RelayTransport(pairingSecretProvider: { nil })
+        let store = RelayDashboardStore(transport: transport, defaults: defaults)
+        transport.onConnectionPhase?(.connected)
+        var state = RelayListeningState()
+        state.start()
+        transport.onListeningState?(state, nil)
+        store.setForeground(false)
+        XCTAssertTrue(store.connected)
+        XCTAssertEqual(store.sharing, .sharing)
+        XCTAssertNil(store.backgroundDisconnectNotice)
+        state.pause()
+        transport.onListeningState?(state, nil)
+        store.setForeground(false)
+        XCTAssertFalse(store.connected)
+        XCTAssertEqual(store.sharing, .idle)
+        XCTAssertTrue(store.statusDetail.contains("background"))
+        store.setForeground(false)
+        XCTAssertNotNil(store.backgroundDisconnectNotice)
+        XCTAssertNil(store.connectionError)
+        transport.onConnectionPhase?(.connected)
+        XCTAssertNil(store.backgroundDisconnectNotice)
+        XCTAssertEqual(store.sharing, .idle)
+        store.setForeground(false)
+        XCTAssertFalse(store.connected)
+        XCTAssertNotNil(store.backgroundDisconnectNotice)
+    }
     func testCorruptRegistryAndInvalidCodeDoNotCreateDevices() throws {
         let original = RelayActivityActions.apply
         defer { RelayActivityActions.apply = original }
