@@ -88,6 +88,74 @@ import RelaySecurity
         XCTAssertEqual(transport.connectionPhase, .connected)
     }
 
+    func testMacSharingRequiresExplicitRequestAndReportsFailure() async throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let secret = Data(repeating: 0x71, count: 32)
+        let server = try ConnectionTestServer(secret: secret)
+        server.replyToHello = true
+        server.sharingStartError = "Capture permission denied"
+        defer { server.stop() }
+        try await eventually { server.port != nil }
+        let transport = RelayTransport(pairingSecretProvider: { secret })
+        defer { transport.disconnect() }
+        var results: [String?] = []
+        transport.onSharingStartResult = { results.append($0) }
+        XCTAssertFalse(transport.requestMacSharing())
+        transport.connect(to: .hostPort(host: "127.0.0.1", port: try XCTUnwrap(server.port)))
+        try await eventually { transport.connectionPhase == .connected }
+        transport.applicationBecameActive()
+        XCTAssertTrue(server.sharingRequests.isEmpty)
+        XCTAssertTrue(transport.requestMacSharing())
+        XCTAssertFalse(transport.requestMacSharing())
+        try await eventually { !results.isEmpty }
+        XCTAssertEqual(results[0], "Capture permission denied")
+        XCTAssertEqual(server.sharingRequests.count, 1)
+        XCTAssertEqual(transport.connectionPhase, .connected)
+        XCTAssertEqual(transport.listeningState.phase, .stopped)
+        server.replyToSharing = false
+        XCTAssertTrue(transport.requestMacSharing())
+        transport.disconnect()
+        XCTAssertEqual(results.count, 2)
+        XCTAssertNotNil(results[1])
+    }
+
+    func testExplicitResumeReconnectsAuthenticatesThenRequestsSharingOnce() async throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let secret = Data(repeating: 0x74, count: 32)
+        let id = UUID()
+        try RelayDeviceIdentity.save(secret, for: id)
+        defer { try? RelayDeviceIdentity.forget(id) }
+        let server = try ConnectionTestServer(secret: secret)
+        server.replyToHello = true; server.deviceID = id
+        defer { server.stop() }
+        try await eventually { server.port != nil }
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: try XCTUnwrap(server.port))
+        let suite = "RelayResumeIntegration." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let device = RelayDashboardStore.Device(id: id, name: "Test Mac", trusted: true)
+        defaults.set(try JSONEncoder().encode([device]), forKey: "relay.devices.v2")
+        defaults.set(id.uuidString, forKey: "relay.previousMac.v1")
+        let transport = RelayTransport(pairingSecretProvider: { nil })
+        let store = RelayDashboardStore(transport: transport, defaults: defaults, endpointForDevice: { _ in endpoint })
+        defer { store.disconnect(); store.setForeground(false) }
+        store.setForeground(true)
+        XCTAssertEqual(transport.connectionPhase, .disconnected)
+        XCTAssertTrue(server.sharingRequests.isEmpty)
+        store.resumePrevious(); store.resumePrevious()
+        try await eventually { store.connected && server.sharingRequests.count == 1 && !store.startingSharing }
+        XCTAssertEqual(transport.authenticatedDeviceID, id)
+        XCTAssertEqual(server.sharingRequests.first?.sessionID?.uuidString, RelayConnectionControlSnapshot.read().sessionID)
+        // A successful start acknowledgement alone is not proof of audio playback.
+        XCTAssertEqual(store.sharing, .idle)
+        store.disconnect()
+        store.setForeground(false); store.setForeground(true)
+        XCTAssertEqual(transport.connectionPhase, .disconnected)
+        XCTAssertEqual(server.sharingRequests.count, 1)
+    }
+
     private func eventually(_ condition: () -> Bool) async throws {
         for _ in 0..<500 {
             if condition() { return }
@@ -131,6 +199,9 @@ import RelaySecurity
     var replyToHello = false
     var version = RelayControlMessage.currentProtocolVersion
     var deviceID: UUID?
+    var sharingRequests: [RelayControlMessage] = []
+    var sharingStartError: String?
+    var replyToSharing = true
     init(secret: Data) throws {
         listener = try NWListener(using: RelayTLSParameters.make(preSharedKey: secret))
         listener.stateUpdateHandler = { [weak self] state in
@@ -142,7 +213,14 @@ import RelaySecurity
             Task { @MainActor [weak self] in
                 guard let self else { connection.cancel(); return }
                 let peer = ConnectionTestPeer(connection: connection) { [weak self] hello in
-                    guard let self, self.replyToHello else { return nil }
+                    guard let self else { return nil }
+                    if hello.kind == .startSharing {
+                        self.sharingRequests.append(hello)
+                        guard self.replyToSharing else { return nil }
+                        return RelayControlMessage(kind: .sharingStartResult, requestID: hello.requestID,
+                            rejectionReason: self.sharingStartError, sessionID: hello.sessionID)
+                    }
+                    guard hello.kind == .hello, self.replyToHello else { return nil }
                     return RelayControlMessage(kind: .helloAck, protocolVersion: self.version,
                         requestID: hello.requestID, deviceName: "Test Mac", deviceID: self.deviceID,
                         supportedAudioFormats: RelayAudioFormat.standardCapabilities)
@@ -172,7 +250,7 @@ import RelaySecurity
                 if let data {
                     for encoded in self.decoder.append(data) {
                         guard let packet = RelayPacketCodec.decode(encoded), packet.type == .control,
-                              let message = try? RelayControlCodec.decode(packet.payload), message.kind == .hello,
+                              let message = try? RelayControlCodec.decode(packet.payload),
                               let response = self.reply(message), let payload = try? RelayControlCodec.encode(response) else { continue }
                         let answer = RelayPacket(type: .control, sequence: 0, payload: payload)
                         self.connection.send(content: RelayFramer.frame(RelayPacketCodec.encode(answer)), completion: .contentProcessed { _ in })

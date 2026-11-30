@@ -134,7 +134,7 @@ final class RelayDatagramMediaTests: XCTestCase {
         let offer = RelayMediaOffer(port: 45_678, key: RelayMediaKey.generate())
         let message = RelayControlMessage(kind: .audioFormatOffer, mediaOffer: offer)
         XCTAssertEqual(try RelayControlCodec.decode(RelayControlCodec.encode(message)), message)
-        XCTAssertEqual(message.protocolVersion, 6)
+        XCTAssertEqual(message.protocolVersion, RelayControlMessage.currentProtocolVersion)
         XCTAssertTrue(offer.isValid)
         XCTAssertFalse(RelayMediaOffer(port: 0, key: offer.key).isValid)
         XCTAssertFalse(RelayMediaOffer(port: 1, key: Data(repeating: 0, count: 16)).isValid)

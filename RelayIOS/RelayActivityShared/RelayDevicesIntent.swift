@@ -6,6 +6,7 @@ import Foundation
 @MainActor final class RelayControlNavigation: ObservableObject {
     static let shared = RelayControlNavigation()
     @Published var devicesRequest: UUID?
+    @Published var resumeRequest: UUID?
 }
 
 enum RelayControlDestination: String, AppEnum {
@@ -20,6 +21,23 @@ struct RelayDevicesIntent: OpenIntent {
     init() { target = .devices }
     func perform() async throws -> some IntentResult {
         await MainActor.run { RelayControlNavigation.shared.devicesRequest = UUID() }
+        return .result()
+    }
+}
+
+
+enum RelayResumeDestination: String, AppEnum {
+    case listening
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Relay listening"
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [.listening: "Resume"]
+}
+
+struct RelayResumeIntent: OpenIntent {
+    static var title: LocalizedStringResource = "Resume Relay"
+    @Parameter(title: "Destination") var target: RelayResumeDestination
+    init() { target = .listening }
+    func perform() async throws -> some IntentResult {
+        await MainActor.run { RelayControlNavigation.shared.resumeRequest = UUID() }
         return .result()
     }
 }

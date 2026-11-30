@@ -33,3 +33,16 @@ struct RelayDevicesControl: ControlWidget {
         .description("Open Relay to choose a nearby Mac or pair a new one.")
     }
 }
+
+
+struct RelayResumeControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "RelayResumeControl") {
+            ControlWidgetButton(action: RelayResumeIntent()) {
+                Label { Text("Resume Relay") } icon: { Image("RelayMark", bundle: .main) }
+            }
+        }
+        .displayName("Resume Relay")
+        .description("Open Relay, reconnect to your previous trusted Mac if needed, and start listening.")
+    }
+}

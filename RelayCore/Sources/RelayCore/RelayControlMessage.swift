@@ -13,12 +13,14 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         case audioStreamEnded
         case listeningState
         case sourcePlaybackStatus
+        case startSharing
+        case sharingStartResult
         case ping
         case pong
     }
 
     /// Version of the control-message protocol, independent of the packet envelope version.
-    public static let currentProtocolVersion: UInt16 = 6
+    public static let currentProtocolVersion: UInt16 = 7
 
     public let kind: Kind
     public let protocolVersion: UInt16
@@ -32,6 +34,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     public let mediaOffer: RelayMediaOffer?
     public let playbackPaused: Bool?
     public let playbackStatus: String?
+    /// Binds an explicit remote sharing request to its authenticated connection.
+    public let sessionID: UUID?
 
     public init(
         kind: Kind,
@@ -44,7 +48,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         rejectionReason: String? = nil,
         mediaOffer: RelayMediaOffer? = nil,
         playbackPaused: Bool? = nil,
-        playbackStatus: String? = nil
+        playbackStatus: String? = nil,
+        sessionID: UUID? = nil
     ) {
         self.kind = kind
         self.protocolVersion = protocolVersion
@@ -57,6 +62,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         self.mediaOffer = mediaOffer
         self.playbackPaused = playbackPaused
         self.playbackStatus = playbackStatus
+        self.sessionID = sessionID
     }
 }
 

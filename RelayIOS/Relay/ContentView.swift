@@ -36,6 +36,17 @@ struct ContentView: View {
                     } else if store.connection == .discovering { ProgressView("Looking for nearby Macs…").font(.caption) }
                       }
                     }
+                    if store.startingSharing {
+                        ProgressView("Starting Mac audio…")
+                        Button("Cancel", action: store.disconnect)
+                    } else if store.connected && store.sharing == .idle {
+                        Button("Start listening", systemImage: "play.fill", action: store.startListening)
+                            .buttonStyle(.borderedProminent)
+                    } else if !store.connected && !store.busy, let previous = store.previousDevice {
+                        Button("Resume on \(previous.name)", systemImage: "play.fill", action: store.resumePrevious)
+                            .buttonStyle(.borderedProminent)
+                        Text("Reconnects and starts Mac audio").font(.caption).foregroundStyle(.secondary)
+                    }
                     if store.lowPower { Text("Low Power Mode is on").font(.caption).foregroundStyle(.secondary) }
                     if store.connected && store.selected == nil { Button("Disconnect", action: store.disconnect) }
                 }.multilineTextAlignment(.center).padding(24)
@@ -91,6 +102,7 @@ struct ContentView: View {
             .onAppear { updateForegroundState() }
             .onChange(of: scenePhase) { _, _ in updateForegroundState() }
             .onOpenURL { _ in updateForegroundState() }
+            .onReceive(controlNavigation.$resumeRequest) { _ in consumeResumeRequest() }
             .onReceive(controlNavigation.$devicesRequest) { request in
                 guard request != nil else { return }
                 panel = nil
@@ -104,11 +116,18 @@ struct ContentView: View {
     }
     private func updateForegroundState() {
         switch scenePhase {
-        case .active: store.setForeground(true)
+        case .active: store.setForeground(true); consumeResumeRequest()
         case .background: store.setForeground(false)
         case .inactive: break // Control Center and permission sheets are not backgrounding.
         @unknown default: break
         }
+    }
+    private func consumeResumeRequest() {
+        guard scenePhase == .active, controlNavigation.resumeRequest != nil else { return }
+        store.setForeground(true)
+        controlNavigation.resumeRequest = nil
+        panel = nil
+        store.resumePrevious()
     }
     private var availableDevices: [RelayDashboardStore.Device] {
         store.devices.filter { store.available($0) && !isActive($0) }

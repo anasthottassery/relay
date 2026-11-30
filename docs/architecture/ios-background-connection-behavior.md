@@ -2,6 +2,15 @@
 
 2026-11-29 — `scratch/relay-v1-roadmap`.
 
+## Current recovery (2026-11-30)
+
+The user reproduced idle loss after the deliberate-disconnect removal. Saved
+reports show network-stack error 53, not app-requested background cleanup. The
+new explicit Resume action reconnects to the previous trusted Mac and requests
+sharing; foregrounding alone still starts nothing. See [explicit Resume recovery](explicit-resume-recovery.md)
+for evidence, protocol v7, limits and physical acceptance. The earlier simulator
+checks below did not prove physical background persistence.
+
 ## Product contract
 
 An established connection is independent of sharing. Locking the iPhone or

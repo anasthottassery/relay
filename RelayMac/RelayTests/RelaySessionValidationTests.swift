@@ -14,6 +14,41 @@ import RelaySecurity
                                                  expectedStatus: "incompatible")
     }
 
+    func testRemoteSharingRequiresCurrentSessionAndDeduplicatesRequests() async throws {
+        let secret = Data(repeating: 0x72, count: 32)
+        let transport = RelayTransport(audioPlayer: RelayAudioPlayer(), pairingSecretProvider: { secret }, serverPort: .any)
+        defer { transport.stopServer() }
+        var starts = 0
+        var complete: ((String?) -> Void)?
+        transport.onStartSharingRequest = { callback in starts += 1; complete = callback }
+        transport.startServer()
+        try await eventually({ "listener" }) { transport.boundServerPort != nil }
+        let client = try ValidationTestClient(port: XCTUnwrap(transport.boundServerPort), secret: secret, helloVersion: nil)
+        defer { client.stop() }
+        try await eventually({ client.state }) { client.state == "ready" }
+        client.send(RelayControlMessage(kind: .startSharing, sessionID: UUID()))
+        let sessionID = UUID()
+        client.send(RelayControlMessage(kind: .hello, requestID: sessionID,
+            supportedAudioFormats: RelayAudioFormat.standardCapabilities))
+        try await eventually({ "hello" }) { client.acknowledged }
+        XCTAssertEqual(starts, 0)
+        client.send(RelayControlMessage(kind: .startSharing, sessionID: UUID()))
+        let request = RelayControlMessage(kind: .startSharing, sessionID: sessionID)
+        client.send(request); client.send(request)
+        try await eventually({ "start" }) { starts == 1 }
+        complete?("Capture permission denied")
+        try await eventually({ "rejection" }) { !client.sharingResults.isEmpty }
+        XCTAssertEqual(client.sharingResults.first?.rejectionReason, "Capture permission denied")
+        client.send(request)
+        try await eventually({ "duplicate" }) { client.sharingResults.count >= 2 }
+        XCTAssertEqual(starts, 1)
+        client.send(RelayControlMessage(kind: .startSharing, sessionID: sessionID))
+        try await eventually({ "retry" }) { starts == 2 }
+        complete?(nil)
+        try await eventually({ "success" }) { client.sharingResults.contains { $0.rejectionReason == nil } }
+        XCTAssertEqual(starts, 2)
+    }
+
     private func verifyRejectedPeerThenReconnect(version: UInt16?, expectedStatus: String) async throws {
         let secret = Data(repeating: 0x43, count: 32)
         let transport = RelayTransport(audioPlayer: RelayAudioPlayer(), pairingSecretProvider: { secret }, serverPort: .any)
@@ -55,6 +90,7 @@ import RelaySecurity
     private(set) var acknowledged = false
     private(set) var closed = false
     private(set) var state = "setup"
+    private(set) var sharingResults: [RelayControlMessage] = []
     init(port: NWEndpoint.Port, secret: Data, helloVersion: UInt16?) throws {
         connection = NWConnection(host: "127.0.0.1", port: port, using: try RelayTLSParameters.make(preSharedKey: secret))
         connection.stateUpdateHandler = { [weak self] state in
@@ -85,6 +121,11 @@ import RelaySecurity
         connection.start(queue: .main)
         receive()
     }
+    func send(_ message: RelayControlMessage) {
+        guard let payload = try? RelayControlCodec.encode(message) else { return }
+        connection.send(content: RelayFramer.frame(RelayPacketCodec.encode(
+            RelayPacket(type: .control, sequence: 1, payload: payload))), completion: .contentProcessed { _ in })
+    }
     func stop() { connection.cancel() }
     private func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, complete, error in
@@ -93,8 +134,9 @@ import RelaySecurity
                 if let data {
                     for frame in self.decoder.append(data) {
                         if let packet = RelayPacketCodec.decode(frame),
-                           let message = try? RelayControlCodec.decode(packet.payload), message.kind == .helloAck {
-                            self.acknowledged = true
+                           let message = try? RelayControlCodec.decode(packet.payload) {
+                            if message.kind == .helloAck { self.acknowledged = true }
+                            if message.kind == .sharingStartResult { self.sharingResults.append(message) }
                         }
                     }
                 }

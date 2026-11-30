@@ -37,6 +37,7 @@ import RelaySecurity
     @Published private(set) var listeningDetail: String?
     @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private let transport: RelayTransport
+    private let endpointForDevice: @MainActor (Device) -> NWEndpoint
     private let browser = RelayPeerBrowser()
     private let engine = RelayAudioEngine()
     private var formats: [RelayAudioFormat]?
@@ -50,6 +51,14 @@ import RelaySecurity
     private var attemptRecorded = false
     private var pairingTimeout: Task<Void, Never>?
     private var pendingPair: UUID?
+    @Published private(set) var startingSharing = false
+    private var resumeAfterConnect: UUID?
+    var previousDevice: Device? {
+        guard let saved = defaults.string(forKey: "relay.previousMac.v1"),
+              let device = devices.first(where: { $0.id.uuidString == saved && $0.trusted }),
+              (try? RelayDeviceIdentity.secret(for: device.id)) != nil else { return nil }
+        return device
+    }
     @Published private(set) var legacy = false
     // A stored legacy secret has no device identity. Only a freshly entered
     // manual code authorizes one explicit selection of an unidentified peer.
@@ -64,11 +73,12 @@ import RelaySecurity
     /// Dashboard copy follows semantic state, not every browser/transport log.
     /// Keep raw `message` available in diagnostics and pairing recovery.
     var statusDetail: String {
+        if startingSharing { return "Starting audio on your Mac…" }
         if busy { return "Establishing a secure connection…" }
         if connected {
             if let listeningDetail { return listeningDetail }
             switch sharing {
-            case .idle: return "Ready. Start sharing on your Mac when you want to listen."
+            case .idle: return "Ready. Tap Start listening, or share audio from your Mac."
             case .sharing: return "Use your iPhone volume buttons. Your Mac is muted while sharing."
             case .paused: return "Resume returns to live audio. Your Mac stays muted."
             }
@@ -77,6 +87,7 @@ import RelaySecurity
         return "Choose a nearby Mac, or tap + to pair one."
     }
     var title: String {
+        if startingSharing { return "Starting audio on your Mac…" }
         if busy { return "Connecting to \(selected?.name ?? "Mac")" }
         if connected {
             switch sharing {
@@ -87,9 +98,13 @@ import RelaySecurity
         }
         return "Not connected"
     }
-    init(transport: RelayTransport? = nil, defaults: UserDefaults = .standard) {
+    init(transport: RelayTransport? = nil, defaults: UserDefaults = .standard,
+         endpointForDevice: @escaping @MainActor (Device) -> NWEndpoint = {
+             .service(name: $0.service, type: RelayPeerBrowser.serviceType, domain: "local.", interface: nil)
+         }) {
         let transport = transport ?? RelayTransport.shared
         self.transport = transport; self.defaults = defaults
+        self.endpointForDevice = endpointForDevice
         history = RelayDeviceHistoryStore(data: defaults.data(forKey: "relay.deviceHistory.v1"), save: { defaults.set($0, forKey: "relay.deviceHistory.v1") })
         popupAfter = defaults.object(forKey: "relay.suggestionsAfter.v1") as? Date ?? .distantPast
         if let data = defaults.data(forKey: "relay.devices.v2"), data.count < 100_000,
@@ -134,6 +149,10 @@ import RelaySecurity
             else if let reason = state.reason {
                 self.message = reason == .interruption ? "Paused for a call or other audio. Resume when ready." : "Resume returns to live audio. Your Mac stays muted."
             } else { self.message = self.sharing == .sharing ? "Use your iPhone volume buttons. Your Mac is muted while sharing." : "Ready. Choose Share Mac Audio on your Mac." }
+        }
+        transport.onSharingStartResult = { [weak self] error in
+            self?.startingSharing = false
+            if let error { self?.connectionError = error; self?.message = error }
         }
         transport.onSourcePlaybackStatus = { [weak self] in self?.sourceStatus = $0 }
         transport.onLiveActivityStatus = { [weak self] in self?.activityStatus = $0 }
@@ -195,10 +214,14 @@ import RelaySecurity
     }
     func connect(_ device: Device) {
         guard !connected, !busy, available(device) else { return }
+        resumeAfterConnect = nil
+        beginConnection(device)
+    }
+    private func beginConnection(_ device: Device) {
         selected = device; manualDisconnect = false; attemptRecorded = false
         connectionError = nil
         connection = .connecting
-        transport.connect(to: .service(name: device.service, type: RelayPeerBrowser.serviceType, domain: "local.", interface: nil), deviceID: device.id)
+        transport.connect(to: endpointForDevice(device), deviceID: device.id)
         if transport.connectionPhase == .disconnected { connection = .error; connectionError = message; failedAttempt() }
     }
     func connectLegacy(_ peer: RelayDiscoveredPeer) {
@@ -220,6 +243,7 @@ import RelaySecurity
             connection = .connected; sharing = .idle; listeningDetail = nil
             if var device = selected, transport.authenticatedDeviceID == device.id {
                 device.trusted = true; selected = device
+                defaults.set(device.id.uuidString, forKey: "relay.previousMac.v1")
                 if let index = devices.firstIndex(where: { $0.id == device.id }) { devices[index] = device }
                 _ = history.record(id: device.id.uuidString, success: true, explicitSelection: true)
                 attemptRecorded = true; cooldown[device.id] = nil; persistDevices()
@@ -228,7 +252,12 @@ import RelaySecurity
             showQuickConnect = false; dismissSuggestions(); browser.stopBrowsing()
             message = "Ready. Choose Share Mac Audio on your Mac."
             UIAccessibility.post(notification: .announcement, argument: title)
+            let requestedDevice = resumeAfterConnect
+            resumeAfterConnect = nil
+            if let requestedDevice, requestedDevice == transport.authenticatedDeviceID,
+               selected?.id == requestedDevice { startListening() }
         case .disconnected:
+            resumeAfterConnect = nil; startingSharing = false
             let failed = busy && !manualDisconnect
             if !manualDisconnect { failedAttempt() }
             connection = failed ? .error : .disconnected; sharing = .idle; sourceStatus = nil; listeningDetail = nil
@@ -244,6 +273,7 @@ import RelaySecurity
         }
     }
     func disconnect() {
+        resumeAfterConnect = nil; startingSharing = false
         manualDisconnect = true; pendingPair = nil; pairingTimeout?.cancel()
         stopDeveloper(); transport.disconnect(); connection = .disconnected; sharing = .idle
         dismissSuggestions()
@@ -258,6 +288,29 @@ import RelaySecurity
             defaults.removeObject(forKey: "relay.lastAuthenticatedMac.v1")
         } catch { message = "Could not remove legacy pairing. Unlock your iPhone and try again." }
     }
+    /// One explicit action reconnects only the last authenticated identity.
+    /// Resolving its Bonjour service does not require a stale cached discovery row.
+    func resumePrevious() {
+        guard foreground, !busy, !startingSharing else { return }
+        if connected {
+            if sharing == .paused { transport.resumeListening() }
+            else if sharing == .idle { startListening() }
+            return
+        }
+        guard let device = previousDevice else {
+            connectionError = "Choose and connect to a paired Mac first."; return
+        }
+        showQuickConnect = false; showScanner = false
+        resumeAfterConnect = device.id
+        beginConnection(device)
+        if connection == .error { resumeAfterConnect = nil }
+    }
+    func startListening() {
+        guard connected, sharing == .idle, !startingSharing else { return }
+        connectionError = nil
+        startingSharing = transport.requestMacSharing()
+        if !startingSharing { connectionError = "Could not request Mac audio. Disconnect, then tap Resume." }
+    }
     func pauseResume() { if sharing == .sharing { transport.pauseListening() } else if connected && sharing == .paused { transport.resumeListening() } }
     func refresh() { guard foreground, !connected, !busy else { return }; browser.stopBrowsing(); browser.startBrowsing() }
     func prefer(_ device: Device) { _ = history.prefer(history.preferredID == device.id.uuidString ? nil : device.id.uuidString); rank() }
@@ -265,6 +318,9 @@ import RelaySecurity
         do {
             try RelayDeviceIdentity.forget(device.id)
             if selected?.id == device.id { disconnect(); selected = nil }
+            if defaults.string(forKey: "relay.previousMac.v1") == device.id.uuidString {
+                defaults.removeObject(forKey: "relay.previousMac.v1")
+            }
             devices.removeAll { $0.id == device.id }; _ = history.forget(device.id.uuidString)
             persistDevices(); suggestions.removeAll { $0.id == device.id }
         } catch { message = "Could not remove pairing. Unlock your iPhone and try again." }

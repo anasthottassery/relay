@@ -24,6 +24,9 @@ final class RelayTransport {
     private var pendingHelloRequestID: UUID?
     private var activeSessionID: UUID?
     private var peerDeviceName: String?
+    private var sharingStartRequestID: UUID?
+    private var sharingStartTimeout: Task<Void, Never>?
+    var onSharingStartResult: ((String?) -> Void)?
     private var lastConnectionControlUpdate = Date.distantPast
     private var peerAudioFormats: [RelayAudioFormat]?
     private var activeAudioFormat: RelayAudioFormat?
@@ -362,6 +365,31 @@ final class RelayTransport {
         metricsContext = context
     }
 
+    /// Called only after an explicit Start/Resume action, never on foreground entry.
+    @discardableResult func requestMacSharing() -> Bool {
+        guard connectionPhase == .connected, let activeSessionID,
+              sharingStartRequestID == nil, !isReceivingMacAudio else { return false }
+        let requestID = UUID()
+        sharingStartRequestID = requestID
+        sendControlMessage(RelayControlMessage(kind: .startSharing, requestID: requestID,
+            deviceName: "RelayIOS", sessionID: activeSessionID))
+        sharingStartTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(35)) } catch { return }
+            guard let self, self.sharingStartRequestID == requestID, let connection = self.connection else { return }
+            // Closing the session also cancels capture/negotiation on the Mac;
+            // a delayed response must not start audio after the user gave up.
+            self.handleDisconnect(connection, status: "Starting Mac audio timed out. Check capture permission on your Mac, then tap Resume.")
+        }
+        return true
+    }
+
+    private func finishSharingStart(error: String?) {
+        guard sharingStartRequestID != nil else { return }
+        sharingStartRequestID = nil
+        sharingStartTimeout?.cancel(); sharingStartTimeout = nil
+        onSharingStartResult?(error)
+    }
+
     /// A stale Control Center tile must never disconnect a replacement session.
     func disconnect(sessionID: String) throws {
         guard connectionPhase == .connected, activeSessionID?.uuidString == sessionID else {
@@ -571,6 +599,11 @@ final class RelayTransport {
         guard activeSessionID != nil || message.kind == .hello || message.kind == .helloAck else { return }
 
         switch message.kind {
+        case .startSharing: break // Only the Mac captures system audio.
+        case .sharingStartResult:
+            guard message.sessionID == activeSessionID,
+                  message.requestID == sharingStartRequestID else { return }
+            finishSharingStart(error: message.rejectionReason)
         case .listeningState:
             RelayActivityActions.handleRemoteRequest(streamID: message.requestID, paused: message.playbackPaused, activeStreamID: activeMacAudioStreamRequestID,
                 acknowledge: { self.sendCurrentListeningState() })
@@ -932,6 +965,7 @@ final class RelayTransport {
         }
         onConnectionStatus?(status)
         connectionPhase = .disconnected
+        finishSharingStart(error: status)
     }
 
     private func recordNetworkTermination(kind: String, detail: String) {

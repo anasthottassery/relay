@@ -1,5 +1,6 @@
 import XCTest
 import RelayCore
+import RelaySecurity
 import Network
 @testable import Relay
 
@@ -141,6 +142,41 @@ import Network
         XCTAssertFalse(store.showQuickConnect)
         XCTAssertFalse(store.showScanner)
         XCTAssertEqual(store.sharing, .idle)
+    }
+
+    func testResumeRequiresExplicitActionAndStoredTrustAndCancelClearsIntent() throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let suite = "RelayResumeTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = UUID()
+        let device = RelayDashboardStore.Device(id: id, name: "Previous Mac", trusted: true)
+        defaults.set(try JSONEncoder().encode([device]), forKey: "relay.devices.v2")
+        defaults.set(id.uuidString, forKey: "relay.previousMac.v1")
+        try RelayDeviceIdentity.save(Data(repeating: 0x73, count: 32), for: id)
+        defer { try? RelayDeviceIdentity.forget(id) }
+        let transport = RelayTransport(pairingSecretProvider: { nil })
+        let store = RelayDashboardStore(transport: transport, defaults: defaults)
+        XCTAssertEqual(store.previousDevice?.id, id)
+        store.setForeground(true)
+        XCTAssertFalse(store.busy)
+        XCTAssertEqual(transport.connectionPhase, .disconnected)
+        store.resumePrevious()
+        XCTAssertTrue(store.busy)
+        XCTAssertEqual(store.selected?.id, id)
+        store.resumePrevious() // repeated taps cannot replace the attempt
+        store.disconnect()
+        transport.onConnectionPhase?(.connected) // no queued start survives Cancel
+        XCTAssertFalse(store.startingSharing)
+        XCTAssertEqual(store.sharing, .idle)
+        store.disconnect()
+        store.forget(device)
+        XCTAssertNil(store.previousDevice)
+        store.resumePrevious()
+        XCTAssertFalse(store.busy)
+        XCTAssertNotNil(store.connectionError)
+        store.setForeground(false)
     }
 
     func testCorruptRegistryAndInvalidCodeDoNotCreateDevices() throws {

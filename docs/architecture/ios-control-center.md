@@ -33,6 +33,14 @@ connected idle shows Connected; tap disconnects; disconnected tap shows nearby
 Macs; reconnect then invoke an old action without dropping the new session;
 Live Activity pause/resume still works.
 
+## Explicit Resume (2026-11-30)
+
+Add the separate **Resume Relay** control to reconnect to the previous trusted Mac
+and start sharing with one explicit action. It opens Relay (unlock may be required)
+and follows [explicit Resume recovery](explicit-resume-recovery.md). Keeping Resume
+separate avoids changing the connection tile's requested Disconnect behavior.
+Normal long press still cannot show a custom live-device picker.
+
 ## Original implementation history
 
 2026-11-27 — `scratch/relay-v1-roadmap`.

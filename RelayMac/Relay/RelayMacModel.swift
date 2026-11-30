@@ -69,6 +69,10 @@ import AppKit
                 self?.finishListeningRequest()
             }
             transport.onPairingCode = { [weak self] in self?.pairingCode = $0 ?? "" }
+            transport.onStartSharingRequest = { [weak self] completion in
+                guard let self else { completion("Relay is closing."); return }
+                self.startSharing(completion: completion)
+            }
             transport.onSharingError = { [weak self] in self?.errorMessage = $0 }
             transport.onRemotePlaybackStatus = { [weak self] in self?.remotePlaybackStatus = $0 }
             transport.onMacOutgoingAudioStreamState = { [weak self] active, _ in
@@ -83,15 +87,22 @@ import AppKit
             transport.stopMacTestFixture()
             sharing = false; starting = false
         } else {
-            guard connected else { return }
-            starting = true
-            transport.startSystemAudio { [weak self] result in
-                guard let self else { return }
-                self.starting = false
-                switch result {
-                case .success: self.sharing = true
-                case .failure(let error): self.sharing = false; self.errorMessage = error.localizedDescription
-                }
+            startSharing { _ in }
+        }
+    }
+    private func startSharing(completion: @escaping (String?) -> Void) {
+        guard connected else { completion("The iPhone is no longer connected."); return }
+        guard !starting else { completion("Mac audio is already starting."); return }
+        guard !sharing else { completion(nil); return }
+        errorMessage = nil; starting = true
+        transport.startSystemAudio { [weak self] result in
+            guard let self else { completion("Relay is closing."); return }
+            self.starting = false
+            switch result {
+            case .success: self.sharing = true; completion(nil)
+            case .failure(let error):
+                self.sharing = false; self.errorMessage = error.localizedDescription
+                completion(error.localizedDescription)
             }
         }
     }

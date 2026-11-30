@@ -9,7 +9,9 @@ The original product proposal supersedes the later requirement to always stop
 on backgrounding. The 2026-11-29 clarification also preserves established idle
 and paused connections instead of deliberately disconnecting them. Preserve
 active screen-off audio and the existing interruption
-resume policy. Do not resume a lost stream after reconnect or app relaunch.
+resume policy. Do not resume a lost stream merely after reconnect or app relaunch. The explicit
+Resume action authorized on 2026-11-30 can reconnect and request a new sharing
+stream; see [explicit Resume recovery](explicit-resume-recovery.md).
 
 The user authorizes device identity in QR pairing, including the necessary Mac
 and protocol integration. A random identity in a QR code is not authentication:

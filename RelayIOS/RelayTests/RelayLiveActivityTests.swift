@@ -50,6 +50,13 @@ import UIKit
         #expect(playbackCalls == 0)
     }
 
+    @Test func resumeShortcutQueuesOnlyAnExplicitForegroundRequest() async throws {
+        defer { RelayControlNavigation.shared.resumeRequest = nil }
+        RelayControlNavigation.shared.resumeRequest = nil
+        _ = try await RelayResumeIntent().perform()
+        #expect(RelayControlNavigation.shared.resumeRequest != nil)
+    }
+
     @Test func controlLogoLoadsAsASymbolAtControlSizes() throws {
         for scale in [UIImage.SymbolScale.small, .medium, .large] {
             let image = try #require(UIImage(named: "RelayMark", in: .main,

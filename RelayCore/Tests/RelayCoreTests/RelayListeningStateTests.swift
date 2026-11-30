@@ -8,7 +8,7 @@ final class RelayListeningStateTests: XCTestCase {
             let message = RelayControlMessage(kind: kind, requestID: stream,
                 playbackPaused: true, playbackStatus: "Listening muted; source could not be paused.")
             XCTAssertEqual(try RelayControlCodec.decode(RelayControlCodec.encode(message)), message)
-            XCTAssertEqual(message.protocolVersion, 6)
+            XCTAssertEqual(message.protocolVersion, RelayControlMessage.currentProtocolVersion)
         }
     }
     func testCallPausesAndRecommendedResumeRestoresPlayback() {

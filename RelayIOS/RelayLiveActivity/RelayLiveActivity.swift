@@ -8,6 +8,7 @@ import WidgetKit
         RelayListeningActivity()
         RelayListeningControl()
         RelayDevicesControl()
+        RelayResumeControl()
     }
 }
 

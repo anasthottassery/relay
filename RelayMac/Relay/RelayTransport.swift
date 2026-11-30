@@ -28,6 +28,9 @@ final class RelayTransport {
     private let playbackController = RelayMacPlaybackController()
     var onRemotePlaybackStatus: ((String?) -> Void)?
     var onRemoteListeningState: ((Bool) -> Void)?
+    var onStartSharingRequest: ((@escaping (String?) -> Void) -> Void)?
+    private var remoteSharingRequestID: UUID?
+    private var remoteSharingResponse: RelayControlMessage?
 
     /// Requests a receiver-side pause without ending the stream or restoring Mac output.
     /// The iPhone returns its actual state through the existing listeningState message.
@@ -736,6 +739,31 @@ final class RelayTransport {
         guard activeSessionID != nil || message.kind == .hello else { return }
 
         switch message.kind {
+        case .sharingStartResult: break
+        case .startSharing:
+            guard message.sessionID == activeSessionID else { return }
+            if remoteSharingRequestID == message.requestID {
+                if let response = remoteSharingResponse { sendControlMessage(response, over: connection) }
+                return
+            }
+            guard remoteSharingRequestID == nil || remoteSharingResponse != nil else {
+                sendControlMessage(RelayControlMessage(kind: .sharingStartResult, requestID: message.requestID,
+                    rejectionReason: "Mac audio is already starting. Wait or cancel and retry.", sessionID: activeSessionID), over: connection)
+                return
+            }
+            remoteSharingRequestID = message.requestID
+            remoteSharingResponse = nil
+            let complete: (String?) -> Void = { [weak self, weak connection] error in
+                guard let self, let connection, self.connection === connection,
+                      self.activeSessionID == message.sessionID,
+                      self.remoteSharingRequestID == message.requestID else { return }
+                let response = RelayControlMessage(kind: .sharingStartResult, requestID: message.requestID,
+                    rejectionReason: error, sessionID: message.sessionID)
+                self.remoteSharingResponse = response
+                self.sendControlMessage(response, over: connection)
+            }
+            if let onStartSharingRequest { onStartSharingRequest(complete) }
+            else { complete("Open Relay on your Mac to start sharing.") }
         case .listeningState:
             guard message.requestID == activeMacStreamRequestID,
                   mediaSender != nil, let paused = message.playbackPaused else { return }
@@ -1114,6 +1142,7 @@ final class RelayTransport {
     ) {
         guard self.connection === connection else { return }
         cancelSecureHandshakeTimeout()
+        remoteSharingRequestID = nil; remoteSharingResponse = nil
         collectTransferReport()
         stopMacTestFixture(sendEndMessage: false)
         finishMetricsRun()

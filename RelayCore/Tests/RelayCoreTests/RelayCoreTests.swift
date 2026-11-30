@@ -335,6 +335,22 @@ final class RelayCoreTests: XCTestCase {
         XCTAssertTrue(decoder.append(data).isEmpty)
     }
 
+    func testSharingStartMessagesPreserveSessionAndRequestCorrelation() throws {
+        let sessionID = UUID(), requestID = UUID()
+        for message in [
+            RelayControlMessage(kind: .startSharing, requestID: requestID, sessionID: sessionID),
+            RelayControlMessage(kind: .sharingStartResult, requestID: requestID, sessionID: sessionID),
+            RelayControlMessage(kind: .sharingStartResult, requestID: requestID,
+                rejectionReason: "Capture permission denied", sessionID: sessionID)
+        ] {
+            let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(message))
+            XCTAssertEqual(decoded, message)
+            XCTAssertEqual(decoded.sessionID, sessionID)
+            XCTAssertEqual(decoded.requestID, requestID)
+            XCTAssertEqual(decoded.protocolVersion, 7)
+        }
+    }
+
     func testControlMessageRoundTrip() throws {
         let requestID = UUID(uuidString: "12345678-1234-1234-1234-123456789ABC")!
         let original = RelayControlMessage(
@@ -358,7 +374,7 @@ final class RelayCoreTests: XCTestCase {
 
         let decoded = try RelayControlCodec.decode(RelayControlCodec.encode(original))
         XCTAssertEqual(decoded, original)
-        XCTAssertEqual(decoded.protocolVersion, 6)
+        XCTAssertEqual(decoded.protocolVersion, RelayControlMessage.currentProtocolVersion)
         XCTAssertEqual(decoded.supportedAudioFormats?.count, 4)
         XCTAssertTrue(decoded.supportedAudioFormats?.allSatisfy(\.isValidForRelayV1) ?? false)
     }

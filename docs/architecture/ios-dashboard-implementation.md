@@ -192,3 +192,10 @@ and credential ownership. Then study the presentation store: event-derived state
 one active attempt, cancellation and lifecycle. Finally trace the shared ranking
 and view intents. Review each commit with its tests and documentation rather than
 treating the redesign as one large unexplained change.
+
+## Explicit Resume recovery (2026-11-30)
+
+Start listening now requests Mac capture over authenticated protocol v7. After
+loss, Resume reconnects only the previous trusted Mac and then requests sharing.
+Ordinary Connect / foreground / discovery remain idle. See [explicit Resume recovery](explicit-resume-recovery.md)
+for request correlation, cancellation, tests and platform limits.
