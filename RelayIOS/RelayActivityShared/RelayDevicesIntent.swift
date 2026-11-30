@@ -7,6 +7,7 @@ import Foundation
     static let shared = RelayControlNavigation()
     @Published var devicesRequest: UUID?
     @Published var resumeRequest: UUID?
+    @Published var playbackRequest: UUID?
 }
 
 enum RelayControlDestination: String, AppEnum {

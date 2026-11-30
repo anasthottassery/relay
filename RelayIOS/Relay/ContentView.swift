@@ -102,6 +102,7 @@ struct ContentView: View {
             .onAppear { updateForegroundState() }
             .onChange(of: scenePhase) { _, _ in updateForegroundState() }
             .onOpenURL { _ in updateForegroundState() }
+            .onReceive(controlNavigation.$playbackRequest) { _ in consumePlaybackRequest() }
             .onReceive(controlNavigation.$resumeRequest) { _ in consumeResumeRequest() }
             .onReceive(controlNavigation.$devicesRequest) { request in
                 guard request != nil else { return }
@@ -116,11 +117,18 @@ struct ContentView: View {
     }
     private func updateForegroundState() {
         switch scenePhase {
-        case .active: store.setForeground(true); consumeResumeRequest()
+        case .active: store.setForeground(true); consumeResumeRequest(); consumePlaybackRequest()
         case .background: store.setForeground(false)
         case .inactive: break // Control Center and permission sheets are not backgrounding.
         @unknown default: break
         }
+    }
+    private func consumePlaybackRequest() {
+        guard scenePhase == .active, controlNavigation.playbackRequest != nil else { return }
+        store.setForeground(true)
+        controlNavigation.playbackRequest = nil
+        panel = nil
+        if store.sharing == .sharing { store.pauseResume() } else { store.resumePrevious() }
     }
     private func consumeResumeRequest() {
         guard scenePhase == .active, controlNavigation.resumeRequest != nil else { return }

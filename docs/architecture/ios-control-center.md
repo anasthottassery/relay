@@ -1,7 +1,38 @@
 # iPhone Control Center control
 
-**Current behavior (2026-11-29):** the connection action below supersedes the
-original listening-toggle behavior. Live Activity pause/resume stays separate.
+**Current behavior (2026-11-30, playback correction):** the main Relay tile is
+again Pause/Resume. This supersedes the connection/Disconnect revision below.
+
+## Main playback tile
+
+- Listening: tap requests Pause on the exact live stream.
+- Paused: tap requests Resume on that stream.
+- Connected idle or disconnected: tap brings Relay forward and invokes explicit
+  Resume recovery, connecting to the previous trusted Mac and requesting sharing.
+  An unavailable Mac produces a bounded error; it is not shown as connected.
+- A different replacement stream is not controlled by an old stream-specific
+  action. Repeated SetValue requests express the same desired playback state.
+
+The control uses AudioPlaybackIntent with dynamic foreground continuation: normal
+playback commands run in the app process without opening the dashboard. Recovery
+may require opening/unlocking Relay for Keychain and discovery. If iOS refuses
+foreground continuation, the control reports an Open Relay recovery message.
+The app remains authoritative; the snapshot now includes stream ID and playback
+state, updated when listening changes, not only when connection state changes.
+
+The earlier action identifier is retained for already-installed cached tiles;
+its foreground execution now forwards to playback rather than disconnecting.
+The extra Resume Relay shortcut remains for people who already added it, but is
+no longer required for the main tile's reconnect/start behavior.
+
+A custom live-device picker on **normal long press remains unsupported** by
+public ControlWidget templates. Edit-mode configuration is not a live connection
+picker. Relay devices remains the supported shortcut to the real foreground list.
+
+Validation: all 27 iOS tests passed, including cached-action compatibility.
+The final physical acceptance checklist is recorded with the device-invitation work. Check pause/resume on a real stream,
+then idle disconnect -> main tile -> foreground reconnect/share. Check both an
+existing installed tile and a freshly added tile; no on-device success is assumed.
 
 ## Connection action
 

@@ -115,6 +115,7 @@ final class RelayTransport {
     }
 
     private func publishListeningState(error: String? = nil) {
+        publishConnectionControl()
         onListeningState?(listeningState, error)
         liveActivity.update(streamID: activeMacAudioStreamRequestID, state: listeningState)
     }
@@ -365,6 +366,14 @@ final class RelayTransport {
         metricsContext = context
     }
 
+    func applyControlPlayback(streamID: String?, playing: Bool) throws -> Bool {
+        guard connectionPhase == .connected, let active = activeMacAudioStreamRequestID else { return false }
+        guard streamID == active.uuidString else { throw RelayActivityControlError.streamUnavailable }
+        if playing { resumeListening() } else { pauseListening() }
+        if playing && listeningState.phase != .playing { throw RelayActivityControlError.audioUnavailable }
+        return true
+    }
+
     /// Called only after an explicit Start/Resume action, never on foreground entry.
     @discardableResult func requestMacSharing() -> Bool {
         guard connectionPhase == .connected, let activeSessionID,
@@ -402,7 +411,9 @@ final class RelayTransport {
         let connected = connectionPhase == .connected
         lastConnectionControlUpdate = Date()
         RelayConnectionControlSnapshot(sessionID: connected ? activeSessionID?.uuidString : nil,
-            peerName: connected ? peerDeviceName : nil, updatedAt: lastConnectionControlUpdate).write()
+            peerName: connected ? peerDeviceName : nil, updatedAt: lastConnectionControlUpdate,
+            streamID: connected ? activeMacAudioStreamRequestID?.uuidString : nil,
+            playing: connected && listeningState.phase == .playing).write()
     }
 
     func disconnect() {

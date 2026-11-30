@@ -11,8 +11,8 @@ import SwiftUI
 struct RelayApp: App {
     init() {
         _ = RelayTransport.shared
-        RelayConnectionActions.disconnect = { sessionID in
-            try RelayTransport.shared.disconnect(sessionID: sessionID)
+        RelayPlaybackControlActions.apply = { streamID, playing in
+            try RelayTransport.shared.applyControlPlayback(streamID: streamID, playing: playing)
         }
     }
     var body: some Scene {

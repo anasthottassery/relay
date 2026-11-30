@@ -65,25 +65,31 @@ import UIKit
             #expect(image.size.width > 0 && image.size.height > 0)
         }
     }
-    @Test func connectionControlDisconnectsExactSessionAndOpensDevicesOtherwise() async throws {
-        let original = RelayConnectionActions.disconnect
-        defer { RelayConnectionActions.disconnect = original; RelayControlNavigation.shared.devicesRequest = nil }
-        var sessions: [String] = []
-        RelayConnectionActions.disconnect = { sessions.append($0) }
-        _ = try await RelayConnectionIntent(sessionID: "current-session").perform()
-        #expect(sessions == ["current-session"])
-        RelayControlNavigation.shared.devicesRequest = nil
-        _ = try await RelayConnectionIntent(sessionID: nil).perform()
-        #expect(RelayControlNavigation.shared.devicesRequest != nil)
-        #expect(sessions == ["current-session"])
-        RelayConnectionActions.disconnect = { _ in throw RelayConnectionControlError.sessionUnavailable }
-        await #expect(throws: RelayConnectionControlError.self) {
-            _ = try await RelayConnectionIntent(sessionID: "old-session").perform()
+    @Test func playbackControlUsesExplicitStateAndRequestsRecoveryWithoutALiveStream() throws {
+        let original = RelayPlaybackControlActions.apply
+        defer { RelayPlaybackControlActions.apply = original }
+        var commands: [Bool] = []
+        RelayPlaybackControlActions.apply = { id, playing in
+            guard id == "live" else { throw RelayActivityControlError.streamUnavailable }
+            commands.append(playing); return true
         }
-        RelayConnectionActions.disconnect = nil
-        await #expect(throws: RelayConnectionControlError.self) {
-            _ = try await RelayConnectionIntent(sessionID: "old-session").perform()
+        #expect(try RelayPlaybackControlActions.perform(streamID: "live", playing: false))
+        #expect(try RelayPlaybackControlActions.perform(streamID: "live", playing: false))
+        #expect(try RelayPlaybackControlActions.perform(streamID: "live", playing: true))
+        #expect(commands == [false, false, true])
+        #expect(throws: RelayActivityControlError.self) {
+            try RelayPlaybackControlActions.perform(streamID: "old", playing: true)
         }
+        RelayPlaybackControlActions.apply = { _, _ in false }
+        #expect(try !RelayPlaybackControlActions.perform(streamID: nil, playing: true))
+        RelayPlaybackControlActions.apply = nil
+        #expect(try !RelayPlaybackControlActions.perform(streamID: nil, playing: false))
+    }
+    @Test func CachedConnectionIntentForwardsToPlaybackInsteadOfDisconnecting() async throws {
+        defer { RelayControlNavigation.shared.playbackRequest = nil }
+        RelayControlNavigation.shared.playbackRequest = nil
+        _ = try await RelayConnectionIntent().perform()
+        #expect(RelayControlNavigation.shared.playbackRequest != nil)
     }
     @Test func connectionStatusDoesNotConfuseIdleWithDisconnectedOrTrustStaleData() throws {
         let now = Date()

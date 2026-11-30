@@ -2,11 +2,13 @@ import Foundation
 import AppIntents
 import WidgetKit
 
-/// Presentation only. The app validates the exact live session before disconnecting.
+/// Presentation only. The app validates live playback before applying a control.
 nonisolated struct RelayConnectionControlSnapshot: Codable, Equatable, Sendable {
     var sessionID: String?
     var peerName: String?
     var updatedAt: Date
+    var streamID: String? = nil
+    var playing: Bool? = nil
     // Keep the existing kind so installed Relay tiles adopt the new behavior.
     static let kind = "RelayListeningControl"
     static let suite = "group.mdat.Relay"
@@ -35,40 +37,37 @@ nonisolated struct RelayConnectionControlSnapshot: Codable, Equatable, Sendable 
     }
 }
 
-@MainActor enum RelayConnectionActions {
-    static var disconnect: ((String) throws -> Void)?
-}
+@MainActor enum RelayPlaybackControlActions {
+    /// True means the live stream handled the command. False requests foreground recovery.
+    static var apply: ((String?, Bool) throws -> Bool)?
 
-enum RelayConnectionDestination: String, AppEnum {
-    case devices, disconnect
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Relay connection action"
-    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .devices: "Available devices", .disconnect: "Disconnect"
-    ]
-}
-
-/// OpenIntent brings the owning app forward. The widget never owns a connection,
-/// uses playback privileges for idle control, or writes a pretend disconnected state.
-struct RelayConnectionIntent: OpenIntent {
-    static var title: LocalizedStringResource = "Manage Relay connection"
-    @Parameter(title: "Action") var target: RelayConnectionDestination
-    @Parameter(title: "Session") var sessionID: String?
-    init() { target = .devices; sessionID = "" }
-    init(sessionID: String?) {
-        target = sessionID == nil ? .devices : .disconnect
-        self.sessionID = sessionID ?? ""
+    static func perform(streamID: String?, playing: Bool) throws -> Bool {
+        guard let apply else { return false }
+        return try apply(streamID, playing)
     }
+}
+
+/// Live playback stays in the owning app via AudioPlaybackIntent. Reconnection
+/// deliberately foregrounds the app so discovery, Keychain and errors are visible.
+struct RelayPlaybackControlIntent: SetValueIntent, AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Set Relay playback"
+    static var supportedModes: IntentModes { [.foreground(.dynamic)] }
+    @Parameter(title: "Playing") var value: Bool
+    @Parameter(title: "Stream") var streamID: String?
+    init() {}
+    init(streamID: String?) { self.streamID = streamID }
     func perform() async throws -> some IntentResult {
-        try await MainActor.run {
-            switch target {
-            case .devices:
-                RelayControlNavigation.shared.devicesRequest = UUID()
-            case .disconnect:
-                guard let sessionID, !sessionID.isEmpty, let disconnect = RelayConnectionActions.disconnect else {
+        let handled = try await MainActor.run {
+            try RelayPlaybackControlActions.perform(streamID: streamID, playing: value)
+        }
+        if !handled {
+            if systemContext.currentMode == .background {
+                guard systemContext.currentMode.canContinueInForeground else {
                     throw RelayConnectionControlError.sessionUnavailable
                 }
-                try disconnect(sessionID)
+                try await continueInForeground(alwaysConfirm: false)
             }
+            await MainActor.run { RelayControlNavigation.shared.resumeRequest = UUID() }
         }
         ControlCenter.shared.reloadControls(ofKind: RelayConnectionControlSnapshot.kind)
         return .result()
@@ -78,6 +77,25 @@ struct RelayConnectionIntent: OpenIntent {
 enum RelayConnectionControlError: LocalizedError {
     case sessionUnavailable
     var errorDescription: String? {
-        "That Relay connection is no longer active. Check the current device in Relay."
+        "Open Relay to reconnect to your previous Mac and resume listening."
+    }
+}
+
+// Retain the previous installed action identifier for cached Control Center tiles.
+// It forwards to the current playback behavior instead of disconnecting a peer.
+enum RelayConnectionDestination: String, AppEnum {
+    case devices, disconnect
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Relay connection action"
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [.devices: "Available devices", .disconnect: "Disconnect"]
+}
+struct RelayConnectionIntent: OpenIntent {
+    static var title: LocalizedStringResource = "Manage Relay connection"
+    static var isDiscoverable: Bool { false }
+    @Parameter(title: "Action") var target: RelayConnectionDestination
+    @Parameter(title: "Session") var sessionID: String?
+    init() { target = .devices }
+    func perform() async throws -> some IntentResult {
+        await MainActor.run { RelayControlNavigation.shared.playbackRequest = UUID() }
+        return .result()
     }
 }

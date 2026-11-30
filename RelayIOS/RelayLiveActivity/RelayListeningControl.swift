@@ -4,15 +4,16 @@ import WidgetKit
 struct RelayListeningControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: RelayConnectionControlSnapshot.kind, provider: Provider()) { state in
-            ControlWidgetButton(action: RelayConnectionIntent(sessionID: state.sessionID)) {
+            ControlWidgetToggle(isOn: state.playing == true && state.isFresh(),
+                                action: RelayPlaybackControlIntent(streamID: state.streamID)) {
                 Label { Text("Relay") } icon: { Image("RelayMark", bundle: .main) }
-            } actionLabel: { _ in
-                Text(state.status())
-                    .controlWidgetActionHint(state.sessionID == nil ? "Open available devices" : "Open Relay and disconnect")
+            } valueLabel: { isOn in
+                Text(isOn ? "Listening" : state.streamID != nil ? "Paused" : "Resume")
+                    .controlWidgetActionHint(isOn ? "Pause listening" : "Resume or reconnect to your last Mac")
             }
         }
-        .displayName("Relay connection")
-        .description("See your connection. Tap to disconnect, or open Relay to choose an available Mac.")
+        .displayName("Relay")
+        .description("Pause or resume listening. When disconnected, open Relay to reconnect to your previous Mac and start sharing.")
     }
     struct Provider: ControlValueProvider {
         var previewValue: RelayConnectionControlSnapshot { .disconnected }

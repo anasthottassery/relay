@@ -46,8 +46,9 @@ flowchart TD
 The dashboard exposes Start listening when connected idle and Resume on the
 previous Mac after loss. A separate **Resume Relay** Control Center control uses
 OpenIntent to open the app and enqueue one explicit foreground action. iOS may
-require unlocking. The existing Relay connection tile is for connected status /
-Disconnect, or opening available devices when disconnected. Public ControlWidget
+require unlocking. The main Relay tile now pauses/resumes live playback and invokes this same
+foreground recovery when no stream is available. The earlier connection /
+Disconnect tile was superseded by the later 2026-11-30 playback correction. Public ControlWidget
 APIs do not expose an arbitrary live-device list on normal long press.
 
 Only the last successfully authenticated identity is stored in local preferences;
@@ -106,9 +107,9 @@ Physical checklist:
    audible Mac audio without touching Share Mac Audio on the Mac.
 2. Repeat using **Resume Relay** from Control Center. Unlock if requested. Confirm
    ordinary app opening / unlocking alone never starts audio.
-3. Connect idle: the **Relay connection** tile says Connected. Tap it to open Relay
-   and disconnect. Disconnected tap opens the actual device list. Long press has
-   only system-owned behavior; no custom device-picker claim is made.
+3. Tap the main **Relay** tile while playing and paused; it must pause/resume.
+   With no active stream, tap it to request foreground reconnect/start. Long press
+   has only system-owned behavior; Relay devices opens the actual device list.
 4. Turn off the Mac or deny capture permission. Confirm a bounded error, no false
    Sharing state, and successful retry after fixing the cause.
 5. Cancel during reconnect and startup; confirm no late audio and restored Mac
