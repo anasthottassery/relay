@@ -58,28 +58,37 @@ import UIKit
             #expect(image.size.width > 0 && image.size.height > 0)
         }
     }
-    @Test func controlCenterUsesExplicitStateAndRejectsUnavailableStream() async throws {
-        let original = RelayActivityActions.apply
-        defer { RelayActivityActions.apply = original }
-        var calls: [(String, Bool)] = []
-        RelayActivityActions.apply = { calls.append(($0, $1)) }
-        let intent = RelayControlIntent(streamID: "current-stream")
-        intent.value = true
-        _ = try await intent.perform()
-        _ = try await intent.perform()
-        #expect(calls.count == 2)
-        #expect(calls.allSatisfy { $0.0 == "current-stream" && !$0.1 })
-        RelayActivityActions.apply = { _, _ in throw RelayActivityControlError.streamUnavailable }
-        await #expect(throws: RelayActivityControlError.self) { _ = try await intent.perform() }
+    @Test func connectionControlDisconnectsExactSessionAndOpensDevicesOtherwise() async throws {
+        let original = RelayConnectionActions.disconnect
+        defer { RelayConnectionActions.disconnect = original; RelayControlNavigation.shared.devicesRequest = nil }
+        var sessions: [String] = []
+        RelayConnectionActions.disconnect = { sessions.append($0) }
+        _ = try await RelayConnectionIntent(sessionID: "current-session").perform()
+        #expect(sessions == ["current-session"])
+        RelayControlNavigation.shared.devicesRequest = nil
+        _ = try await RelayConnectionIntent(sessionID: nil).perform()
+        #expect(RelayControlNavigation.shared.devicesRequest != nil)
+        #expect(sessions == ["current-session"])
+        RelayConnectionActions.disconnect = { _ in throw RelayConnectionControlError.sessionUnavailable }
+        await #expect(throws: RelayConnectionControlError.self) {
+            _ = try await RelayConnectionIntent(sessionID: "old-session").perform()
+        }
+        RelayConnectionActions.disconnect = nil
+        await #expect(throws: RelayConnectionControlError.self) {
+            _ = try await RelayConnectionIntent(sessionID: "old-session").perform()
+        }
     }
-    @Test func controlStatusExpiresAndContainsNoCredentials() throws {
+    @Test func connectionStatusDoesNotConfuseIdleWithDisconnectedOrTrustStaleData() throws {
         let now = Date()
-        let snapshot = RelayControlSnapshot(streamID: "stream", isOn: true, updatedAt: now)
+        let snapshot = RelayConnectionControlSnapshot(sessionID: "session", peerName: "Mac", updatedAt: now)
+        #expect(snapshot.status(at: now) == "Connected")
         #expect(snapshot.isFresh(at: now.addingTimeInterval(89)))
-        #expect(!snapshot.isFresh(at: now.addingTimeInterval(90)))
-        #expect(!snapshot.isFresh(at: now.addingTimeInterval(-1)))
-        #expect(try JSONDecoder().decode(RelayControlSnapshot.self, from: JSONEncoder().encode(snapshot)) == snapshot)
-        #expect(!RelayControlSnapshot(streamID: nil, isOn: true, updatedAt: now).isFresh(at: now))
+        #expect(snapshot.status(at: now.addingTimeInterval(90)) == "Check connection")
+        #expect(snapshot.status(at: now.addingTimeInterval(-1)) == "Check connection")
+        #expect(RelayConnectionControlSnapshot.decode(try JSONEncoder().encode(snapshot)) == snapshot)
+        #expect(RelayConnectionControlSnapshot.decode(Data("broken".utf8)) == .disconnected)
+        #expect(RelayConnectionControlSnapshot.decode(nil) == .disconnected)
+        #expect(RelayConnectionControlSnapshot.disconnected.status(at: now) == "Not connected")
     }
     @Test func activityOffersExplicitActivationRetryAfterInterruption() {
         var state = RelayListeningState(); state.start()

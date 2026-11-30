@@ -2,44 +2,82 @@ import Foundation
 import AppIntents
 import WidgetKit
 
-nonisolated struct RelayControlSnapshot: Codable, Equatable, Sendable {
-    var streamID: String?
-    var isOn: Bool
+/// Presentation only. The app validates the exact live session before disconnecting.
+nonisolated struct RelayConnectionControlSnapshot: Codable, Equatable, Sendable {
+    var sessionID: String?
+    var peerName: String?
     var updatedAt: Date
+    // Keep the existing kind so installed Relay tiles adopt the new behavior.
     static let kind = "RelayListeningControl"
     static let suite = "group.mdat.Relay"
+    static let storageKey = "connectionControl.v1"
+    static let disconnected = Self(sessionID: nil, peerName: nil, updatedAt: .distantPast)
     static func read() -> Self {
-        guard let data = UserDefaults(suiteName: suite)?.data(forKey: "listeningControl"),
-              let value = try? JSONDecoder().decode(Self.self, from: data) else {
-            return .init(streamID: nil, isOn: false, updatedAt: .distantPast)
+        decode(UserDefaults(suiteName: suite)?.data(forKey: storageKey))
+    }
+    static func decode(_ data: Data?) -> Self {
+        guard let data, let value = try? JSONDecoder().decode(Self.self, from: data) else {
+            return .disconnected
         }
         return value
     }
     func write() {
         guard let data = try? JSONEncoder().encode(self) else { return }
-        UserDefaults(suiteName: Self.suite)?.set(data, forKey: "listeningControl")
+        UserDefaults(suiteName: Self.suite)?.set(data, forKey: Self.storageKey)
         ControlCenter.shared.reloadControls(ofKind: Self.kind)
     }
     func isFresh(at now: Date = Date()) -> Bool {
-        streamID != nil && now.timeIntervalSince(updatedAt) >= 0 && now.timeIntervalSince(updatedAt) < 90
+        sessionID != nil && now.timeIntervalSince(updatedAt) >= 0 && now.timeIntervalSince(updatedAt) < 90
+    }
+    func status(at now: Date = Date()) -> String {
+        guard sessionID != nil else { return "Not connected" }
+        return isFresh(at: now) ? "Connected" : "Check connection"
     }
 }
 
-/// Executes in the app process and validates the exact stream, like Live Activity.
-struct RelayControlIntent: SetValueIntent, AudioPlaybackIntent {
-    static var title: LocalizedStringResource = "Set Relay listening"
-    @Parameter(title: "Listening") var value: Bool
-    @Parameter(title: "Stream") var streamID: String
-    init() {}
-    init(streamID: String) { self.streamID = streamID }
+@MainActor enum RelayConnectionActions {
+    static var disconnect: ((String) throws -> Void)?
+}
+
+enum RelayConnectionDestination: String, AppEnum {
+    case devices, disconnect
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Relay connection action"
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .devices: "Available devices", .disconnect: "Disconnect"
+    ]
+}
+
+/// OpenIntent brings the owning app forward. The widget never owns a connection,
+/// uses playback privileges for idle control, or writes a pretend disconnected state.
+struct RelayConnectionIntent: OpenIntent {
+    static var title: LocalizedStringResource = "Manage Relay connection"
+    @Parameter(title: "Action") var target: RelayConnectionDestination
+    @Parameter(title: "Session") var sessionID: String?
+    init() { target = .devices; sessionID = "" }
+    init(sessionID: String?) {
+        target = sessionID == nil ? .devices : .disconnect
+        self.sessionID = sessionID ?? ""
+    }
     func perform() async throws -> some IntentResult {
         try await MainActor.run {
-            guard !streamID.isEmpty, let apply = RelayActivityActions.apply else {
-                throw RelayActivityControlError.streamUnavailable
+            switch target {
+            case .devices:
+                RelayControlNavigation.shared.devicesRequest = UUID()
+            case .disconnect:
+                guard let sessionID, !sessionID.isEmpty, let disconnect = RelayConnectionActions.disconnect else {
+                    throw RelayConnectionControlError.sessionUnavailable
+                }
+                try disconnect(sessionID)
             }
-            try apply(streamID, !value)
         }
-        ControlCenter.shared.reloadControls(ofKind: RelayControlSnapshot.kind)
+        ControlCenter.shared.reloadControls(ofKind: RelayConnectionControlSnapshot.kind)
         return .result()
+    }
+}
+
+enum RelayConnectionControlError: LocalizedError {
+    case sessionUnavailable
+    var errorDescription: String? {
+        "That Relay connection is no longer active. Check the current device in Relay."
     }
 }

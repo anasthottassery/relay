@@ -9,7 +9,12 @@ import SwiftUI
 
 @main
 struct RelayApp: App {
-    init() { _ = RelayTransport.shared }
+    init() {
+        _ = RelayTransport.shared
+        RelayConnectionActions.disconnect = { sessionID in
+            try RelayTransport.shared.disconnect(sessionID: sessionID)
+        }
+    }
     var body: some Scene {
         WindowGroup {
             ContentView()

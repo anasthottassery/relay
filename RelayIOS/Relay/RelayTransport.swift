@@ -23,6 +23,8 @@ final class RelayTransport {
     private var nextControlSequence: UInt32 = 0
     private var pendingHelloRequestID: UUID?
     private var activeSessionID: UUID?
+    private var peerDeviceName: String?
+    private var lastConnectionControlUpdate = Date.distantPast
     private var peerAudioFormats: [RelayAudioFormat]?
     private var activeAudioFormat: RelayAudioFormat?
     private var activeAudioStreamRequestID: UUID?
@@ -55,12 +57,16 @@ final class RelayTransport {
     var onConnectionStatus: ((String) -> Void)?
     var onConnectionPhase: ((RelayConnectionPhase) -> Void)?
     private(set) var connectionPhase: RelayConnectionPhase = .disconnected {
-        didSet { onConnectionPhase?(connectionPhase) }
+        didSet {
+            publishConnectionControl()
+            onConnectionPhase?(connectionPhase)
+        }
     }
 
     init(pairingSecretProvider: @escaping () throws -> Data? = { try RelayPairingSecretStore.load(for: .iosPeer) }) {
         self.pairingSecretProvider = pairingSecretProvider
         print("Relay implementation:", RelayBuildIdentity.current)
+        RelayConnectionControlSnapshot.disconnected.write()
         let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
         self.metrics = metrics
         let player = RelayIOSAudioPlayer(metrics: metrics)
@@ -356,6 +362,21 @@ final class RelayTransport {
         metricsContext = context
     }
 
+    /// A stale Control Center tile must never disconnect a replacement session.
+    func disconnect(sessionID: String) throws {
+        guard connectionPhase == .connected, activeSessionID?.uuidString == sessionID else {
+            throw RelayConnectionControlError.sessionUnavailable
+        }
+        disconnect()
+    }
+
+    private func publishConnectionControl() {
+        let connected = connectionPhase == .connected
+        lastConnectionControlUpdate = Date()
+        RelayConnectionControlSnapshot(sessionID: connected ? activeSessionID?.uuidString : nil,
+            peerName: connected ? peerDeviceName : nil, updatedAt: lastConnectionControlUpdate).write()
+    }
+
     func disconnect() {
         guard let connection else { return }
         handleDisconnect(connection)
@@ -580,6 +601,7 @@ final class RelayTransport {
             authenticatedDeviceID = message.deviceID
             pendingHelloRequestID = nil
             activeSessionID = message.requestID
+            peerDeviceName = String((message.deviceName ?? "Mac").prefix(100))
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             connectionPhase = .connected
             onPeerAudioFormats?(peerAudioFormats)
@@ -727,7 +749,10 @@ final class RelayTransport {
             }
             let now = DispatchTime.now().uptimeNanoseconds
             if now >= startedAt {
-                metrics.recordRoundTripTime(nanoseconds: now - startedAt)
+                if Date().timeIntervalSince(lastConnectionControlUpdate) >= 30 {
+                publishConnectionControl()
+            }
+            metrics.recordRoundTripTime(nanoseconds: now - startedAt)
             }
         }
     }

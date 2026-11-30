@@ -20,7 +20,6 @@ import UIKit
     var onAvailability: ((String?) -> Void)?
 
     func update(streamID: UUID?, state: RelayListeningState) {
-        RelayControlSnapshot(streamID: streamID?.uuidString, isOn: state.phase == .playing, updatedAt: Date()).write()
         latest = Presentation(streamID: streamID, state: state)
         pending = latest
         if streamID == nil { timer?.cancel(); timer = nil }
@@ -34,7 +33,6 @@ import UIKit
     }
 
     func refresh() {
-        RelayControlSnapshot(streamID: latest.streamID?.uuidString, isOn: latest.state.phase == .playing, updatedAt: Date()).write()
         pending = latest; drain()
     }
 

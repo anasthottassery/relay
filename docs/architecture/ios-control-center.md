@@ -1,5 +1,40 @@
 # iPhone Control Center control
 
+**Current behavior (2026-11-29):** the connection action below supersedes the
+original listening-toggle behavior. Live Activity pause/resume stays separate.
+
+## Connection action
+
+The existing installed tile keeps its kind, but is now named **Relay connection**.
+It displays Connected for a recently confirmed authenticated connection, even
+when no audio stream exists. Tap opens the owning app and disconnects that exact
+session. A stale action cannot disconnect a replacement connection. When no
+session exists, tap opens the actual foreground device list; it does not choose
+a device or start audio automatically. An old cached session displays Check
+connection after 90 seconds, rather than pretending it is healthy.
+
+The snapshot contains only session ID, peer display name and time. Transport
+phase changes publish it; matched pongs refresh it at most once per 30 seconds.
+Playback and Live Activity refreshes no longer overwrite connection state.
+OpenIntent is intentional: idle connection management must execute in the owning
+app, not a widget process or through audio-playback privileges. Consequently
+Disconnect brings Relay forward and may require unlocking the phone.
+
+Public ControlWidget APIs do not expose a custom live-device sheet on normal
+long press. Long-press configuration in edit mode is system-owned. The supported
+fallback is tap-to-open the real device list. The separate Relay devices shortcut
+is retained. No fake nearby list, private API, background browsing or new
+background entitlement is introduced.
+
+Validation: all 22 iOS simulator tests passed on 2026-11-29, including a real
+local TLS session test for idle connection status and rejection of a stale
+disconnect action after reconnect. Physical Control Center checks remain pending:
+connected idle shows Connected; tap disconnects; disconnected tap shows nearby
+Macs; reconnect then invoke an old action without dropping the new session;
+Live Activity pause/resume still works.
+
+## Original implementation history
+
 2026-11-27 — `scratch/relay-v1-roadmap`.
 
 The existing widget extension now exposes **Relay listening**, a ControlWidget

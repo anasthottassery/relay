@@ -63,6 +63,31 @@ import RelaySecurity
         XCTAssertEqual(transport.connectionPhase, .disconnected)
     }
 
+    func testIdleControlSnapshotAndStaleDisconnectCannotAffectNewSession() async throws {
+        let original = RelayActivityActions.apply
+        defer { RelayActivityActions.apply = original }
+        let secret = Data(repeating: 0x70, count: 32)
+        let server = try ConnectionTestServer(secret: secret)
+        server.replyToHello = true
+        defer { server.stop() }
+        try await eventually { server.port != nil }
+        let transport = RelayTransport(pairingSecretProvider: { secret })
+        defer { transport.disconnect() }
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: try XCTUnwrap(server.port))
+        transport.connect(to: endpoint)
+        try await eventually { transport.connectionPhase == .connected }
+        let first = RelayConnectionControlSnapshot.read()
+        XCTAssertEqual(first.status(), "Connected")
+        XCTAssertEqual(transport.listeningState.phase, .stopped)
+        try transport.disconnect(sessionID: XCTUnwrap(first.sessionID))
+        XCTAssertNil(RelayConnectionControlSnapshot.read().sessionID)
+        transport.connect(to: endpoint)
+        try await eventually { transport.connectionPhase == .connected }
+        XCTAssertNotEqual(RelayConnectionControlSnapshot.read().sessionID, first.sessionID)
+        XCTAssertThrowsError(try transport.disconnect(sessionID: first.sessionID!))
+        XCTAssertEqual(transport.connectionPhase, .connected)
+    }
+
     private func eventually(_ condition: () -> Bool) async throws {
         for _ in 0..<500 {
             if condition() { return }
