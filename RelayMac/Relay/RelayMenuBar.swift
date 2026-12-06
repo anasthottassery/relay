@@ -23,9 +23,32 @@ struct RelayMenuBar: View {
                 .accessibilityLabel(model.listeningActionTitle)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.sharing && !model.listeningPaused)
             if model.starting { ProgressView("Starting…").controlSize(.small) }
-            Text(model.connected ? "iPhone connected" : "Connect from Relay on your iPhone.").font(.caption).foregroundStyle(.secondary)
+            Text(model.connected ? "\(model.receiverName ?? "iPhone") connected" : "Choose an available iPhone below.").font(.caption).foregroundStyle(.secondary)
             if let error = model.errorMessage { Text(error).font(.caption).foregroundStyle(.orange) }
             if model.sharing { Button("Stop Sharing", action: model.toggleSharing) }
+            Divider()
+            Text("Available devices").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if model.availableReceivers.isEmpty {
+                Text(model.receiverDiscoveryStatus).font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(model.availableReceivers) { device in
+                            Button { model.connectReceiver(device) } label: {
+                                HStack {
+                                    Image(systemName: "iphone")
+                                    Text(device.name).lineLimit(1)
+                                    Spacer()
+                                    if model.connectingReceiver == device.id { ProgressView().controlSize(.small) }
+                                    else { Text("Connect").font(.caption) }
+                                }
+                            }.disabled(model.connected || model.connectingReceiver != nil)
+                        }
+                    }
+                }.frame(height: min(CGFloat(model.availableReceivers.count) * 34, 136))
+            }
+            if model.connectingReceiver != nil { Text("Waiting for the iPhone to connect…").font(.caption) }
+            else { Button("Refresh devices", action: model.refreshReceivers).font(.caption) }
             Divider()
             Button("Pair an iPhone…") { show("Pair an iPhone") }
             Button("Settings…") { show("Settings") }

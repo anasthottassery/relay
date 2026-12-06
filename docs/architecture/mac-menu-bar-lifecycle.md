@@ -98,3 +98,11 @@ window lifecycle. The clean signed Mac build succeeded and its signature verifie
 The running app must quit/relaunch to load changed menu registrations; building
 alone does not update a live process. Physical menu interaction remains a manual
 acceptance check because the computer-use inspection service has been failing.
+
+## Nearby devices (2026-11-30)
+
+The popover now lists real foreground iPhone advertisements with Connect actions.
+Connections use authenticated invitations and retain the normal iPhone-to-Mac
+transport. See [Mac device invitations](mac-device-invitations.md) for lifecycle,
+security limits and physical tests. Left-click playback and right-click menu
+routing remain unchanged.

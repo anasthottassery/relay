@@ -9,6 +9,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_relay-audio._tcp</string>
+        <string>_relay-recv._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Relay uses the local network to advertise this Mac and stream audio with nearby Relay devices.</string>

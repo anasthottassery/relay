@@ -8,7 +8,19 @@ public enum RelayTLSParameters {
     /// Creates TLS 1.2 Network.framework parameters that require the Relay V1
     /// 256-bit pre-shared pairing key. There is no plaintext fallback.
     public static func make(preSharedKey: Data) throws -> NWParameters {
-        guard preSharedKey.count == RelayPairingSecretStore.secretLength else {
+        try make(keys: [(pskIdentity, preSharedKey)])
+    }
+
+    /// Distinct identities let a foreground iPhone accept invitations from its paired Macs.
+    static func invitationParameters(keys: [UUID: Data]) throws -> NWParameters {
+        try make(keys: keys.sorted { $0.key.uuidString < $1.key.uuidString }.map {
+            (Data(("relay-invite-v1-" + $0.key.uuidString).utf8), $0.value)
+        })
+    }
+
+    private static func make(keys: [(Data, Data)]) throws -> NWParameters {
+        guard !keys.isEmpty, keys.count <= 64,
+              keys.allSatisfy({ $0.1.count == RelayPairingSecretStore.secretLength }) else {
             throw RelayPairingSecretError.invalidSecretLength
         }
 
@@ -32,17 +44,19 @@ public enum RelayTLSParameters {
             tlsOptions.securityProtocolOptions,
             false
         )
-        let key = [UInt8](preSharedKey)
-        let identity = [UInt8](pskIdentity)
-        key.withUnsafeBufferPointer { keyBuffer in
-            identity.withUnsafeBufferPointer { identityBuffer in
-                RelayTLSBridgeAddPreSharedKey(
-                    tlsOptions.securityProtocolOptions,
-                    keyBuffer.baseAddress,
-                    keyBuffer.count,
-                    identityBuffer.baseAddress,
-                    identityBuffer.count
-                )
+        for (identityData, keyData) in keys {
+            let key = [UInt8](keyData)
+            let identity = [UInt8](identityData)
+            key.withUnsafeBufferPointer { keyBuffer in
+                identity.withUnsafeBufferPointer { identityBuffer in
+                    RelayTLSBridgeAddPreSharedKey(
+                        tlsOptions.securityProtocolOptions,
+                        keyBuffer.baseAddress,
+                        keyBuffer.count,
+                        identityBuffer.baseAddress,
+                        identityBuffer.count
+                    )
+                }
             }
         }
         let tcpOptions = NWProtocolTCP.Options()

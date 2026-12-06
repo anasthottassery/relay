@@ -87,6 +87,7 @@ final class RelayTransport {
     var onConnectionStatus: ((String) -> Void)?
     var onPairingCode: ((String?) -> Void)?
     var onPeerReady: ((Bool) -> Void)?
+    var onPeerIdentity: ((UUID?, String) -> Void)?
 
     init(audioPlayer: RelayAudioPlayer,
          pairingSecretProvider: @escaping () throws -> Data = { try RelayPairingSecretStore.loadOrCreateHostSecret() },
@@ -782,6 +783,7 @@ final class RelayTransport {
         case .hello:
             activeSessionID = message.requestID
             cancelListenerRetry()
+            onPeerIdentity?(message.deviceID, String((message.deviceName ?? "iPhone").prefix(80)))
             onPeerReady?(true)
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")

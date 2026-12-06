@@ -1,10 +1,48 @@
 import SwiftUI
 import Combine
 import AppKit
+import RelaySecurity
 
 @MainActor final class RelayMacModel: ObservableObject {
     let transport = RelayTransport(audioPlayer: RelayAudioPlayer())
     @Published var connected = false
+    @Published private(set) var availableReceivers: [RelayReceiverBrowser.Device] = []
+    @Published private(set) var connectingReceiver: UUID?
+    @Published private(set) var receiverName: String?
+    @Published private(set) var receiverDiscoveryStatus = "Looking for available iPhones…"
+    private let receiverBrowser = RelayReceiverBrowser()
+    private let invitation = RelayReceiverInvitationClient()
+    private var connectionTimeout: Task<Void, Never>?
+
+    func refreshReceivers() {
+        guard connectingReceiver == nil else { return }
+        receiverBrowser.stop(); receiverBrowser.start()
+    }
+    func connectReceiver(_ device: RelayReceiverBrowser.Device) {
+        guard !connected, connectingReceiver == nil,
+              availableReceivers.contains(where: { $0.id == device.id }) else { return }
+        connectingReceiver = device.id; errorMessage = nil
+        do {
+            try invitation.connect(to: device.endpoint, receiverID: device.id,
+                hostID: RelayDeviceIdentity.hostID(), key: RelayPairingSecretStore.loadOrCreateHostSecret()) { [weak self] accepted in
+                guard let self, self.connectingReceiver == device.id else { return }
+                if !accepted {
+                    self.connectingReceiver = nil
+                    self.connectionTimeout?.cancel(); self.connectionTimeout = nil
+                    self.errorMessage = "Could not connect. Keep Relay open on the iPhone and pair it with this Mac."
+                }
+            }
+            connectionTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(18)) } catch { return }
+                guard let self, !self.connected, self.connectingReceiver == device.id else { return }
+                self.connectingReceiver = nil; self.invitation.cancel()
+                self.errorMessage = "The iPhone did not connect. Open Relay there and try again."
+            }
+        } catch {
+            connectingReceiver = nil
+            errorMessage = "Could not prepare a secure connection. Open pairing settings and retry."
+        }
+    }
     @Published var sharing = false
     @Published var starting = false
     @Published private(set) var listeningPaused = false
@@ -55,10 +93,19 @@ import AppKit
     func start() {
             guard !configured else { return }
             configured = true
+            receiverBrowser.onDevices = { [weak self] in self?.availableReceivers = $0 }
+            receiverBrowser.onStatus = { [weak self] in self?.receiverDiscoveryStatus = $0 }
+            receiverBrowser.start()
+            transport.onPeerIdentity = { [weak self] _, name in self?.receiverName = name }
             transport.onServerStatus = { [weak self] in self?.serverStatus = $0 }
             transport.onConnectionStatus = { [weak self] in self?.peerStatus = $0 }
             transport.onPeerReady = { [weak self] ready in
                 self?.connected = ready
+                if ready {
+                    self?.connectingReceiver = nil
+                    self?.connectionTimeout?.cancel(); self?.connectionTimeout = nil
+                    self?.invitation.cancel()
+                } else { self?.receiverName = nil }
                 if !ready { self?.finishListeningRequest(); self?.listeningPaused = false }
             }
             transport.onRemoteListeningState = { [weak self] paused in

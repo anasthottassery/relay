@@ -14,6 +14,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_relay-audio._tcp</string>
+        <string>_relay-recv._tcp</string>
 	</array>
 </dict>
 </plist>

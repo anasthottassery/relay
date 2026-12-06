@@ -492,7 +492,8 @@ final class RelayTransport {
         guard let connection else { return }
         let hello = RelayControlMessage(
             kind: .hello,
-            deviceName: "RelayIOS",
+            deviceName: UIDevice.current.name,
+            deviceID: RelayReceiverDiscovery.identity(),
             supportedAudioFormats: RelayAudioFormat.standardCapabilities
         )
         pendingHelloRequestID = hello.requestID

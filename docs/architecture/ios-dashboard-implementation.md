@@ -199,3 +199,10 @@ Start listening now requests Mac capture over authenticated protocol v7. After
 loss, Resume reconnects only the previous trusted Mac and then requests sharing.
 Ordinary Connect / foreground / discovery remain idle. See [explicit Resume recovery](explicit-resume-recovery.md)
 for request correlation, cancellation, tests and platform limits.
+
+## Mac-initiated connection (2026-11-30)
+
+A foreground, disconnected dashboard with an authenticated paired Mac advertises
+receiver availability. A valid invitation from a paired Mac enters the existing
+connection path with no queued sharing intent. Backgrounding withdraws availability;
+it does not cancel an established connection. See [Mac device invitations](mac-device-invitations.md).

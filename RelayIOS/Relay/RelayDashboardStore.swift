@@ -39,6 +39,7 @@ import RelaySecurity
     private let transport: RelayTransport
     private let endpointForDevice: @MainActor (Device) -> NWEndpoint
     private let browser = RelayPeerBrowser()
+    private var receiverAvailability: RelayReceiverInvitationServer?
     private let engine = RelayAudioEngine()
     private var formats: [RelayAudioFormat]?
     private let defaults: UserDefaults
@@ -187,6 +188,34 @@ import RelaySecurity
             // idle, paused and playing sessions; only cancel incomplete attempts.
             if !connected { disconnect() }
         }
+        updateReceiverAvailability()
+    }
+    private func updateReceiverAvailability() {
+        guard foreground, !connected, !busy else {
+            receiverAvailability?.stop(); receiverAvailability = nil; return
+        }
+        guard receiverAvailability == nil else { return }
+        let keys = Dictionary(uniqueKeysWithValues: devices.filter(\.trusted).compactMap { device -> (UUID, Data)? in
+            guard let key = try? RelayDeviceIdentity.secret(for: device.id) else { return nil }
+            return (device.id, key)
+        })
+        guard !keys.isEmpty else { return }
+        let availability = RelayReceiverInvitationServer(receiverID: RelayReceiverDiscovery.identity(),
+            name: UIDevice.current.name, keys: keys, canAccept: { [weak self] host in
+                guard let self else { return false }
+                return self.foreground && !self.connected && !self.busy && self.devices.contains { $0.id == host && $0.trusted }
+            }, accepted: { [weak self] host in
+                guard let self, self.foreground, !self.connected, !self.busy,
+                      let device = self.devices.first(where: { $0.id == host && $0.trusted }) else { return }
+                self.resumeAfterConnect = nil // A Mac connection request does not authorize audio.
+                self.beginConnection(device)
+            })
+        availability.onFailure = { [weak self] in
+            self?.receiverAvailability = nil
+            self?.message = "iPhone availability could not be advertised. Reopen Relay to retry."
+        }
+        do { try availability.start(); receiverAvailability = availability }
+        catch { message = "iPhone availability could not be advertised. Reopen Relay to retry." }
     }
     func available(_ device: Device) -> Bool { peers.contains { $0.name == device.service } }
     func eligible(_ device: Device) -> Bool {
@@ -218,6 +247,7 @@ import RelaySecurity
         beginConnection(device)
     }
     private func beginConnection(_ device: Device) {
+        receiverAvailability?.stop(); receiverAvailability = nil
         selected = device; manualDisconnect = false; attemptRecorded = false
         connectionError = nil
         connection = .connecting
@@ -265,6 +295,7 @@ import RelaySecurity
             stopDeveloper(); pendingPair = nil; pairingTimeout?.cancel()
             if foreground { browser.startBrowsing() }
         }
+        updateReceiverAvailability()
     }
     private func failedAttempt() {
         if let device = selected, !attemptRecorded {
@@ -323,6 +354,7 @@ import RelaySecurity
             }
             devices.removeAll { $0.id == device.id }; _ = history.forget(device.id.uuidString)
             persistDevices(); suggestions.removeAll { $0.id == device.id }
+            receiverAvailability?.stop(); receiverAvailability = nil; updateReceiverAvailability()
         } catch { message = "Could not remove pairing. Unlock your iPhone and try again." }
     }
     private func persistDevices() {
