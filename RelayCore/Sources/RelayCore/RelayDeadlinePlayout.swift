@@ -8,7 +8,10 @@ public struct RelayDeadlinePlayout: Sendable {
         public let packet: RelayPacket
         public let concealed: Bool
     }
-    public let targetPackets: Int
+    public private(set) var targetPackets: Int
+    public let maximumTargetPackets: Int
+    public private(set) var targetAdjustments: UInt64 = 0
+    public private(set) var addedDelayNanoseconds: UInt64 = 0
     public let capacity: Int
     public let intervalNanoseconds: UInt64 = 10_000_000
     private let silence: Data
@@ -16,7 +19,9 @@ public struct RelayDeadlinePlayout: Sendable {
     private var expected: UInt32?
     private var deadline: UInt64 = 0
     private var lastPlayedSequence: UInt32?
+    private var newestArrival: UInt32?
     private var consecutiveConcealed = 0
+    private var starvationPackets: Int { min(capacity, 32) }
     private var recoveryCandidate: (sequence: UInt32, startedAt: UInt64, count: Int)?
     private var clock = RelayClockDiscipline()
     private let correctClockDrift: Bool
@@ -25,8 +30,10 @@ public struct RelayDeadlinePlayout: Sendable {
     public private(set) var skippedDeadlines: UInt64 = 0
 
     public init(payloadBytes: Int, targetPackets: Int = 8, capacity: Int = 32,
-                correctClockDrift: Bool = false) {
-        precondition(payloadBytes > 0 && targetPackets > 0 && capacity > targetPackets)
+                correctClockDrift: Bool = false, maximumTargetPackets: Int? = nil) {
+        let maximum = maximumTargetPackets ?? targetPackets
+        precondition(payloadBytes > 0 && targetPackets > 0 && maximum >= targetPackets && capacity > maximum)
+        self.maximumTargetPackets = maximum
         self.targetPackets = targetPackets; self.capacity = capacity
         self.correctClockDrift = correctClockDrift
         silence = Data(repeating: 0, count: payloadBytes)
@@ -39,8 +46,17 @@ public struct RelayDeadlinePlayout: Sendable {
             return .accepted
         }
         let distance = Int32(bitPattern: packet.sequence &- expected)
+        let progresses = newestArrival.map { Int32(bitPattern: packet.sequence &- $0) > 0 } ?? true
+        if progresses { newestArrival = packet.sequence }
         guard distance >= 0 else {
-            return recoverAfterCapturePause(packet, now: now) ? .resynchronized : .late
+            if recoverAfterCapturePause(packet, now: now) { return .resynchronized }
+            // Do not learn jitter from replayed/reordered old audio, packet absence,
+            // or a producer that has stopped its sequence clock for a long time.
+            if progresses, consecutiveConcealed < starvationPackets,
+               lastPlayedSequence.map({ Int32(bitPattern: packet.sequence &- $0) > 0 }) ?? true {
+                growTarget(forLateDistance: distance, now: now)
+            }
+            return .late
         }
         if Int(distance) >= capacity {
             // Recover fresh audio after a long outage/clock divergence instead
@@ -56,6 +72,7 @@ public struct RelayDeadlinePlayout: Sendable {
     private mutating func anchor(_ packet: RelayPacket, now: UInt64) {
         packets.removeAll(keepingCapacity: true)
         expected = packet.sequence
+        newestArrival = packet.sequence
         deadline = now + UInt64(targetPackets) * intervalNanoseconds
         packets[packet.sequence] = packet
         consecutiveConcealed = 0
@@ -63,11 +80,36 @@ public struct RelayDeadlinePlayout: Sendable {
         clock.reset()
     }
 
+    /// Add slack to future deadlines; never replay a sequence already output.
+    /// Using the shifted deadline in the next observation prevents a single
+    /// delayed burst from increasing the target once for every packet in it.
+    private mutating func growTarget(forLateDistance distance: Int32, now: UInt64) {
+        guard targetPackets < maximumTargetPackets else { return }
+        let headroom = UInt64(maximumTargetPackets - targetPackets) * intervalNanoseconds
+        let behind = UInt64(-Int64(distance)) * intervalNanoseconds
+        let lateBy: UInt64
+        if now >= deadline {
+            lateBy = min(now - deadline, headroom) + min(behind, headroom)
+        } else {
+            guard behind > deadline - now else { return }
+            lateBy = min(behind - (deadline - now), headroom)
+        }
+        // Two packet intervals of margin avoid chasing tiny changes in the tail.
+        let extra = min(maximumTargetPackets - targetPackets,
+                        Int((lateBy + intervalNanoseconds - 1) / intervalNanoseconds) + 2)
+        let delay = UInt64(extra) * intervalNanoseconds
+        targetPackets += extra
+        targetAdjustments += 1
+        addedDelayNanoseconds += delay
+        deadline += delay
+        clock.reset()
+    }
+
     /// A paused producer may resume behind the clock that advanced through
     /// silence. Recover only after sustained starvation and observable forward
     /// progress. A delayed burst or duplicate must not immediately rewind time.
     private mutating func recoverAfterCapturePause(_ packet: RelayPacket, now: UInt64) -> Bool {
-        guard consecutiveConcealed >= capacity, packets.isEmpty else { return false }
+        guard consecutiveConcealed >= starvationPackets, packets.isEmpty else { return false }
         if let lastPlayedSequence,
            Int32(bitPattern: packet.sequence &- lastPlayedSequence) <= 0 { return false }
         guard let candidate = recoveryCandidate else {
@@ -108,7 +150,7 @@ public struct RelayDeadlinePlayout: Sendable {
             consecutiveConcealed = 0
             recoveryCandidate = nil
         } else {
-            consecutiveConcealed = min(capacity, consecutiveConcealed + 1)
+            consecutiveConcealed = min(starvationPackets, consecutiveConcealed + 1)
             if consecutiveConcealed >= 4 { clock.reset() }
         }
         self.expected = expected &+ 1
