@@ -1,6 +1,7 @@
 import AppIntents
 import Combine
 import Foundation
+import WidgetKit
 
 /// In-memory navigation only: no device cache, credentials or background browsing.
 @MainActor final class RelayControlNavigation: ObservableObject {
@@ -33,12 +34,14 @@ enum RelayResumeDestination: String, AppEnum {
     static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [.listening: "Resume"]
 }
 
-struct RelayResumeIntent: OpenIntent {
+struct RelayResumeIntent: AudioPlaybackIntent {
+    static var supportedModes: IntentModes { [.background] }
     static var title: LocalizedStringResource = "Resume Relay"
     @Parameter(title: "Destination") var target: RelayResumeDestination
     init() { target = .listening }
     func perform() async throws -> some IntentResult {
-        await MainActor.run { RelayControlNavigation.shared.resumeRequest = UUID() }
+        defer { ControlCenter.shared.reloadControls(ofKind: RelayConnectionControlSnapshot.kind) }
+        try await RelayPlaybackControlActions.request(streamID: RelayConnectionControlSnapshot.read().streamID, playing: true)
         return .result()
     }
 }

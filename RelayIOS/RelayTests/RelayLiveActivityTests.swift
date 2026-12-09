@@ -1,4 +1,5 @@
 import Foundation
+import AppIntents
 import RelayCore
 import Testing
 import UIKit
@@ -50,11 +51,47 @@ import UIKit
         #expect(playbackCalls == 0)
     }
 
-    @Test func resumeShortcutQueuesOnlyAnExplicitForegroundRequest() async throws {
-        defer { RelayControlNavigation.shared.resumeRequest = nil }
+    @Test func resumeShortcutAwaitsBackgroundRecoveryWithoutNavigation() async throws {
+        let original = RelayPlaybackControlActions.apply
+        let originalResume = RelayPlaybackControlActions.resumePrevious
+        defer {
+            RelayPlaybackControlActions.apply = original
+            RelayPlaybackControlActions.resumePrevious = originalResume
+            RelayControlNavigation.shared.resumeRequest = nil
+        }
+        var resumes = 0
+        RelayPlaybackControlActions.apply = { _, _ in false }
+        RelayPlaybackControlActions.resumePrevious = { resumes += 1 }
         RelayControlNavigation.shared.resumeRequest = nil
         _ = try await RelayResumeIntent().perform()
-        #expect(RelayControlNavigation.shared.resumeRequest != nil)
+        #expect(resumes == 1)
+        #expect(RelayControlNavigation.shared.resumeRequest == nil)
+        #expect(RelayResumeIntent.supportedModes == [.background])
+    }
+
+    @Test func mainPlaybackIntentRecoversInBackgroundAndNeverReconnectsForPause() async throws {
+        let original = RelayPlaybackControlActions.apply
+        let originalResume = RelayPlaybackControlActions.resumePrevious
+        defer {
+            RelayPlaybackControlActions.apply = original
+            RelayPlaybackControlActions.resumePrevious = originalResume
+        }
+        var resumes = 0
+        RelayPlaybackControlActions.apply = { _, _ in false }
+        RelayPlaybackControlActions.resumePrevious = { resumes += 1 }
+        let intent = RelayPlaybackControlIntent(streamID: nil)
+        intent.value = false
+        _ = try await intent.perform()
+        #expect(resumes == 0)
+        intent.value = true
+        _ = try await intent.perform()
+        #expect(resumes == 1)
+        #expect(RelayPlaybackControlIntent.supportedModes == [.background])
+        #expect(RelayControlNavigation.shared.resumeRequest == nil)
+        RelayPlaybackControlActions.resumePrevious = { throw RelayControlResumeError.timedOut }
+        await #expect(throws: RelayControlResumeError.self) { _ = try await intent.perform() }
+        RelayPlaybackControlActions.resumePrevious = nil
+        await #expect(throws: RelayConnectionControlError.self) { _ = try await intent.perform() }
     }
 
     @Test func controlLogoLoadsAsASymbolAtControlSizes() throws {
@@ -85,11 +122,25 @@ import UIKit
         RelayPlaybackControlActions.apply = nil
         #expect(try !RelayPlaybackControlActions.perform(streamID: nil, playing: false))
     }
-    @Test func CachedConnectionIntentForwardsToPlaybackInsteadOfDisconnecting() async throws {
-        defer { RelayControlNavigation.shared.playbackRequest = nil }
+    @Test func cachedConnectionIntentRecoversWithoutForegroundNavigation() async throws {
+        let original = RelayPlaybackControlActions.apply
+        let originalResume = RelayPlaybackControlActions.resumePrevious
+        let snapshot = RelayConnectionControlSnapshot.read()
+        defer {
+            RelayPlaybackControlActions.apply = original
+            RelayPlaybackControlActions.resumePrevious = originalResume
+            snapshot.write()
+            RelayControlNavigation.shared.playbackRequest = nil
+        }
+        var resumes = 0
+        RelayPlaybackControlActions.apply = { _, _ in false }
+        RelayPlaybackControlActions.resumePrevious = { resumes += 1 }
+        RelayConnectionControlSnapshot.disconnected.write()
         RelayControlNavigation.shared.playbackRequest = nil
         _ = try await RelayConnectionIntent().perform()
-        #expect(RelayControlNavigation.shared.playbackRequest != nil)
+        #expect(resumes == 1)
+        #expect(RelayControlNavigation.shared.playbackRequest == nil)
+        #expect(RelayConnectionIntent.supportedModes == [.background])
     }
     @Test func connectionStatusDoesNotConfuseIdleWithDisconnectedOrTrustStaleData() throws {
         let now = Date()

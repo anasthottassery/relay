@@ -2,9 +2,9 @@
 
 2026-12-09 · `scratch/relay-v1-roadmap`
 
-Implementation step 1 adds the app-owned state and bounded coordinator API.
-The next focused commit wires the scene and Control Center intents to this API.
-The integration design and combined validation below describe both steps.
+Implemented in two focused steps: the bounded coordinator and loopback tests,
+then shared scene ownership and Control Center intent wiring.
+Build label: `background-control-resume-20261209`.
 
 ## Problem and direction
 
@@ -98,6 +98,8 @@ Intent tests cover background mode, no navigation request, disconnected Pause,
 error propagation, the cached action and the separate Resume shortcut.
 
 On 2026-12-09, all 37 iOS tests passed with zero failures and zero skips.
+The final signed physical-iPhone build passed and its app/extension signatures
+verified successfully. The final build produced no compiler warnings.
 Physical Control Center launch and playback are not established by these tests.
 
 Physical acceptance: with an unlocked phone and a previously authenticated Mac,

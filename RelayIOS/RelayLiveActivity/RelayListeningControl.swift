@@ -13,7 +13,7 @@ struct RelayListeningControl: ControlWidget {
             }
         }
         .displayName("Relay")
-        .description("Pause or resume listening. When disconnected, open Relay to reconnect to your previous Mac and start sharing.")
+        .description("Pause or resume listening. When disconnected, reconnect to your previous trusted Mac and start sharing.")
     }
     struct Provider: ControlValueProvider {
         var previewValue: RelayConnectionControlSnapshot { .disconnected }
@@ -44,6 +44,6 @@ struct RelayResumeControl: ControlWidget {
             }
         }
         .displayName("Resume Relay")
-        .description("Open Relay, reconnect to your previous trusted Mac if needed, and start listening.")
+        .description("Reconnect to your previous trusted Mac if needed and start listening without opening Relay.")
     }
 }

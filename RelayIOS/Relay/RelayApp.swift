@@ -10,10 +10,11 @@ import SwiftUI
 @main
 struct RelayApp: App {
     init() {
-        _ = RelayTransport.shared
+        let store = RelayDashboardStore.shared
         RelayPlaybackControlActions.apply = { streamID, playing in
             try RelayTransport.shared.applyControlPlayback(streamID: streamID, playing: playing)
         }
+        RelayPlaybackControlActions.resumePrevious = { try await store.resumeFromControl() }
     }
     var body: some Scene {
         WindowGroup {

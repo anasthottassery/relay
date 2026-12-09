@@ -44,12 +44,13 @@ flowchart TD
 ```
 
 The dashboard exposes Start listening when connected idle and Resume on the
-previous Mac after loss. A separate **Resume Relay** Control Center control uses
-OpenIntent to open the app and enqueue one explicit foreground action. iOS may
-require unlocking. The main Relay tile now pauses/resumes live playback and invokes this same
-foreground recovery when no stream is available. The earlier connection /
-Disconnect tile was superseded by the later 2026-11-30 playback correction. Public ControlWidget
-APIs do not expose an arbitrary live-device list on normal long press.
+previous Mac after loss. As of 2026-12-09, the main Relay tile and separate
+Resume Relay Control Center shortcut use an awaited **background AudioPlaybackIntent**
+instead of foreground navigation. They reconnect to the previous trusted Mac and
+request sharing without opening the dashboard when the system permits execution
+and credentials are accessible. See [background resume](control-center-background-resume.md)
+for cancellation, readiness and locked-device limits. Public ControlWidget APIs
+still do not expose an arbitrary live-device list on normal long press.
 
 Only the last successfully authenticated identity is stored in local preferences;
 credentials remain in Keychain. Resume revalidates trust and authenticates that
@@ -105,10 +106,12 @@ Physical checklist:
 1. Update both apps. Connect the paired Mac once without sharing. Lock the iPhone
    until the idle connection drops, unlock and tap Resume. Confirm reconnect and
    audible Mac audio without touching Share Mac Audio on the Mac.
-2. Repeat using **Resume Relay** from Control Center. Unlock if requested. Confirm
-   ordinary app opening / unlocking alone never starts audio.
+2. Repeat using the main **Relay** tile and **Resume Relay** from Control Center.
+   Confirm the dashboard stays closed on a permitted background start; unlock and
+   retry if credentials are unavailable. Ordinary app opening / unlocking alone
+   must never start audio.
 3. Tap the main **Relay** tile while playing and paused; it must pause/resume.
-   With no active stream, tap it to request foreground reconnect/start. Long press
+   With no active stream, tap it to request background reconnect/start without opening Relay. Long press
    has only system-owned behavior; Relay devices opens the actual device list.
 4. Turn off the Mac or deny capture permission. Confirm a bounded error, no false
    Sharing state, and successful retry after fixing the cause.

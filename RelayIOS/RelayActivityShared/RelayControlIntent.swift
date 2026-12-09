@@ -38,8 +38,17 @@ nonisolated struct RelayConnectionControlSnapshot: Codable, Equatable, Sendable 
 }
 
 @MainActor enum RelayPlaybackControlActions {
-    /// True means the live stream handled the command. False requests foreground recovery.
+    /// True means the live stream handled the command; recovery stays in the app process.
     static var apply: ((String?, Bool) throws -> Bool)?
+    static var resumePrevious: (() async throws -> Void)?
+
+    static func request(streamID: String?, playing: Bool) async throws {
+        if try perform(streamID: streamID, playing: playing) { return }
+        // A stale Pause action never authorizes a new connection or audio stream.
+        guard playing else { return }
+        guard let resumePrevious else { throw RelayConnectionControlError.sessionUnavailable }
+        try await resumePrevious()
+    }
 
     static func perform(streamID: String?, playing: Bool) throws -> Bool {
         guard let apply else { return false }
@@ -47,29 +56,18 @@ nonisolated struct RelayConnectionControlSnapshot: Codable, Equatable, Sendable 
     }
 }
 
-/// Live playback stays in the owning app via AudioPlaybackIntent. Reconnection
-/// deliberately foregrounds the app so discovery, Keychain and errors are visible.
+/// AudioPlaybackIntent runs the explicit playback action in the owning app.
+/// Await reconnect/start without requesting a foreground scene.
 struct RelayPlaybackControlIntent: SetValueIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Set Relay playback"
-    static var supportedModes: IntentModes { [.foreground(.dynamic)] }
+    static var supportedModes: IntentModes { [.background] }
     @Parameter(title: "Playing") var value: Bool
     @Parameter(title: "Stream") var streamID: String?
     init() {}
     init(streamID: String?) { self.streamID = streamID }
     func perform() async throws -> some IntentResult {
-        let handled = try await MainActor.run {
-            try RelayPlaybackControlActions.perform(streamID: streamID, playing: value)
-        }
-        if !handled {
-            if systemContext.currentMode == .background {
-                guard systemContext.currentMode.canContinueInForeground else {
-                    throw RelayConnectionControlError.sessionUnavailable
-                }
-                try await continueInForeground(alwaysConfirm: false)
-            }
-            await MainActor.run { RelayControlNavigation.shared.resumeRequest = UUID() }
-        }
-        ControlCenter.shared.reloadControls(ofKind: RelayConnectionControlSnapshot.kind)
+        defer { ControlCenter.shared.reloadControls(ofKind: RelayConnectionControlSnapshot.kind) }
+        try await RelayPlaybackControlActions.request(streamID: streamID, playing: value)
         return .result()
     }
 }
@@ -77,7 +75,7 @@ struct RelayPlaybackControlIntent: SetValueIntent, AudioPlaybackIntent {
 enum RelayConnectionControlError: LocalizedError {
     case sessionUnavailable
     var errorDescription: String? {
-        "Open Relay to reconnect to your previous Mac and resume listening."
+        "Relay could not start its playback service. Open Relay once, then retry this control."
     }
 }
 
@@ -88,14 +86,18 @@ enum RelayConnectionDestination: String, AppEnum {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Relay connection action"
     static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [.devices: "Available devices", .disconnect: "Disconnect"]
 }
-struct RelayConnectionIntent: OpenIntent {
+struct RelayConnectionIntent: AudioPlaybackIntent {
+    static var supportedModes: IntentModes { [.background] }
     static var title: LocalizedStringResource = "Manage Relay connection"
     static var isDiscoverable: Bool { false }
     @Parameter(title: "Action") var target: RelayConnectionDestination
     @Parameter(title: "Session") var sessionID: String?
     init() { target = .devices }
     func perform() async throws -> some IntentResult {
-        await MainActor.run { RelayControlNavigation.shared.playbackRequest = UUID() }
+        let snapshot = RelayConnectionControlSnapshot.read()
+        defer { ControlCenter.shared.reloadControls(ofKind: RelayConnectionControlSnapshot.kind) }
+        try await RelayPlaybackControlActions.request(streamID: snapshot.streamID,
+            playing: !(snapshot.playing == true && snapshot.isFresh()))
         return .result()
     }
 }

@@ -4,7 +4,7 @@ import RelayCore
 
 struct ContentView: View {
     @ObservedObject private var controlNavigation = RelayControlNavigation.shared
-    @StateObject private var store = RelayDashboardStore()
+    @ObservedObject private var store = RelayDashboardStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
