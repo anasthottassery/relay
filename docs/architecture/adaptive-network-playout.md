@@ -109,4 +109,6 @@ warmup and grew once. Five-minute simulations with ±1000 ppm source clocks also
 had no post-warmup concealment and stayed below the 64-packet capacity. Their
 maximum synthetic source-to-deadline ages were approximately 395 and 417 ms,
 illustrating why the target is not a hard latency cap. The live receiver now uses
-this factory at startup and resume. Physical listening remains pending; see the [device checklist](../testing/adaptive-network-playout.md).
+this factory at startup and resume. Initial physical listening reports noticeably
+fewer breaks, but residual breakup remains unresolved; see the
+[device results and checklist](../testing/adaptive-network-playout.md).

@@ -2,7 +2,8 @@
 
 Build label: `adaptive-media-buffer-20261208`.
 Policy: [adaptive network playout](../architecture/adaptive-network-playout.md).
-Physical 2.4 GHz listening acceptance is **pending**, not implied by build success.
+Initial physical listening reports **noticeably fewer breaks**, but remaining
+breakup is unresolved. This is partial improvement, not release acceptance.
 
 ## Reproduction and automated evidence
 
@@ -30,8 +31,8 @@ Swift Testing tests. iOS integration: 27 simulator tests passed with zero failur
 and zero skips. Mac integration: 22 tests passed (23 parameterized executions),
 zero failures and zero skips. The signed physical-iPhone build passed; signing profiles were
 refreshed through Xcode without changing project signing settings. The updated
-iPhone app was installed successfully on December 8; physical listening is not
-yet verified.
+iPhone app was installed successfully on December 8. Initial physical results
+are recorded below; continuous smooth playback is not yet verified.
 
 Five-minute burst simulations produced no post-warmup concealment but reached
 395–417 ms of synthetic source-to-deadline age. The 300 ms target cap is **not**
@@ -86,3 +87,42 @@ increase the cap without a latency decision. Inspect loss, arrival timing, sende
 and renderer reports first. This bounded change cannot repair permanent packet
 loss or arbitrary half-second/multi-second delivery outages. Codec/FEC or further
 network work requires separate evidence and review.
+
+## Initial physical result
+
+The user reports that breaking noticeably decreased on the updated build.
+The two newest retrieved reports both identify `adaptive-media-buffer-20261208`.
+They contain paused intervals and later interruption/connection termination,
+so they are not clean uninterrupted A/B baselines.
+
+| Measurement | Run `4482D0CF…` | Run `B3CA9ADA…` |
+| --- | ---: | ---: |
+| Deadline packets sent to the player | 6,146 | 1,230 |
+| Concealed packets | 128 | 38 |
+| Late packets | 59 | 16 |
+| Expired partial packets | 65 | 41 |
+| Adaptive target increases | 3 | 3 |
+| Added deadline shift summed across the run | 220 ms | 220 ms |
+| Intentionally discarded packets while paused | 498 | 1,714 |
+| Maximum complete-packet callback interval | 450.73 ms | 433.73 ms |
+| Renderer underruns / overflow chunks | 2 / 0 | 2 / 0 |
+
+Full run IDs: `4482D0CF-5ECB-4D9B-B2E4-3C1066AAFFE8` and
+`B3CA9ADA-6740-4A0F-B6C1-20C7E1100CB2`. The first report ended paused for
+`audioUnavailable`; the second includes stopped/background state. Both final
+target snapshots show 80 ms after lifecycle reset. Three adjustments totaling
+220 ms do not prove that one uninterrupted timeline reached 300 ms, since
+counters span resets. No IP receive timestamps were available.
+
+The counters confirm that the new policy ran and that some substituted audio
+remained. They cannot place each break before or after adaptation, establish the
+active-playback timing of the largest arrival gap, or separate radio delay from
+application callback delay. Late, expired and concealed counts overlap. Renderer
+silence also includes startup/rebuffering and should not be labeled audible
+network loss. No percentage improvement is claimed from these different runs.
+
+Next acceptance gate: distinguish startup/resume adjustment from recurring
+breaks during uninterrupted playback, then run the controlled two-minute case
+above. If recurring breaks persist, capture active-interval timing and per-stream
+peak target before changing the delay cap or transport. Do not treat this partial
+improvement as completion of the 2.4 GHz issue.
