@@ -2,10 +2,25 @@ import SwiftUI
 import Combine
 import Network
 import AVFoundation
+import UIKit
 import RelayCore
 import RelaySecurity
 
 @MainActor final class RelayDashboardStore: ObservableObject {
+    /// One app-owned state source also exists when an audio intent runs without a scene.
+    static let shared = RelayDashboardStore()
+    private struct ControlResume {
+        let id: UUID
+        let deviceID: UUID?
+        let continuation: CheckedContinuation<Void, Error>
+        var timeout: Task<Void, Never>?
+        var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+        var mediaReady = false
+        var acknowledged = false
+    }
+    private var controlResume: ControlResume?
+    var isControlResumePending: Bool { controlResume != nil }
+
     enum ConnectionState { case disconnected, discovering, available, connecting, connected, disconnecting, reconnecting, unavailable, error }
     enum SharingState { case idle, sharing, paused }
     struct Device: Identifiable, Codable, Equatable {
@@ -136,12 +151,25 @@ import RelaySecurity
         transport.onPeerAudioFormats = { [weak self] in self?.formats = $0 }
         transport.onMacAudioStreamState = { [weak self] active, _ in
             guard let self else { return }
-            if !active { self.sharing = .idle; self.listeningDetail = nil }
+            if active {
+                self.controlResume?.mediaReady = true
+                self.completeControlResumeIfReady()
+            } else {
+                if self.controlResume?.mediaReady == true {
+                    self.finishControlResume(.failure(RelayControlResumeError.failed("Audio stopped before listening could start.")), disconnect: true)
+                }
+                self.sharing = .idle; self.listeningDetail = nil
+            }
         }
         transport.onListeningState = { [weak self] state, error in
             guard let self else { return }
             self.sharing = self.connected ? (state.phase == .playing ? .sharing : state.phase == .paused ? .paused : .idle) : .idle
             self.canResume = state.canResume
+            if let error {
+                self.finishControlResume(.failure(RelayControlResumeError.failed(error)), disconnect: true)
+            } else if state.phase == .paused {
+                self.finishControlResume(.failure(RelayControlResumeError.failed("Audio was interrupted. Tap Resume when ready.")), disconnect: true)
+            } else { self.completeControlResumeIfReady() }
             self.listeningDetail = self.connected ? error : nil
             if self.connected && state.reason == .interruption && error == nil {
                 self.listeningDetail = "Paused for a call or other audio. Resume when ready."
@@ -152,8 +180,15 @@ import RelaySecurity
             } else { self.message = self.sharing == .sharing ? "Use your iPhone volume buttons. Your Mac is muted while sharing." : "Ready. Choose Share Mac Audio on your Mac." }
         }
         transport.onSharingStartResult = { [weak self] error in
-            self?.startingSharing = false
-            if let error { self?.connectionError = error; self?.message = error }
+            guard let self else { return }
+            self.startingSharing = error == nil && self.controlResume != nil
+            if let error {
+                self.connectionError = error; self.message = error
+                self.finishControlResume(.failure(RelayControlResumeError.failed(error)), disconnect: true)
+            } else {
+                self.controlResume?.acknowledged = true
+                self.completeControlResumeIfReady()
+            }
         }
         transport.onSourcePlaybackStatus = { [weak self] in self?.sourceStatus = $0 }
         transport.onLiveActivityStatus = { [weak self] in self?.activityStatus = $0 }
@@ -185,8 +220,9 @@ import RelaySecurity
             showQuickConnect = false; showScanner = false; pendingPair = nil; pairingTimeout?.cancel()
             browser.stopBrowsing()
             // Backgrounding is not a disconnect intent. Preserve established
-            // idle, paused and playing sessions; only cancel incomplete attempts.
-            if !connected { disconnect() }
+            // idle, paused and playing sessions. A bounded, explicit audio intent
+            // may finish its own connection without requiring a visible scene.
+            if !connected && controlResume == nil { disconnect() }
         }
         updateReceiverAvailability()
     }
@@ -287,6 +323,7 @@ import RelaySecurity
             if let requestedDevice, requestedDevice == transport.authenticatedDeviceID,
                selected?.id == requestedDevice { startListening() }
         case .disconnected:
+            finishControlResume(.failure(RelayControlResumeError.failed(message)))
             resumeAfterConnect = nil; startingSharing = false
             let failed = busy && !manualDisconnect
             if !manualDisconnect { failedAttempt() }
@@ -304,6 +341,7 @@ import RelaySecurity
         }
     }
     func disconnect() {
+        finishControlResume(.failure(CancellationError()))
         resumeAfterConnect = nil; startingSharing = false
         manualDisconnect = true; pendingPair = nil; pairingTimeout?.cancel()
         stopDeveloper(); transport.disconnect(); connection = .disconnected; sharing = .idle
@@ -336,11 +374,93 @@ import RelaySecurity
         beginConnection(device)
         if connection == .error { resumeAfterConnect = nil }
     }
+    /// One explicit Control Center action; no view or foreground discovery needed.
+    /// Keep the intent alive through authenticated connection and actual media readiness.
+    func resumeFromControl(timeout: Duration = .seconds(25)) async throws {
+        try Task.checkCancellation()
+        guard !busy, !startingSharing, controlResume == nil else { throw RelayControlResumeError.busy }
+        if connected && sharing == .sharing { return }
+        if connected && sharing == .paused {
+            transport.resumeListening()
+            guard sharing == .sharing else { throw RelayActivityControlError.audioUnavailable }
+            return
+        }
+        let device: Device?
+        if connected { device = selected }
+        else {
+            guard let saved = defaults.string(forKey: "relay.previousMac.v1"),
+                  let previous = devices.first(where: { $0.id.uuidString == saved && $0.trusted }) else {
+                throw RelayControlResumeError.noPreviousDevice
+            }
+            do {
+                guard try RelayDeviceIdentity.secret(for: previous.id) != nil else {
+                    throw RelayControlResumeError.noPreviousDevice
+                }
+            } catch let error as RelayControlResumeError { throw error }
+            catch { throw RelayControlResumeError.credentialsUnavailable }
+            device = previous
+        }
+        let requestID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                controlResume = ControlResume(id: requestID,
+                    deviceID: connected ? transport.authenticatedDeviceID : device?.id, continuation: continuation)
+                controlResume?.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Relay explicit playback") { [weak self] in
+                    Task { @MainActor in
+                        self?.finishControlResume(.failure(RelayControlResumeError.timedOut), requestID: requestID, disconnect: true)
+                    }
+                }
+                controlResume?.timeout = Task { [weak self] in
+                    do { try await Task.sleep(for: timeout) } catch { return }
+                    self?.finishControlResume(.failure(RelayControlResumeError.timedOut), requestID: requestID, disconnect: true)
+                }
+                showQuickConnect = false; showScanner = false
+                if connected { startListening() }
+                else if let device {
+                    resumeAfterConnect = device.id
+                    beginConnection(device)
+                    if connection == .error {
+                        finishControlResume(.failure(RelayControlResumeError.failed(message)), requestID: requestID, disconnect: true)
+                    }
+                }
+            }
+        } onCancel: { [self] in
+            Task { @MainActor in
+                finishControlResume(.failure(CancellationError()), requestID: requestID, disconnect: true)
+            }
+        }
+    }
+
+    private func completeControlResumeIfReady() {
+        guard let operation = controlResume, operation.acknowledged, operation.mediaReady,
+              connected, sharing == .sharing, transport.authenticatedDeviceID == operation.deviceID else { return }
+        finishControlResume(.success(()))
+    }
+
+    private func finishControlResume(_ result: Result<Void, Error>, requestID: UUID? = nil, disconnect: Bool = false) {
+        guard let operation = controlResume, requestID == nil || requestID == operation.id else { return }
+        // Invalidate before transport teardown invokes the same state callbacks.
+        controlResume = nil
+        operation.timeout?.cancel()
+        resumeAfterConnect = nil
+        startingSharing = false
+        if case .failure(let error) = result {
+            if disconnect { self.disconnect() }
+            connectionError = error.localizedDescription; message = error.localizedDescription
+        }
+        if operation.backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(operation.backgroundTask) }
+        operation.continuation.resume(with: result)
+    }
+
     func startListening() {
         guard connected, sharing == .idle, !startingSharing else { return }
         connectionError = nil
         startingSharing = transport.requestMacSharing()
-        if !startingSharing { connectionError = "Could not request Mac audio. Disconnect, then tap Resume." }
+        if !startingSharing {
+            connectionError = "Could not request Mac audio. Disconnect, then tap Resume."
+            finishControlResume(.failure(RelayControlResumeError.failed(connectionError!)), disconnect: true)
+        }
     }
     func pauseResume() { if sharing == .sharing { transport.pauseListening() } else if connected && sharing == .paused { transport.resumeListening() } }
     func refresh() { guard foreground, !connected, !busy else { return }; browser.stopBrowsing(); browser.startBrowsing() }
@@ -441,3 +561,18 @@ import RelaySecurity
     }
 }
 
+
+
+enum RelayControlResumeError: LocalizedError {
+    case busy, noPreviousDevice, credentialsUnavailable, timedOut
+    case failed(String)
+    var errorDescription: String? {
+        switch self {
+        case .busy: return "Relay is already connecting or starting audio. Wait for that action to finish."
+        case .noPreviousDevice: return "Open Relay and connect to a paired Mac once before using this control."
+        case .credentialsUnavailable: return "Unlock your iPhone, then tap Relay in Control Center again."
+        case .timedOut: return "Relay could not start listening in time. Check that your Mac is awake, Relay is open, and both devices use the same network."
+        case .failed(let message): return message
+        }
+    }
+}

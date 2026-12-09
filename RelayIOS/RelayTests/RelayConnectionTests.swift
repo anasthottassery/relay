@@ -156,6 +156,187 @@ import RelaySecurity
         XCTAssertEqual(server.sharingRequests.count, 1)
     }
 
+    func testControlResumeWithoutForegroundWaitsForAcknowledgementAndMediaReadiness() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        try await eventually { fixture.server.port != nil }
+        var completed = false
+        let operation = Task {
+            try await fixture.store.resumeFromControl(timeout: .seconds(3))
+            completed = true
+        }
+        defer { operation.cancel() }
+        try await eventually {
+            fixture.store.connected && fixture.server.sharingRequests.count == 1 && fixture.sharingAcknowledged
+        }
+        XCTAssertEqual(fixture.transport.authenticatedDeviceID, fixture.id)
+        XCTAssertTrue(fixture.store.isControlResumePending)
+        XCTAssertFalse(completed, "A successful Mac acknowledgement does not prove playback is ready")
+        XCTAssertTrue(fixture.store.startingSharing)
+        XCTAssertFalse(fixture.store.showScanner)
+        XCTAssertFalse(fixture.store.showQuickConnect)
+        fixture.store.setForeground(false)
+        XCTAssertTrue(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .connected)
+
+        // The TLS/Hello/start request above is real loopback transport. These
+        // callbacks test the coordinator boundary, not actual device playback.
+        fixture.transport.onMacAudioStreamState?(true, nil)
+        XCTAssertTrue(fixture.store.isControlResumePending, "Media readiness also requires playing state")
+        var listening = RelayListeningState()
+        listening.start()
+        fixture.transport.onListeningState?(listening, nil)
+        try await operation.value
+        XCTAssertTrue(completed)
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.store.sharing, .sharing)
+        XCTAssertEqual(fixture.server.sharingRequests.count, 1)
+    }
+
+    func testBackgroundPreservesControlResumeDuringHelloValidation() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        fixture.server.replyToHello = false
+        try await eventually { fixture.server.port != nil }
+        let operation = Task { try await fixture.store.resumeFromControl(timeout: .seconds(3)) }
+        defer { operation.cancel() }
+        try await eventually { fixture.transport.connectionPhase == .validating }
+        fixture.store.setForeground(false)
+        fixture.store.setForeground(false)
+        XCTAssertTrue(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .validating)
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+        operation.cancel()
+        do { try await operation.value; XCTFail("Cancellation must end the explicit request") }
+        catch is CancellationError {}
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .disconnected)
+    }
+
+    func testRepeatedControlResumeDoesNotReplaceThePendingAttempt() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        fixture.server.replyToHello = false
+        try await eventually { fixture.server.port != nil }
+        let first = Task { try await fixture.store.resumeFromControl(timeout: .seconds(3)) }
+        defer { first.cancel() }
+        try await eventually { fixture.transport.connectionPhase == .validating }
+        do {
+            try await fixture.store.resumeFromControl(timeout: .milliseconds(100))
+            XCTFail("A duplicate request must not take ownership of the existing attempt")
+        } catch RelayControlResumeError.busy {}
+        XCTAssertTrue(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .validating)
+        XCTAssertEqual(fixture.store.selected?.id, fixture.id)
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+        first.cancel()
+        do { try await first.value; XCTFail("Expected cancellation") }
+        catch is CancellationError {}
+    }
+
+    func testControlResumeCannotDisplaceAManualConnectionAttempt() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        fixture.server.replyToHello = false
+        try await eventually { fixture.server.port != nil }
+        fixture.store.setForeground(true)
+        fixture.store.resumePrevious()
+        try await eventually { fixture.transport.connectionPhase == .validating }
+        do {
+            try await fixture.store.resumeFromControl(timeout: .milliseconds(100))
+            XCTFail("Control Center must preserve the user's in-flight selection")
+        } catch RelayControlResumeError.busy {}
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .validating)
+        XCTAssertEqual(fixture.store.selected?.id, fixture.id)
+        // The exemption is scoped to control operations, not all connections.
+        fixture.store.setForeground(false)
+        XCTAssertEqual(fixture.transport.connectionPhase, .disconnected)
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+    }
+
+    func testControlResumeTimesOutAndClearsAuthorization() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        fixture.server.replyToHello = false
+        try await eventually { fixture.server.port != nil }
+        do {
+            try await fixture.store.resumeFromControl(timeout: .milliseconds(150))
+            XCTFail("An unavailable Hello response must not leave the intent pending")
+        } catch RelayControlResumeError.timedOut {}
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .disconnected)
+        XCTAssertFalse(fixture.store.startingSharing)
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+        fixture.transport.onConnectionPhase?(.connected)
+        XCTAssertFalse(fixture.store.startingSharing, "A late callback cannot revive expired Start authorization")
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+    }
+
+    func testCancellingAfterSharingAcknowledgementRejectsLateReadiness() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        try await eventually { fixture.server.port != nil }
+        let operation = Task { try await fixture.store.resumeFromControl(timeout: .seconds(3)) }
+        defer { operation.cancel() }
+        try await eventually {
+            fixture.store.connected && fixture.server.sharingRequests.count == 1 && fixture.sharingAcknowledged
+        }
+        operation.cancel()
+        do { try await operation.value; XCTFail("Expected cancellation before media readiness") }
+        catch is CancellationError {}
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .disconnected)
+        fixture.transport.onMacAudioStreamState?(true, nil)
+        var listening = RelayListeningState()
+        listening.start()
+        fixture.transport.onListeningState?(listening, nil)
+        XCTAssertEqual(fixture.store.sharing, .idle)
+        XCTAssertFalse(fixture.store.startingSharing)
+        XCTAssertEqual(fixture.server.sharingRequests.count, 1)
+    }
+
+    func testControlResumeRejectsMismatchedAuthenticatedIdentity() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        fixture.server.deviceID = UUID()
+        try await eventually { fixture.server.port != nil }
+        do {
+            try await fixture.store.resumeFromControl(timeout: .seconds(3))
+            XCTFail("A matching TLS key does not authorize a different Mac identity")
+        } catch RelayControlResumeError.failed(let message) {
+            XCTAssertTrue(message.contains("identity"))
+        }
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .disconnected)
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+    }
+
+    func testControlResumeRejectsRevokedTrustBeforeConnecting() async throws {
+        let fixture = try ControlResumeFixture(trusted: false)
+        defer { fixture.close() }
+        do {
+            try await fixture.store.resumeFromControl(timeout: .milliseconds(100))
+            XCTFail("A saved device and key are insufficient when trust was revoked")
+        } catch RelayControlResumeError.noPreviousDevice {}
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .disconnected)
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+    }
+
+    func testControlResumeRejectsMissingCredentialBeforeConnecting() async throws {
+        let fixture = try ControlResumeFixture()
+        defer { fixture.close() }
+        try RelayDeviceIdentity.forget(fixture.id)
+        do {
+            try await fixture.store.resumeFromControl(timeout: .milliseconds(100))
+            XCTFail("A trusted row without its pairing credential must require pairing again")
+        } catch RelayControlResumeError.noPreviousDevice {}
+        XCTAssertFalse(fixture.store.isControlResumePending)
+        XCTAssertEqual(fixture.transport.connectionPhase, .disconnected)
+        XCTAssertTrue(fixture.server.sharingRequests.isEmpty)
+    }
+
     private func eventually(_ condition: () -> Bool) async throws {
         for _ in 0..<500 {
             if condition() { return }
@@ -189,6 +370,56 @@ import RelaySecurity
         transport.connect(to: endpoint, deviceID: id)
         try await eventually { transport.connectionPhase == .connected }
         XCTAssertEqual(transport.authenticatedDeviceID, id)
+    }
+}
+
+@MainActor private final class ControlResumeFixture {
+    var sharingAcknowledged = false
+    let id = UUID()
+    let suite = "RelayControlResumeTests." + UUID().uuidString
+    let defaults: UserDefaults
+    let server: ConnectionTestServer
+    let transport: RelayTransport
+    let store: RelayDashboardStore
+    private let originalActivityAction: ((String, Bool) throws -> Void)?
+
+    init(trusted: Bool = true) throws {
+        originalActivityAction = RelayActivityActions.apply
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let secret = Data(repeating: 0x75, count: 32)
+        try RelayDeviceIdentity.save(secret, for: id)
+        let server = try ConnectionTestServer(secret: secret)
+        self.server = server
+        server.replyToHello = true
+        server.deviceID = id
+        let device = RelayDashboardStore.Device(id: id, name: "Control Test Mac", trusted: trusted)
+        defaults.set(try JSONEncoder().encode([device]), forKey: "relay.devices.v2")
+        defaults.set(id.uuidString, forKey: "relay.previousMac.v1")
+        transport = RelayTransport(pairingSecretProvider: {
+            XCTFail("Identity-bound recovery must not use legacy credentials")
+            return nil
+        })
+        store = RelayDashboardStore(transport: transport, defaults: defaults, endpointForDevice: { _ in
+            guard let port = server.port else {
+                XCTFail("Wait for the loopback listener before starting the connection")
+                return .hostPort(host: "127.0.0.1", port: 9)
+            }
+            return .hostPort(host: "127.0.0.1", port: port)
+        })
+        let onResult = transport.onSharingStartResult
+        transport.onSharingStartResult = { [weak self] error in
+            onResult?(error)
+            self?.sharingAcknowledged = error == nil
+        }
+    }
+
+    func close() {
+        store.disconnect()
+        store.setForeground(false)
+        server.stop()
+        defaults.removePersistentDomain(forName: suite)
+        try? RelayDeviceIdentity.forget(id)
+        RelayActivityActions.apply = originalActivityAction
     }
 }
 
