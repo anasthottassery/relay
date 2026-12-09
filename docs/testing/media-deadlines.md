@@ -1,5 +1,11 @@
 # Bounded media packets and deadlines
 
+Historical fixed-policy baseline. The live receiver now uses the
+[adaptive policy and test checklist](adaptive-network-playout.md): 80–300 ms
+network target, 64-packet capacity and 340 ms partial lifetime. The fixed-policy
+tests below remain useful regressions. Live clock correction is described in
+[clock discipline](../architecture/clock-discipline.md).
+
 The media envelope uses magic RLYD, version 1, zero flags, fragment index/count,
 a 16-byte stream UUID, big-endian UInt32 sequence, UInt16 total payload bytes and
 two reserved zero bytes. Its 32-byte header plus at most 960 payload bytes fits

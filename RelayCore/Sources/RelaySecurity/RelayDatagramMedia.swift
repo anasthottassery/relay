@@ -162,8 +162,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         guard let port = NWEndpoint.Port(rawValue: port) else { throw MediaError.invalidPort }
         connection = NWConnection(host: host, port: port, using: try RelayDTLSParameters.make(preSharedKey: key))
         self.metrics = metrics
-        reassembler = RelayMediaReassembler(streamID: streamID, payloadBytes: format.maximumPayloadBytes)
-        playout = RelayDeadlinePlayout(payloadBytes: format.maximumPayloadBytes, correctClockDrift: true)
+        reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: streamID, payloadBytes: format.maximumPayloadBytes)
+        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: format.maximumPayloadBytes)
     }
     public func start(onReady: @escaping @Sendable () -> Void,
                       onPacket: @escaping @Sendable (RelayPacket) -> Void,
@@ -226,11 +226,19 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                         }
                         self.lastArrival = now
                         if self.playoutEnabled {
+                            let adjustments = self.playout.targetAdjustments
+                            let addedDelay = self.playout.addedDelayNanoseconds
                             switch self.playout.insert(packet, now: now) {
                             case .late: self.metrics.recordMediaEvent(.latePackets)
                             case .duplicate: self.metrics.recordMediaEvent(.duplicatePackets)
                             case .resynchronized: self.metrics.recordMediaEvent(.resynchronizations)
                             case .accepted: break
+                            }
+                            if self.playout.targetAdjustments > adjustments {
+                                self.metrics.recordMediaEvent(.playoutTargetAdjustments,
+                                    count: self.playout.targetAdjustments - adjustments)
+                                self.metrics.recordMediaEvent(.playoutAddedDelayPackets,
+                                    count: (self.playout.addedDelayNanoseconds - addedDelay) / self.playout.intervalNanoseconds)
                             }
                         } else {
                             self.metrics.recordMediaEvent(.intentionallyPausedPackets)
@@ -276,15 +284,20 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         queue.sync {
             guard !stopped, playoutEnabled != enabled else { return }
             playoutEnabled = enabled
-            reassembler = RelayMediaReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
-            playout = RelayDeadlinePlayout(payloadBytes: reassembler.payloadBytes, correctClockDrift: true)
+            reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
+            playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes)
             expired = 0; skipped = 0; lastArrival = nil
         }
     }
     public func diagnosticContext() -> [String: String] {
         dispatchPrecondition(condition: .notOnQueue(queue))
         return queue.sync {
-            ["deadlineClockCorrectionPPM": String(playout.clockCorrectionPPM),
+            ["deadlineInitialTargetMilliseconds": String(RelayLiveMediaBuffering.initialPackets * 10),
+             "deadlineTargetMilliseconds": String(playout.targetPackets * 10),
+             "deadlineMaximumTargetMilliseconds": String(RelayLiveMediaBuffering.maximumPackets * 10),
+             "deadlineCapacityPackets": String(playout.capacity),
+             "reassemblyLifetimeMilliseconds": String(reassembler.lifetimeNanoseconds / 1_000_000),
+             "deadlineClockCorrectionPPM": String(playout.clockCorrectionPPM),
              "clockDiscipline": "occupancy feedback / ±2000 ppm / 250 ppm per second"]
         }
     }

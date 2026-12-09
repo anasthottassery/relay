@@ -108,4 +108,5 @@ In each 20-second 200/260 ms batch scenario, the fixed policy concealed more tha
 warmup and grew once. Five-minute simulations with ±1000 ppm source clocks also
 had no post-warmup concealment and stayed below the 64-packet capacity. Their
 maximum synthetic source-to-deadline ages were approximately 395 and 417 ms,
-illustrating why the target is not a hard latency cap. Physical listening remains a separate acceptance gate after receiver integration.
+illustrating why the target is not a hard latency cap. The live receiver now uses
+this factory at startup and resume. Physical listening remains pending; see the [device checklist](../testing/adaptive-network-playout.md).

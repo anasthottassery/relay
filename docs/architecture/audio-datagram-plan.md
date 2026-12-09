@@ -91,8 +91,10 @@ the oldest unsent packet; pending work expires after 80 ms before submission.
 One queued ingress drain bounds dispatch work. Drops remain recorded instead of
 stopping sharing. These limits are **PROVISIONAL**, not an end-to-end latency
 guarantee; see the [batch regression and queue contract](../testing/media-sender-batches.md). The
-receiver keeps at most 24 partial packets for 120 ms, then uses an 80 ms initial
-deadline buffer with a 32-packet reorder window. Each missing deadline produces
+receiver now keeps at most 64 partial packets for 340 ms and starts with an
+80 ms deadline allowance that can grow to 300 ms, with a 64-packet reorder
+window. See [adaptive network playout](adaptive-network-playout.md) for the
+December 8 policy, evidence and latency tradeoffs. Each missing deadline produces
 10 ms of silence. Late audio is discarded. Live playback now uses a separate
 [render-driven ring](render-driven-playback.md), with a four-packet base target
 plus 32 interpolation-lookahead frames, raised to cover the rounded actual render
