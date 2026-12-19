@@ -156,6 +156,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var skipped: UInt64 = 0
     private var ready = false
     private var playoutEnabled = true
+    private var diagnostics = RelayPlayoutDiagnostics()
     public init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
                 format: RelayAudioFormat, metrics: RelayMetricsCollector) throws {
         guard format.isValidForRelayV1 else { throw MediaError.invalidFormat }
@@ -234,6 +235,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                             case .resynchronized: self.metrics.recordMediaEvent(.resynchronizations)
                             case .accepted: break
                             }
+                            self.diagnostics.arrival(now: now, targetPackets: self.playout.targetPackets)
                             if self.playout.targetAdjustments > adjustments {
                                 self.metrics.recordMediaEvent(.playoutTargetAdjustments,
                                     count: self.playout.targetAdjustments - adjustments)
@@ -261,6 +263,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         guard playoutEnabled else { return }
         for _ in 0..<4 {
             guard let output = playout.pop(now: now) else { break }
+            diagnostics.output(now: now, concealed: output.concealed, targetPackets: playout.targetPackets)
             if output.concealed { metrics.recordMediaEvent(.concealedPackets) }
             onPacket(output.packet)
         }
@@ -284,6 +287,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         queue.sync {
             guard !stopped, playoutEnabled != enabled else { return }
             playoutEnabled = enabled
+            diagnostics.endInterval()
             reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
             playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes)
             expired = 0; skipped = 0; lastArrival = nil
@@ -292,13 +296,13 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     public func diagnosticContext() -> [String: String] {
         dispatchPrecondition(condition: .notOnQueue(queue))
         return queue.sync {
-            ["deadlineInitialTargetMilliseconds": String(RelayLiveMediaBuffering.initialPackets * 10),
+            diagnostics.context.merging(["deadlineInitialTargetMilliseconds": String(RelayLiveMediaBuffering.initialPackets * 10),
              "deadlineTargetMilliseconds": String(playout.targetPackets * 10),
              "deadlineMaximumTargetMilliseconds": String(RelayLiveMediaBuffering.maximumPackets * 10),
              "deadlineCapacityPackets": String(playout.capacity),
              "reassemblyLifetimeMilliseconds": String(reassembler.lifetimeNanoseconds / 1_000_000),
              "deadlineClockCorrectionPPM": String(playout.clockCorrectionPPM),
-             "clockDiscipline": "occupancy feedback / ±2000 ppm / 250 ppm per second"]
+             "clockDiscipline": "occupancy feedback / ±2000 ppm / 250 ppm per second"]) { _, new in new }
         }
     }
     private enum MediaError: Error { case invalidPort, invalidFormat }

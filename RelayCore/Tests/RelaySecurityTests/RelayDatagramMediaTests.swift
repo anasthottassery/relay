@@ -75,6 +75,10 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertEqual(state.packets.first?.sequence, 100)
         XCTAssertEqual(state.packets.first?.payload, fresh)
         XCTAssertFalse(state.packets.contains { $0.sequence == 0 })
+        let context = receiver.diagnosticContext()
+        XCTAssertEqual(context["activePlayoutIntervals"], "1")
+        XCTAssertEqual(context["activeMaxCompletePacketGapNanoseconds"], "0")
+        XCTAssertEqual(context["deadlinePeakTargetMilliseconds"], "80")
         XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: "; "))
     }
 

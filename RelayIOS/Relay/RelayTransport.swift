@@ -804,8 +804,9 @@ final class RelayTransport {
 
     private func stopMediaReceiver() {
         guard let mediaReceiver else { return }
-        metricsContext.merge(mediaReceiver.diagnosticContext()) { _, newValue in newValue }
+        // Drain queued callbacks before snapshotting the final stream counters.
         mediaReceiver.stop()
+        metricsContext.merge(mediaReceiver.diagnosticContext()) { _, newValue in newValue }
         self.mediaReceiver = nil
     }
 
