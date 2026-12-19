@@ -33,6 +33,10 @@ provided. The live factory enables adaptation and existing clock correction.
 The render ring, audio format, sender, DTLS envelope and control protocol do not
 change.
 
+The live path now also [preserves unexpired partial PCM](partial-pcm-playout.md)
+when a complete packet is missing at its deadline. Older test results below
+describe the original adaptive policy before that change.
+
 ## Algorithm and ownership
 
 ```mermaid

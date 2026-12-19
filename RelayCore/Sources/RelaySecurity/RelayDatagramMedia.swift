@@ -146,6 +146,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private let connection: NWConnection
     private let metrics: RelayMetricsCollector
     private var reassembler: RelayMediaReassembler
+    private let format: RelayAudioFormat
     private var playout: RelayDeadlinePlayout
     private var timer: DispatchSourceTimer?
     private var stopped = false
@@ -163,6 +164,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         guard let port = NWEndpoint.Port(rawValue: port) else { throw MediaError.invalidPort }
         connection = NWConnection(host: host, port: port, using: try RelayDTLSParameters.make(preSharedKey: key))
         self.metrics = metrics
+        self.format = format
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: streamID, payloadBytes: format.maximumPayloadBytes)
         playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: format.maximumPayloadBytes)
     }
@@ -262,8 +264,9 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         }
         guard playoutEnabled else { return }
         for _ in 0..<4 {
-            guard let output = playout.pop(now: now) else { break }
-            diagnostics.output(now: now, concealed: output.concealed, targetPackets: playout.targetPackets)
+            guard let output = playout.pop(now: now, reassembler: reassembler, format: format) else { break }
+            diagnostics.output(now: now, concealed: output.concealed, targetPackets: playout.targetPackets,
+                               retainedPartialFrames: output.retainedPartialFrames)
             if output.concealed { metrics.recordMediaEvent(.concealedPackets) }
             onPacket(output.packet)
         }

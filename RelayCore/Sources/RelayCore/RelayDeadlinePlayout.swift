@@ -7,6 +7,7 @@ public struct RelayDeadlinePlayout: Sendable {
     public struct Output: Sendable {
         public let packet: RelayPacket
         public let concealed: Bool
+        package let retainedPartialFrames: Int
     }
     public private(set) var targetPackets: Int
     public let maximumTargetPackets: Int
@@ -19,6 +20,8 @@ public struct RelayDeadlinePlayout: Sendable {
     private var expected: UInt32?
     private var deadline: UInt64 = 0
     private var lastPlayedSequence: UInt32?
+    private var lastCompleteSequence: UInt32?
+    private var previousOutput: RelayPacket?
     private var newestArrival: UInt32?
     private var consecutiveConcealed = 0
     private var starvationPackets: Int { min(capacity, 32) }
@@ -53,7 +56,7 @@ public struct RelayDeadlinePlayout: Sendable {
             // Do not learn jitter from replayed/reordered old audio, packet absence,
             // or a producer that has stopped its sequence clock for a long time.
             if progresses, consecutiveConcealed < starvationPackets,
-               lastPlayedSequence.map({ Int32(bitPattern: packet.sequence &- $0) > 0 }) ?? true {
+               lastCompleteSequence.map({ Int32(bitPattern: packet.sequence &- $0) > 0 }) ?? true {
                 growTarget(forLateDistance: distance, now: now)
             }
             return .late
@@ -71,6 +74,7 @@ public struct RelayDeadlinePlayout: Sendable {
 
     private mutating func anchor(_ packet: RelayPacket, now: UInt64) {
         packets.removeAll(keepingCapacity: true)
+        previousOutput = nil
         expected = packet.sequence
         newestArrival = packet.sequence
         deadline = now + UInt64(targetPackets) * intervalNanoseconds
@@ -127,6 +131,32 @@ public struct RelayDeadlinePlayout: Sendable {
         return false
     }
 
+    /// Live PCM only. A miss still counts as concealed, but authenticated
+    /// fragments can replace part of the silence without delaying this deadline.
+    package mutating func pop(now: UInt64, reassembler: RelayMediaReassembler,
+                              format: RelayAudioFormat) -> Output? {
+        guard let output = pop(now: now) else { return nil }
+        let sequence = output.packet.sequence
+        guard output.concealed else {
+            previousOutput = output.packet
+            return output
+        }
+        let previous = previousOutput?.sequence == sequence &- 1 ? previousOutput?.payload : nil
+        previousOutput = nil
+        guard reassembler.payloadBytes == silence.count, format.maximumPayloadBytes == silence.count,
+              let fragments = reassembler.pendingFragments(sequence: sequence, now: now),
+              let partial = RelayPartialPCM(format: format, fragments: fragments, previous: previous,
+                                            next: packets[sequence &+ 1]?.payload) else { return output }
+        let packet = RelayPacket(type: .audio, sequence: sequence, payload: partial.payload)
+        previousOutput = packet
+        // A late completion can still inform delay adaptation. Recovery must
+        // never use this sequence as a new anchor after audio was delivered.
+        lastPlayedSequence = sequence
+        consecutiveConcealed = 0
+        recoveryCandidate = nil
+        return Output(packet: packet, concealed: true, retainedPartialFrames: partial.retainedFrames)
+    }
+
     public mutating func pop(now: UInt64) -> Output? {
         guard var expected, now >= deadline else { return nil }
         if now - deadline >= 4 * intervalNanoseconds {
@@ -147,6 +177,7 @@ public struct RelayDeadlinePlayout: Sendable {
                 clock.update(errorPackets: Double(horizon - targetPackets), elapsedSeconds: 0.01)
             }
             lastPlayedSequence = packet.sequence
+            lastCompleteSequence = packet.sequence
             consecutiveConcealed = 0
             recoveryCandidate = nil
         } else {
@@ -156,6 +187,6 @@ public struct RelayDeadlinePlayout: Sendable {
         self.expected = expected &+ 1
         deadline += UInt64((Double(intervalNanoseconds) / (1 + clock.correctionPPM / 1_000_000)).rounded())
         return Output(packet: packet ?? RelayPacket(type: .audio, sequence: expected, payload: silence),
-                      concealed: packet == nil)
+                      concealed: packet == nil, retainedPartialFrames: 0)
     }
 }

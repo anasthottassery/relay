@@ -36,6 +36,10 @@ boundary only. A receiver resynchronization during uninterrupted sharing
 does not restart warmup. That prevents recurring gaps from disappearing
 from the post-warmup results.
 
+The subsequent [partial PCM policy](../architecture/partial-pcm-playout.md)
+reports the subset of misses with surviving fragments. For that build compare
+whole silent substitutions separately from partially concealed packets.
+
 ## Repeatable physical comparison
 
 Use the same local movie clip, positions, router and volume. Record the band

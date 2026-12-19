@@ -14,6 +14,9 @@ package struct RelayPlayoutDiagnostics: Sendable {
     private var steadyOutputs: UInt64 = 0
     private var steadyMissing: UInt64 = 0
     private var steadyMissingAtCap: UInt64 = 0
+    private var partialPackets: UInt64 = 0
+    private var retainedFrames: UInt64 = 0
+    private var steadyPartialPackets: UInt64 = 0
 
     package mutating func endInterval() {
         firstArrival = nil
@@ -33,12 +36,18 @@ package struct RelayPlayoutDiagnostics: Sendable {
         peakTarget = max(peakTarget, targetPackets)
     }
 
-    package mutating func output(now: UInt64, concealed: Bool, targetPackets: Int) {
+    package mutating func output(now: UInt64, concealed: Bool, targetPackets: Int,
+                                 retainedPartialFrames: Int = 0) {
         guard let firstArrival, now >= firstArrival else { return }
         outputs += 1
         if concealed { missing += 1 }
+        if retainedPartialFrames > 0 {
+            partialPackets += 1
+            retainedFrames += UInt64(retainedPartialFrames)
+        }
         guard now - firstArrival >= 1_000_000_000 else { return }
         steadyOutputs += 1
+        if retainedPartialFrames > 0 { steadyPartialPackets += 1 }
         if concealed {
             steadyMissing += 1
             if targetPackets == RelayLiveMediaBuffering.maximumPackets { steadyMissingAtCap += 1 }
@@ -50,6 +59,9 @@ package struct RelayPlayoutDiagnostics: Sendable {
             "activePlayoutIntervals": String(intervals),
             "activeMaxCompletePacketGapNanoseconds": String(maximumGap),
             "deadlinePeakTargetMilliseconds": String(peakTarget * 10),
+            "partialPlayoutPackets": String(partialPackets),
+            "partialPlayoutRetainedFrames": String(retainedFrames),
+            "postWarmupPartialPlayoutPackets": String(steadyPartialPackets),
             "streamPlayoutPackets": String(outputs),
             "streamConcealedPackets": String(missing),
             "postWarmupPlayoutPackets": String(steadyOutputs),

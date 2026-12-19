@@ -64,6 +64,14 @@ public struct RelayMediaReassembler: Sendable {
         self.capacity = capacity; self.lifetimeNanoseconds = lifetimeNanoseconds
     }
 
+    /// Non-consuming view. A straggler may still complete the packet for
+    /// late-arrival measurement, but cannot move an already emitted deadline.
+    func pendingFragments(sequence: UInt32, now: UInt64) -> [Int: Data]? {
+        guard let partial = partials[sequence], now >= partial.started,
+              now - partial.started < lifetimeNanoseconds else { return nil }
+        return partial.fragments
+    }
+
     public mutating func expire(now: UInt64) {
         let stale = partials.filter { now >= $0.value.started && now - $0.value.started >= lifetimeNanoseconds }.map(\.key)
         for key in stale { partials.removeValue(forKey: key); expiredPackets += 1 }
