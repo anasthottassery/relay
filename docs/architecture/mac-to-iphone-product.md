@@ -7,6 +7,9 @@ achieved milestone, but it did not implement this primary journey.
 
 ## Implementation boundaries
 
+[ADR 0001](../decisions/0001-v1-core-audio-tap.md) locks the process tap for V1
+and keeps the virtual output driver as a separate, frozen experiment.
+
 Use a Core Audio process tap to capture permitted Mac system audio with user consent,
 exclude Relay's own playback to avoid feedback, packetize 48 kHz stereo PCM, and
 reuse the authenticated transport and format negotiation. The iPhone receives and

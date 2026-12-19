@@ -1,6 +1,9 @@
 # Relay Output experiment
 
-**EXPERIMENTAL** · Mac only · outside the Relay app targets
+**EXPERIMENTAL, frozen** · Mac only · outside the Relay app targets
+
+[ADR 0001](../decisions/0001-v1-core-audio-tap.md) retains the tap for V1.
+The prototype checkpoint is `prototype/virtual-output-v0.1.0`.
 
 Can a Mac application send its audio to a selectable output, like headphones,
 and can Relay read that output safely without starting a capture tap? Test the
