@@ -55,6 +55,13 @@ architecture with additional installation and lifecycle obligations.
 
 Reference: https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps
 
+## Separate virtual output experiment
+
+[Relay Output](virtual-output-prototype.md) is an isolated driver and diagnostic
+reader. The [test guide](../../tools/RelayVirtualOutput/README.md) separates
+offline checks from system installation and live routing. No app selects the
+experimental output or falls back to it.
+
 ## Historical ScreenCaptureKit attempt
 
 ScreenCaptureKit supplies permitted system audio after macOS capture consent.
