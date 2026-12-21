@@ -1,74 +1,83 @@
 # Relay
 
-Relay lets you listen to permitted Mac system audio on an iPhone on the same local network. It is a native Swift project with a shared protocol package and separate platform audio pipelines.
+Relay aims to make your devices work together as one ecosystem, even when they run different operating systems.
 
-The first iPhone-to-Mac audio proof of concept was completed before this V1 roadmap work. The current branch preserves that working direction and adds repeatable testing, format negotiation, buffering, reverse-direction audio, discovery, and authenticated transport.
+The idea is to pair nearby devices once, then use them together for different tasks without repeating the setup for each feature.
 
-## V1 scope
+## First use case · Audio sharing
 
-- **iOS source:** microphone, bundled mono/stereo fixtures, generated tone, or a user-selected audio file.
-- **Primary Mac source:** an audio-only Core Audio process tap, converted to 48 kHz stereo PCM. Bundled fixtures remain available in the source code for diagnostics.
-- **Audio formats:** Float32 little-endian interleaved PCM; 44.1 kHz or 48 kHz; mono or stereo.
-- **Transport:** Bonjour discovery, TLS 1.2 PSK control over TCP, and authenticated DTLS media over UDP for live Mac audio. Diagnostic sources retain TCP. Both paths use the paired 256-bit key.
-- **Session:** Hello/ack protocol validation and negotiated stream formats.
-- **Playback:** live Mac audio uses deadline-based playout and continuous clock correction; diagnostic sources retain fixed/adaptive buffering. Each direction owns its state and metrics.
-- **Peer count:** one Mac host and one active iPhone peer at a time.
+The current prototype runs on iOS and macOS. Pair your iPhone with a Mac on the same local network, then listen to the Mac’s audio through the phone. The next time you use Relay, you can reconnect without scanning the QR code again.
 
-This branch is a development candidate, not a certified production release. It does not register a selectable virtual macOS output device, guarantee protected-content capture, run an always-on Mac service, or connect over the internet. The private audio tap suppresses captured applications' Mac output while sharing so the iPhone acts as wireless headphones. Local silence, restoration after stop/failure, and movie lip-sync require device evaluation. Simultaneous diagnostic speaker-to-microphone operation has no echo cancellation.
+**Experimental build.** Audio can break up or fall behind video. Both recent [movie playback tests](docs/testing/5ghz-playout-age.md) missed the lip-sync target.
 
-## Requirements
+## About this branch
 
-- Xcode with Swift 6.3 support.
-- iOS 26.2 or later and macOS 26.2 or later.
-- A Mac and iPhone on the same local network.
-- Local Network permission on both apps; microphone permission on iOS when using the microphone source.
+This is `experimental/agent-led`. I use AI agents to prototype changes to device discovery, pairing, transport and playback. I check the results with automated tests and listening sessions on real devices.
 
-## Build and validate
+On the [`main` branch](https://github.com/anasthottassery/relay/tree/main), I build the shared protocol step by step. Its first demo sends iPhone microphone audio to a Mac.
 
-From the repository root:
+Build both apps from the same branch. The experimental apps currently use [control protocol version 7](RelayCore/Sources/RelayCore/RelayControlMessage.swift).
+
+## Build and test
+
+Use Xcode with Swift 6.3 support. The app targets require macOS 26.2 or later and iOS 26.2 or later.
 
 ```sh
-xcodebuild -list -workspace Relay.xcworkspace
 bash scripts/validate.sh
 ```
 
-The validation script runs the Swift package tests and builds both app schemes without requiring a signing certificate. Bonjour, Keychain pairing, microphones, audible playback, and sustained full-duplex behavior require a device run; a simulator build cannot certify those behaviors.
+The [validation script](scripts/validate.sh) runs the Swift package tests and builds the Mac app and the iPhone simulator target without code signing. To try audio, open `Relay.xcworkspace`, configure signing for your devices, and run `RelayMac` and `RelayIOS` on a Mac and an iPhone.
 
-## Pair and connect
+## Listen on your iPhone
 
-1. Launch RelayMac and expand **Pair an iPhone** to reveal its QR code.
-2. Choose **Scan Mac QR Code** on iPhone, or paste/type the full code. The iPhone stores the secret in Keychain.
-3. Select the Mac in **Nearby Macs** and wait for compatibility validation. Later sessions offer explicit reconnect to the last authenticated Mac.
-4. Select **Share Mac Audio** on the Mac and grant macOS capture permission. Play a music file or video. Adjust listening volume on the iPhone. Use **Stop Sharing** to end capture.
-5. Use **Reset Pairing** on the Mac to revoke the shared key. Enter the new code on the iPhone before reconnecting.
+1. Connect both devices to the same local network. Open Relay on both and grant local network access when prompted.
+2. Click the Relay icon in the Mac menu bar and choose **Pair an iPhone…**.
+3. On the iPhone, tap **+** and scan the QR code. If the Mac appears in **Devices** without connecting, tap **Connect**. Keep the pairing code private.
+4. Choose **Share Mac Audio** on the Mac. Allow system audio capture if prompted. Play a local audio file and adjust the volume on the iPhone.
+5. Choose **Stop Sharing** on the Mac and check that sound returns to the Mac.
 
-The pairing code is a secret. Share it only with the device being paired. Relay does not accept plaintext connections.
+During sharing, Relay asks macOS to mute the captured apps locally. It supports one active iPhone at a time. It does not add an output device to macOS Sound settings. Protected content may be unavailable.
 
-## Architecture and test docs
+To revoke a pairing, choose **Reset Pairing…** on the Mac. All previously paired iPhones will need the new code.
 
-- [Corrected product contract and learning sequence](docs/architecture/mac-to-iphone-product.md)
-- [System audio capture and concurrency](docs/architecture/system-audio-capture.md)
-- [Listening interface and lifecycle](docs/architecture/listening-experience.md)
-- [Playback session checks](docs/testing/listening-playback.md)
-- [Audit fixes 5, 6, 8 and 9: changes, evidence and study order](docs/testing/audit-recovery-20261120.md)
-- [Pairing and reconnect UX](docs/architecture/pairing-reconnect-ux.md)
-- [Live media architecture](docs/architecture/audio-datagram-plan.md)
+## How audio travels
 
-- [P5 audio format and negotiation](docs/architecture/p5-audio-format.md)
-- [P6 adaptive playback](docs/architecture/p6-adaptive-playback.md)
-- [P7 bidirectional audio](docs/architecture/p7-bidirectional-audio.md)
-- [P8 discovery and connection lifecycle](docs/architecture/p8-device-discovery.md)
-- [P9 security and hardening](docs/architecture/p9-security.md)
-- [P3 metrics procedure](docs/testing/p3-metrics.md)
-- [P7 bidirectional device test](docs/testing/p7-bidirectional-audio.md)
-- [P8 discovery device test](docs/testing/p8-device-discovery.md)
-- [P9 release verification](docs/testing/p9-release-verification.md)
+| Stage | Implementation |
+| --- | --- |
+| Capture | A [Core Audio process tap](docs/architecture/system-audio-capture.md) captures Mac audio and converts it to 48 kHz stereo PCM. |
+| Discovery and pairing | Bonjour locates nearby devices. [Pairing](docs/architecture/device-identity-pairing.md) establishes a shared key. |
+| Transport | Control messages use TLS over TCP. [Live Mac audio](docs/architecture/audio-datagram-plan.md) uses DTLS over UDP. Diagnostic streams use TCP. |
+| Playback | The iPhone schedules audio against playback deadlines and [corrects clock drift](docs/architecture/clock-discipline.md). |
 
-## Project layout
+## Reproduce a playback experiment
 
-- `RelayCore` — platform-independent packets, framing, PCM format, buffering, and metrics.
-- `RelaySecurity` — pairing-code validation, Keychain storage, and TLS parameter construction.
-- `RelayIOS` — iOS capture, playback, peer discovery, and session UI.
-- `RelayMac` — Bonjour host, system audio capture, diagnostic file source, playback, and session UI.
+Can a small playback queue still contain old audio? Run this test from the repository root.
 
-The app protocol version is independent of the packet-envelope version. V1 currently requires control protocol version 6 and a matching pairing secret on both peers.
+```sh
+swift test --package-path RelayCore --filter RelayPlayoutAgeTests
+```
+
+In a [controlled simulation](docs/testing/5ghz-playout-age.md), two streams delivered packets on the same schedule. When the simulation skipped older packets to catch up, peak playback age was 90 ms, with gaps in the audio. When it delivered every packet in order, the simulated backlog pushed peak playback age to 5.3 seconds.
+
+These figures come from a simulated clock. The cause of the delay heard on real devices is still under investigation.
+
+<details>
+<summary>More engineering notes</summary>
+
+- [Mac-to-iPhone design goals](docs/architecture/mac-to-iphone-product.md)
+- [Why the Mac app uses a process tap](docs/decisions/0001-v1-core-audio-tap.md)
+- [Audio formats and negotiation](docs/architecture/p5-audio-format.md)
+- [Adaptive buffering](docs/architecture/p6-adaptive-playback.md)
+- [Partial audio recovery](docs/architecture/partial-pcm-playout.md)
+- [Bidirectional audio](docs/architecture/p7-bidirectional-audio.md) and [device checks](docs/testing/p7-bidirectional-audio.md)
+- [Discovery and connection lifecycle](docs/architecture/p8-device-discovery.md) and [device checks](docs/testing/p8-device-discovery.md)
+- [Pairing and reconnect behaviour](docs/architecture/pairing-reconnect-ux.md)
+- [Security design](docs/architecture/p9-security.md) and [release checks](docs/testing/p9-release-verification.md)
+- [Listening lifecycle](docs/architecture/listening-experience.md) and [earlier test findings](docs/testing/audit-recovery-20261120.md)
+- [Playback checklist](docs/testing/listening-playback.md) and [metrics collection](docs/testing/p3-metrics.md)
+
+</details>
+
+## Licence
+
+Relay is available under the [MIT License](LICENSE). The virtual output prototype includes [Apple’s sample code notice](tools/RelayVirtualOutput/APPLE-SAMPLE-LICENSE.txt).
