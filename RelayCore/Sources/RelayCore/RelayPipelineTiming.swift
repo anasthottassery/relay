@@ -16,6 +16,7 @@ public enum RelayTimingStage: String, Sendable {
     case mediaIPArrivalInterval
     case mediaDatagramCallbackInterval
     case mediaIPToCallback
+    case grantAgeAtAssembly, grantAgeAtPlayout
 }
 
 /// Fixed-memory histogram. Bucket bounds are inclusive; the final bucket is >500 ms.

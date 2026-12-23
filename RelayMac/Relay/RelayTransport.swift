@@ -13,6 +13,7 @@ final class RelayTransport {
     private var nextControlSequence: UInt32 = 0
     private var activeSessionID: UUID?
     private var peerAudioFormats: [RelayAudioFormat] = []
+    private var peerSupportsMediaGrants = false
     private var activeAudioFormat: RelayAudioFormat?
     private var lastNegotiatedAudioFormat: RelayAudioFormat?
     private var activeAudioStreamRequestID: UUID?
@@ -175,7 +176,9 @@ final class RelayTransport {
         if systemAudio {
             usedDatagramMedia = true
             let key = RelayMediaKey.generate()
-            let sender = RelayDatagramSender(streamID: requestID, key: key, metrics: metrics)
+            let useGrants = peerSupportsMediaGrants
+            let sender = RelayDatagramSender(streamID: requestID, key: key, metrics: metrics,
+                                             usesMediaGrants: useGrants)
             mediaSender = sender
             mediaReady = false
             sender.start(onPort: { [weak self, weak connection] port in
@@ -184,7 +187,7 @@ final class RelayTransport {
                           self.pendingMacStreamRequestID == requestID else { return }
                     self.sendControlMessage(RelayControlMessage(kind: .audioFormatOffer,
                         requestID: requestID, deviceName: "RelayMac", audioFormat: format,
-                        mediaOffer: RelayMediaOffer(port: port, key: key)), over: connection)
+                        mediaOffer: RelayMediaOffer(port: port, key: key, usesMediaGrants: useGrants ? true : nil)), over: connection)
                 }
             }, onReady: { [weak self] in
                 DispatchQueue.main.async {
@@ -496,6 +499,7 @@ final class RelayTransport {
                 self.nextControlSequence = 0
                 self.activeSessionID = nil
                 self.peerAudioFormats = []
+                self.peerSupportsMediaGrants = false
                 self.activeAudioFormat = nil
                 self.lastNegotiatedAudioFormat = nil
                 self.activeAudioStreamRequestID = nil
@@ -784,8 +788,9 @@ final class RelayTransport {
             activeSessionID = message.requestID
             cancelListenerRetry()
             onPeerIdentity?(message.deviceID, String((message.deviceName ?? "iPhone").prefix(80)))
-            onPeerReady?(true)
+            peerSupportsMediaGrants = message.supportsMediaGrants == true
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
+            onPeerReady?(true)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")
             onConnectionStatus?("Connected to \(message.deviceName ?? "Relay iPhone")")
             let acknowledgement = RelayControlMessage(
@@ -1158,6 +1163,7 @@ final class RelayTransport {
         activeMacStreamFormat = nil
         activeMacStreamRequestID = nil
         peerAudioFormats = []
+        peerSupportsMediaGrants = false
         self.connection = nil
         audioSendQueue.reset()
         self.streamDecoder = RelayStreamDecoder()

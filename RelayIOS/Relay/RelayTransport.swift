@@ -494,7 +494,8 @@ final class RelayTransport {
             kind: .hello,
             deviceName: UIDevice.current.name,
             deviceID: RelayReceiverDiscovery.identity(),
-            supportedAudioFormats: RelayAudioFormat.standardCapabilities
+            supportedAudioFormats: RelayAudioFormat.standardCapabilities,
+            supportsMediaGrants: true
         )
         pendingHelloRequestID = hello.requestID
         sendControlMessage(hello)
@@ -681,7 +682,7 @@ final class RelayTransport {
                     }
                     try mediaPlayer.start(format: format)
                     let receiver = try RelayDatagramReceiver(host: host, port: offer.port, key: offer.key,
-                        streamID: message.requestID, format: format, metrics: metrics)
+                        streamID: message.requestID, format: format, metrics: metrics, usesMediaGrants: offer.usesMediaGrants == true)
                     mediaReceiver = receiver
                     activeMacAudioFormat = format
                     activeMacAudioStreamRequestID = message.requestID

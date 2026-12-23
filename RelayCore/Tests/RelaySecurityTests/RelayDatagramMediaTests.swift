@@ -5,6 +5,46 @@ import RelayCore
 @testable import RelaySecurity
 
 final class RelayDatagramMediaTests: XCTestCase {
+    func testFreshStreamRejectsOldCaptureAndPlaysNewPCMOverDTLS() throws {
+        let stream = UUID(), key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState(expectedOutputs: 1)
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent, usesMediaGrants: true)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first {
+            $0.sampleRateHz == 48_000 && $0.channelCount == 2
+        })
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
+            key: key, streamID: stream, format: format, metrics: received, usesMediaGrants: true)
+        defer { receiver.stop() }
+        receiver.start(onReady: { state.clientReady.signal() }, onPacket: { state.append($0) },
+                       onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        let timeout = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while sent.snapshot().counters.mediaEvents?["mediaGrantsReceived"] == nil,
+              DispatchTime.now().uptimeNanoseconds < timeout { Thread.sleep(forTimeInterval: 0.005) }
+        XCTAssertNotNil(sent.snapshot().counters.mediaEvents?["mediaGrantsReceived"])
+        let payload = Data(repeating: 9, count: 3840)
+        // More rejected packets than the in-flight budget. Each must free its slot.
+        let old = (0..<6).map { RelayPacket(type: .audio, sequence: UInt32($0), payload: payload, capturedAt: 0) }
+        sender.send(old + [RelayPacket(type: .audio, sequence: 6, payload: payload,
+                                       capturedAt: DispatchTime.now().uptimeNanoseconds)])
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 3), .success)
+        receiver.stop()
+        XCTAssertEqual(state.packets.first?.sequence, 6)
+        XCTAssertEqual(state.packets.first?.payload, payload)
+        XCTAssertEqual(sent.snapshot().counters.mediaEvents?["senderWithoutFreshGrant"], 6)
+        let times = received.snapshot().counters.pipelineTimings
+        XCTAssertEqual(times?["grantAgeAtAssembly"]?.sampleCount, 1)
+        XCTAssertEqual(times?["grantAgeAtPlayout"]?.sampleCount, 1)
+        XCTAssertNil(received.snapshot().counters.mediaEvents?["invalidDatagrams"])
+        XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: ", "))
+    }
+
     func testCaptureBatchLargerThanSubmissionWindowPreservesEveryPacket() throws {
         let stream = UUID(), key = RelayMediaKey.generate()
         let sent = RelayMetricsCollector(endpoint: .macEndpoint)
