@@ -28,6 +28,7 @@ public final class RelayDatagramSender: @unchecked Sendable {
     private var stopped = false
     private let usesMediaGrants: Bool
     private var grants = RelayCaptureGrants()
+    private var echoInFlight = false
 
     public init(streamID: UUID, key: Data, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false) {
         self.usesMediaGrants = usesMediaGrants
@@ -82,11 +83,24 @@ public final class RelayDatagramSender: @unchecked Sendable {
                 if let grant = RelayMediaGrant.decode(data, streamID: self.streamID),
                    self.grants.receive(grant, now: DispatchTime.now().uptimeNanoseconds) {
                     self.metrics.recordMediaEvent(.mediaGrantsReceived)
+                    if grant.probe { self.echoProbe(data) }
                 }
             }
             if let error { onFailure(error.localizedDescription) }
             else { self.receiveGrant(onFailure: onFailure) }
         }
+    }
+
+    // A probe has already invalidated every PCM grant. Suppress new PCM
+    // while the old backlog drains. Do not build a new queue of echoes.
+    private func echoProbe(_ data: Data) {
+        guard !echoInFlight, let connection else { return }
+        echoInFlight = true
+        connection.send(content: data, completion: .contentProcessed { [weak self] error in
+            guard let self, !self.stopped else { return }
+            self.echoInFlight = false
+            if error != nil { self.metrics.recordSendFailure() }
+        })
     }
 
     public func send(_ packets: [RelayPacket]) {
@@ -204,6 +218,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     }
     public func start(onReady: @escaping @Sendable () -> Void,
                       onPacket: @escaping @Sendable (RelayPacket) -> Void,
+                      onDiscontinuity: @escaping @Sendable () -> Void = {},
                       onFailure: @escaping @Sendable (String) -> Void) {
         queue.async { [self] in
             guard !stopped else { return }
@@ -215,7 +230,9 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     self.receive(onFailure: onFailure)
                     let timer = DispatchSource.makeTimerSource(queue: self.queue)
                     timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
-                    timer.setEventHandler { [weak self] in self?.tick(onPacket: onPacket) }
+                    timer.setEventHandler { [weak self] in
+                        self?.tick(onPacket: onPacket, onDiscontinuity: onDiscontinuity)
+                    }
                     self.timer = timer; timer.resume()
                     onReady()
                 case .failed(let error): onFailure(error.localizedDescription)
@@ -232,7 +249,13 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private func receive(onFailure: @escaping @Sendable (String) -> Void) {
         connection.receiveMessage { [weak self] data, context, complete, error in
             guard let self, !self.stopped else { return }
-            if let data, complete {
+            if let data, complete, self.usesMediaGrants,
+               let echo = RelayMediaGrant.decode(data, streamID: self.reassembler.streamID), echo.probe {
+                self.metrics.recordTransportBytesReceived(data.count)
+                if self.playoutEnabled, self.freshness.acceptEcho(echo, now: DispatchTime.now().uptimeNanoseconds) {
+                    self.metrics.recordMediaEvent(.backlogProbeReplies)
+                }
+            } else if let data, complete {
                 // Network's IP timestamps use MONOTONIC_RAW, not DispatchTime's
                 // uptime clock. Never subtract timestamps from different clocks.
                 let rawNow = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
@@ -258,9 +281,13 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                    self.usesMediaGrants == (fragment.grantID != nil) {
                     let age = self.freshness.age(of: fragment.grantID, now: now)
                     if self.usesMediaGrants && age == nil {
+                        if self.playoutEnabled { self.freshness.rejectedFragment(now: now) }
                         self.metrics.recordMediaEvent(.staleMediaFragments)
                     } else if let packet = self.reassembler.accept(fragment, now: now) {
-                        if let age { self.metrics.recordTiming(.grantAgeAtAssembly, nanoseconds: age) }
+                        if let age {
+                            self.freshness.assembled(now: now)
+                            self.metrics.recordTiming(.grantAgeAtAssembly, nanoseconds: age)
+                        }
                         self.metrics.recordPacketDecoded(type: .audio, payloadBytes: packet.payload.count)
                         if let last = self.lastArrival {
                             self.metrics.recordPlaybackArrivalInterval(nanoseconds: now - last, jitterEstimateNanoseconds: 0)
@@ -296,6 +323,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private func sendGrantIfDue(now: UInt64) {
         guard !grantInFlight, let grant = freshness.issueIfDue(now: now) else { return }
         grantInFlight = true
+        if grant.probe { metrics.recordMediaEvent(.backlogProbesSent) }
         connection.send(content: grant.encode(streamID: reassembler.streamID),
                         completion: .contentProcessed { [weak self] error in
             guard let self, !self.stopped else { return }
@@ -304,7 +332,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         })
     }
 
-    private func tick(onPacket: @Sendable (RelayPacket) -> Void) {
+    private func tick(onPacket: @Sendable (RelayPacket) -> Void,
+                      onDiscontinuity: @Sendable () -> Void) {
         guard !stopped else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         reassembler.expire(now: now)
@@ -313,12 +342,20 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             expired = reassembler.expiredPackets
         }
         guard playoutEnabled else { return }
-        if usesMediaGrants { sendGrantIfDue(now: now) }
+        if usesMediaGrants {
+            if freshness.beginRecoveryIfNeeded(now: now) {
+                metrics.recordMediaEvent(.backlogRecoveries)
+                resetTimeline()
+                onDiscontinuity()
+            }
+            sendGrantIfDue(now: now)
+            guard !freshness.probing else { return }
+        }
         for _ in 0..<4 {
             guard let output = playout.pop(now: now, reassembler: reassembler, format: format) else { break }
             if usesMediaGrants, !output.concealed || output.retainedPartialFrames > 0 {
                 let handoff = DispatchTime.now().uptimeNanoseconds
-                guard let age = freshness.age(of: output.packet.mediaGrantID, now: handoff) else {
+                guard let age = freshness.checkOutput(id: output.packet.mediaGrantID, now: handoff) else {
                     metrics.recordMediaEvent(.staleMediaOutputs)
                     continue
                 }
@@ -351,10 +388,16 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             playoutEnabled = enabled
             freshness.invalidate()
             diagnostics.endInterval()
-            reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
-            playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes)
-            expired = 0; skipped = 0; lastArrival = nil
+            resetTimeline()
         }
+    }
+
+    private func resetTimeline() {
+        reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
+        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes)
+        expired = 0
+        skipped = 0
+        lastArrival = nil
     }
     public func diagnosticContext() -> [String: String] {
         dispatchPrecondition(condition: .notOnQueue(queue))

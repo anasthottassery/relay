@@ -8,4 +8,5 @@ public enum RelayMediaEvent: String, Sendable {
     case intentionallyPausedPackets
     case mediaGrantsReceived, mediaGrantSendFailures, senderWithoutFreshGrant
     case staleMediaFragments, staleMediaOutputs
+    case backlogRecoveries, backlogProbeReplies, backlogProbesSent
 }

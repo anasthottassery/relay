@@ -66,6 +66,80 @@ final class RelayPlayoutAgeTests: XCTestCase {
         return result
     }
 
+    /// Same service schedule as the legacy test. Grants travel instantly
+    /// backwards. PCM and probe echoes compete for the same forward FIFO.
+    private func recover(slowdown: Bool) throws -> (peak: Int, final: Int, resets: Int, heard: Int) {
+        var receiver = RelayMediaFreshness()
+        var sender = RelayCaptureGrants()
+        var playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4)
+        enum Transit { case pcm(RelayPacket), echo(RelayMediaGrant) }
+        var fifo: [Transit] = []
+        var nextDelivery = 0, resets = 0, heard = 0, peak = 0, final = 0
+        var total = 0, worstGap = 0, lastOutputTime = 0
+        var lastSequence: UInt32?
+        for ms in stride(from: 0, through: 30_000, by: 5) {
+            let now = UInt64(ms) * 1_000_000
+            if receiver.beginRecoveryIfNeeded(now: now) {
+                resets += 1
+                playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4)
+            }
+            if let grant = receiver.issueIfDue(now: now) {
+                sender.receive(grant, now: now)
+                if grant.probe { fifo.append(.echo(grant)) }
+            }
+            if ms.isMultiple(of: 10), let stamp = sender.stamp(capturedAt: now, now: now) {
+                var packet = RelayPacket(type: .audio, sequence: UInt32(ms / 10), payload: Data(count: 4))
+                packet.mediaGrantID = stamp
+                fifo.append(.pcm(packet))
+            }
+            if ms == nextDelivery {
+                nextDelivery += slowdown && (3_000..<18_000).contains(ms) ? 15 : 10
+                if !fifo.isEmpty {
+                    switch fifo.removeFirst() {
+                    case .pcm(let packet):
+                        if receiver.age(of: packet.mediaGrantID, now: now) != nil {
+                            receiver.assembled(now: now)
+                            _ = playout.insert(packet, now: now)
+                        } else {
+                            receiver.rejectedFragment(now: now)
+                        }
+                    case .echo(let grant):
+                        _ = receiver.acceptEcho(grant, now: now)
+                    }
+                }
+            }
+            for _ in 0..<4 {
+                guard let output = playout.pop(now: now) else { break }
+                guard !output.concealed,
+                      let bound = receiver.checkOutput(id: output.packet.mediaGrantID, now: now) else { continue }
+                let sequence = output.packet.sequence
+                if let lastSequence { XCTAssertGreaterThan(sequence, lastSequence) }
+                lastSequence = sequence
+                final = ms - Int(sequence) * 10
+                XCTAssertGreaterThanOrEqual(final, 0)
+                XCTAssertLessThanOrEqual(final, Int(bound / 1_000_000))
+                total += 1
+                worstGap = max(worstGap, ms - lastOutputTime)
+                lastOutputTime = ms
+                peak = max(peak, final)
+                if ms >= 20_000 { heard += 1 }
+            }
+        }
+        print("recovery experiment slow=\(slowdown) peak=\(peak) final=\(final) resets=\(resets) last10s=\(heard) delivered=\(total) gap=\(worstGap)")
+        return (peak, final, resets, heard)
+    }
+
+    func testFreshnessAndRecoveryOnIdenticalForwardFIFO() throws {
+        let steady = try recover(slowdown: false)
+        XCTAssertEqual(steady.peak, 80)
+        XCTAssertEqual(steady.resets, 0)
+        let slowed = try recover(slowdown: true)
+        XCTAssertGreaterThan(slowed.resets, 0)
+        XCTAssertLessThanOrEqual(slowed.peak, 400)
+        XCTAssertLessThanOrEqual(slowed.final, 100)
+        XCTAssertGreaterThanOrEqual(slowed.heard, 995)
+    }
+
     func testIdenticalArrivalSchedulesCanCarryDifferentAudioAges() {
         let regular = measure(.regular)
         let fresh = measure(.freshestAvailable)

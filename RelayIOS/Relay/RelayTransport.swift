@@ -705,6 +705,8 @@ final class RelayTransport {
                         player.enqueue(packet.payload)
                         metrics.recordTiming(.audioPlaybackEnqueue,
                             nanoseconds: DispatchTime.now().uptimeNanoseconds - began)
+                    }, onDiscontinuity: { [player = self.mediaPlayer] in
+                        player.discardBufferedAudio()
                     }, onFailure: { [weak self] error in
                         DispatchQueue.main.async {
                             guard let self, self.activeMacAudioStreamRequestID == message.requestID,

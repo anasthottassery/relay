@@ -30,6 +30,11 @@ package struct RelayCaptureGrants: Sendable {
 /// Owned by the iPhone media queue. All age calculations use iPhone uptime.
 package struct RelayMediaFreshness: Sendable {
     package static let limit: UInt64 = 400_000_000
+    private var recoveryStart: UInt64?
+    package var probing: Bool { recoveryStart != nil }
+    private var lastComplete: UInt64?
+    private var staleSince: UInt64?
+    private var expiredOutputs = 0
     private var nextID: UInt64 = 1
     private var issued: [(id: UInt64, time: UInt64)] = []
 
@@ -37,13 +42,17 @@ package struct RelayMediaFreshness: Sendable {
 
     package mutating func invalidate() {
         issued.removeAll(keepingCapacity: true)
+        recoveryStart = nil
+        lastComplete = nil
+        staleSince = nil
+        expiredOutputs = 0
         // Never reuse an ID on resume within the same DTLS stream.
     }
 
     package mutating func issueIfDue(now: UInt64) -> RelayMediaGrant? {
         if let last = issued.last, now < last.time || now - last.time < 50_000_000 { return nil }
         guard nextID != 0 else { return nil }
-        let grant = RelayMediaGrant(id: nextID)
+        let grant = RelayMediaGrant(id: nextID, probe: probing)
         nextID &+= 1
         if issued.count == 12 { issued.removeFirst() }
         issued.append((grant.id, now))
@@ -51,8 +60,52 @@ package struct RelayMediaFreshness: Sendable {
     }
 
     package func age(of id: UInt64?, now: UInt64) -> UInt64? {
+        guard !probing else { return nil }
+        return elapsed(id: id, now: now)
+    }
+
+    private func elapsed(id: UInt64?, now: UInt64) -> UInt64? {
         guard let id, let sent = issued.last(where: { $0.id == id }),
               now >= sent.time, now - sent.time <= Self.limit else { return nil }
         return now - sent.time
+    }
+
+    package mutating func assembled(now: UInt64) {
+        lastComplete = now
+        staleSince = nil
+    }
+
+    package mutating func rejectedFragment(now: UInt64) {
+        if !probing, staleSince == nil { staleSince = now }
+    }
+
+    package mutating func checkOutput(id: UInt64?, now: UInt64) -> UInt64? {
+        let bound = age(of: id, now: now)
+        expiredOutputs = bound == nil ? min(3, expiredOutputs + 1) : 0
+        return bound
+    }
+
+    /// Called on the enabled playout tick only. A single straggler alongside
+    /// healthy media must not flush the timeline. Startup has no idle timeout.
+    package mutating func beginRecoveryIfNeeded(now: UInt64) -> Bool {
+        guard !probing else { return false }
+        let stalled = lastComplete.map { now >= $0 && now - $0 >= 450_000_000 } ?? false
+        let stale = staleSince.map { now >= $0 && now - $0 >= 120_000_000 } ?? false
+        guard stalled || stale || expiredOutputs >= 3 else { return false }
+        invalidate()
+        recoveryStart = now
+        return true
+    }
+
+    /// An echo from an earlier recovery or pause can never restart output.
+    package mutating func acceptEcho(_ grant: RelayMediaGrant, now: UInt64) -> Bool {
+        guard let recoveryStart, grant.probe, let age = elapsed(id: grant.id, now: now),
+              now >= recoveryStart else { return false }
+        // Allow a slower but usable path after a second. Reserve at least
+        // 200 ms for the initial playout target, grant cadence and jitter.
+        let limit: UInt64 = now - recoveryStart < 1_000_000_000 ? 100_000_000 : 200_000_000
+        guard age <= limit else { return false }
+        invalidate()
+        return true
     }
 }

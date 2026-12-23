@@ -2,6 +2,29 @@ import XCTest
 @testable import RelayCore
 
 final class RelayPCMRenderRingTests: XCTestCase {
+    func testDiscardReprimesAndKeepsNewWritesBeforeNextCallback() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires Swift atomics") }
+        for corrected in [false, true] {
+            let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, correctClockDrift: corrected)
+            func write(_ value: Float, packets: Int) {
+                let bytes = [Float](repeating: value, count: 480).withUnsafeBytes { Data($0) }
+                for _ in 0..<packets { XCTAssertTrue(ring.write(bytes)) }
+            }
+            var output = [Float](repeating: 0, count: 480)
+            write(-1, packets: 6)
+            XCTAssertEqual(ring.render(frameCount: 480, left: &output), 480)
+            ring.requestDiscard()
+            write(0.5, packets: 1)
+            XCTAssertEqual(ring.render(frameCount: 480, left: &output), 0)
+            XCTAssertTrue(output.allSatisfy { $0 == 0 })
+            XCTAssertEqual(ring.snapshot().queuedFrames, 480)
+            write(0.5, packets: 5)
+            XCTAssertEqual(ring.render(frameCount: 480, left: &output), 480)
+            XCTAssertTrue(output.allSatisfy { abs($0 - 0.5) < 0.0001 })
+            XCTAssertEqual(ring.snapshot().underruns, 0)
+        }
+    }
+
     func testConcurrentProducerAndRenderConsumerPreserveSamples() throws {
         guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires Swift atomics") }
         let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480)

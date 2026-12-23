@@ -13,6 +13,8 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     private let samples: UnsafeMutablePointer<Float>
     private let written = Atomic<UInt64>(0)
     private let read = Atomic<UInt64>(0)
+    private let discardThrough = Atomic<UInt64>(0)
+    private var appliedDiscard: UInt64 = 0 // render consumer only
     private let rendered = Atomic<UInt64>(0)
     private let silence = Atomic<UInt64>(0)
     private let underruns = Atomic<UInt64>(0)
@@ -76,12 +78,33 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         return true
     }
 
+    /// Producer only. The consumer owns the read cursor. Publish a boundary
+    /// so samples written after this call survive the next render callback.
+    public func requestDiscard() {
+        discardThrough.store(written.load(ordering: .relaxed), ordering: .releasing)
+    }
+
+    private func applyPendingDiscard() {
+        let cutoff = discardThrough.load(ordering: .acquiring)
+        guard cutoff != appliedDiscard else { return }
+        appliedDiscard = cutoff
+        let tail = read.load(ordering: .relaxed)
+        // A callback already in progress may have consumed past the boundary.
+        if cutoff &- tail <= UInt64(maximumFrames) { read.store(cutoff, ordering: .releasing) }
+        primed = false
+        renderTarget = baseTargetFrames
+        fractionalPosition = 0
+        clock.reset()
+        correction.store(0, ordering: .relaxed)
+    }
+
     /// Consumer only. Caller provides planar Float32 output with frameCount
     /// capacity in each channel. No allocation, locks, logging or dispatch here.
     @discardableResult
     public func render(frameCount: Int, left: UnsafeMutablePointer<Float>,
                        right: UnsafeMutablePointer<Float>? = nil) -> Int {
         guard frameCount > 0 else { return 0 }
+        applyPendingDiscard()
         left.update(repeating: 0, count: frameCount)
         right?.update(repeating: 0, count: frameCount)
         quantum.store(max(quantum.load(ordering: .relaxed), frameCount), ordering: .relaxed)

@@ -45,6 +45,55 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: ", "))
     }
 
+    func testCaptureStallProbesAndReprimesWithoutReconnecting() throws {
+        let stream = UUID(), key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState(expectedOutputs: 1)
+        let discontinuity = DispatchSemaphore(value: 0)
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent, usesMediaGrants: true)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first {
+            $0.sampleRateHz == 48_000 && $0.channelCount == 2
+        })
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
+            key: key, streamID: stream, format: format, metrics: received, usesMediaGrants: true)
+        defer { receiver.stop() }
+        receiver.start(onReady: { state.clientReady.signal() }, onPacket: { state.append($0) },
+                       onDiscontinuity: { discontinuity.signal() }, onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        func waitFor(_ condition: () -> Bool) -> Bool {
+            let end = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+            while !condition(), DispatchTime.now().uptimeNanoseconds < end { Thread.sleep(forTimeInterval: 0.005) }
+            return condition()
+        }
+        func grants() -> UInt64 { sent.snapshot().counters.mediaEvents?["mediaGrantsReceived"] ?? 0 }
+        func capture(_ n: UInt32) {
+            sender.send([RelayPacket(type: .audio, sequence: n, payload: Data(repeating: UInt8(n), count: 3840),
+                                     capturedAt: DispatchTime.now().uptimeNanoseconds)])
+        }
+        XCTAssertTrue(waitFor { grants() > 0 })
+        capture(1)
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 3), .success)
+        XCTAssertEqual(discontinuity.wait(timeout: .now() + 3), .success)
+        XCTAssertTrue(waitFor { received.snapshot().counters.mediaEvents?["backlogProbeReplies"] == 1 })
+        let before = grants()
+        XCTAssertTrue(waitFor { grants() > before })
+        capture(2) // The capture clock stopped while playout advanced through silence.
+        XCTAssertTrue(waitFor { state.packets.contains { $0.payload.first == 2 } })
+        receiver.setPlayoutEnabled(false)
+        let pausedCount = state.packets.count
+        capture(3)
+        Thread.sleep(forTimeInterval: 0.15)
+        XCTAssertEqual(state.packets.count, pausedCount)
+        XCTAssertEqual(received.snapshot().counters.mediaEvents?["backlogRecoveries"], 1)
+        XCTAssertNil(received.snapshot().counters.mediaEvents?["invalidDatagrams"])
+        XCTAssertTrue(state.errors.isEmpty)
+    }
+
     func testCaptureBatchLargerThanSubmissionWindowPreservesEveryPacket() throws {
         let stream = UUID(), key = RelayMediaKey.generate()
         let sent = RelayMetricsCollector(endpoint: .macEndpoint)

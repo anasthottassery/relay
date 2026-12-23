@@ -77,6 +77,8 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         }
     }
 
+    func discardBufferedAudio() { queue.sync { ring?.requestDiscard() } }
+
     func stop() { queue.sync { stopLocked() } }
 
     func isStoppedEngine(_ identifier: ObjectIdentifier) -> Bool {
