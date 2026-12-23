@@ -10,14 +10,20 @@ public struct RelayPacket: Sendable {
     public let type: PacketType
     public let sequence: UInt32
     public let payload: Data
+    /// Sender-local uptime. Never serialized or compared to a peer clock.
+    public let capturedAt: UInt64?
+    /// Receiver-owned identifier, carried only by negotiated DTLS media.
+    package var mediaGrantID: UInt64?
 
     public init(
         type: PacketType,
         sequence: UInt32,
-        payload: Data
+        payload: Data,
+        capturedAt: UInt64? = nil
     ) {
         self.type = type
         self.sequence = sequence
         self.payload = payload
+        self.capturedAt = capturedAt
     }
 }

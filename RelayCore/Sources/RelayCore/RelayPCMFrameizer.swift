@@ -7,6 +7,21 @@ public final class RelayPCMFrameizer {
     public let channelCount: Int
     private let samplesPerPacket: Int
     private var pendingSamples: [Float] = []
+    private var pendingCaptureTime: UInt64?
+
+    /// Timestamp the oldest contributing input block, even if one block ends
+    /// one packet and starts another. Use one input API per frameizer.
+    public func processCaptured(_ samples: UnsafeBufferPointer<Float>, at time: UInt64,
+                                sequence: inout UInt32) -> [RelayPacket] {
+        let oldest = pendingCaptureTime ?? time
+        let payloads = process(interleavedSamples: samples)
+        pendingCaptureTime = pendingSamples.isEmpty ? nil : (payloads.isEmpty ? oldest : time)
+        return payloads.enumerated().map { index, payload in
+            defer { sequence &+= 1 }
+            return RelayPacket(type: .audio, sequence: sequence, payload: payload,
+                               capturedAt: index == 0 ? oldest : time)
+        }
+    }
 
     public init(framesPerPacket: Int, channelCount: Int) {
         precondition(framesPerPacket > 0, "Packet frame count must be positive")
@@ -46,11 +61,13 @@ public final class RelayPCMFrameizer {
         guard !pendingSamples.isEmpty else { return nil }
         precondition(pendingSamples.count % channelCount == 0)
         let payload = encodeLittleEndian(pendingSamples[...])
+        pendingCaptureTime = nil
         pendingSamples.removeAll(keepingCapacity: true)
         return payload
     }
 
     public func reset() {
+        pendingCaptureTime = nil
         pendingSamples.removeAll(keepingCapacity: true)
     }
 

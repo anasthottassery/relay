@@ -147,7 +147,8 @@ public struct RelayDeadlinePlayout: Sendable {
               let fragments = reassembler.pendingFragments(sequence: sequence, now: now),
               let partial = RelayPartialPCM(format: format, fragments: fragments, previous: previous,
                                             next: packets[sequence &+ 1]?.payload) else { return output }
-        let packet = RelayPacket(type: .audio, sequence: sequence, payload: partial.payload)
+        var packet = RelayPacket(type: .audio, sequence: sequence, payload: partial.payload)
+        packet.mediaGrantID = reassembler.pendingGrantID(sequence: sequence)
         previousOutput = packet
         // A late completion can still inform delay adaptation. Recovery must
         // never use this sequence as a new anchor after audio was delivered.

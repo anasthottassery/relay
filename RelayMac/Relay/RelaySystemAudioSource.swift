@@ -153,6 +153,7 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
         while index != available {
             let slot = slots[index % slotCount]
             let input = slot.buffer
+            let capturedAt = slot.capturedAt // Snapshot before releasing the slot to the tap.
             let dequeuedAt = DispatchTime.now().uptimeNanoseconds
             if let previousCaptureTime {
                 onTiming(.captureCallbackInterval, slot.capturedAt - previousCaptureTime)
@@ -173,10 +174,7 @@ nonisolated final class RelaySystemAudioSource: @unchecked Sendable {
             guard output.frameLength > 0, let data = output.audioBufferList.pointee.mBuffers.mData else { continue }
             let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(output.frameLength) * 2)
             let packetizationStarted = DispatchTime.now().uptimeNanoseconds
-            packets += frameizer.process(interleavedSamples: samples).map { payload in
-                defer { sequence &+= 1 }
-                return RelayPacket(type: .audio, sequence: sequence, payload: payload)
-            }
+            packets += frameizer.processCaptured(samples, at: capturedAt, sequence: &sequence)
             onTiming(.packetization, DispatchTime.now().uptimeNanoseconds - packetizationStarted)
         }
         guard !packets.isEmpty else { return }

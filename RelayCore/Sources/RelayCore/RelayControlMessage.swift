@@ -36,6 +36,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     public let playbackStatus: String?
     /// Binds an explicit remote sharing request to its authenticated connection.
     public let sessionID: UUID?
+    public let supportsMediaGrants: Bool?
 
     public init(
         kind: Kind,
@@ -49,7 +50,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         mediaOffer: RelayMediaOffer? = nil,
         playbackPaused: Bool? = nil,
         playbackStatus: String? = nil,
-        sessionID: UUID? = nil
+        sessionID: UUID? = nil,
+        supportsMediaGrants: Bool? = nil
     ) {
         self.kind = kind
         self.protocolVersion = protocolVersion
@@ -63,13 +65,19 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         self.playbackPaused = playbackPaused
         self.playbackStatus = playbackStatus
         self.sessionID = sessionID
+        self.supportsMediaGrants = supportsMediaGrants
     }
 }
 
 public struct RelayMediaOffer: Codable, Equatable, Sendable {
     public let port: UInt16
     public let key: Data
-    public init(port: UInt16, key: Data) { self.port = port; self.key = key }
+    public let usesMediaGrants: Bool?
+    public init(port: UInt16, key: Data, usesMediaGrants: Bool? = nil) {
+        self.port = port
+        self.key = key
+        self.usesMediaGrants = usesMediaGrants
+    }
     public var isValid: Bool { port > 0 && key.count == 32 }
 }
 
