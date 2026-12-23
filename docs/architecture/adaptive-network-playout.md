@@ -4,6 +4,14 @@ Date: 2026-12-08. Scope: live Mac-to-iPhone DTLS audio on
 `scratch/relay-v1-roadmap`. The first successful iOS-to-macOS audio transmission
 remains an achieved milestone.
 
+## Subsequent V2 behavior
+
+The negotiated live path adds [freshness checks](media-freshness.md),
+[backlog recovery](../testing/media-recovery.md) and
+[gradual delay recovery](reclaim-playout-delay.md). The original policy
+below still applies to V1. Its advice to retain a grown target for the
+whole stream has been superseded for V2.
+
 ## Problem and evidence
 
 The [paired timing investigation](../testing/media-delivery-scheduling.md) recorded

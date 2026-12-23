@@ -71,7 +71,7 @@ final class RelayPlayoutAgeTests: XCTestCase {
     private func recover(slowdown: Bool) throws -> (peak: Int, final: Int, resets: Int, heard: Int) {
         var receiver = RelayMediaFreshness()
         var sender = RelayCaptureGrants()
-        var playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4)
+        var playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4, reclaimDelay: true)
         enum Transit { case pcm(RelayPacket), echo(RelayMediaGrant) }
         var fifo: [Transit] = []
         var nextDelivery = 0, resets = 0, heard = 0, peak = 0, final = 0
@@ -81,7 +81,7 @@ final class RelayPlayoutAgeTests: XCTestCase {
             let now = UInt64(ms) * 1_000_000
             if receiver.beginRecoveryIfNeeded(now: now) {
                 resets += 1
-                playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4)
+                playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4, reclaimDelay: true)
             }
             if let grant = receiver.issueIfDue(now: now) {
                 sender.receive(grant, now: now)

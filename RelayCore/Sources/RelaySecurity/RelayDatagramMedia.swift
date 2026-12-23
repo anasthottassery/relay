@@ -214,7 +214,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         self.metrics = metrics
         self.format = format
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: streamID, payloadBytes: format.maximumPayloadBytes)
-        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: format.maximumPayloadBytes)
+        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: format.maximumPayloadBytes, reclaimDelay: usesMediaGrants)
     }
     public func start(onReady: @escaping @Sendable () -> Void,
                       onPacket: @escaping @Sendable (RelayPacket) -> Void,
@@ -364,6 +364,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             diagnostics.output(now: now, concealed: output.concealed, targetPackets: playout.targetPackets,
                                retainedPartialFrames: output.retainedPartialFrames)
             if output.concealed { metrics.recordMediaEvent(.concealedPackets) }
+            if output.packet.isCatchingUp { metrics.recordMediaEvent(.catchUpPackets) }
             onPacket(output.packet)
         }
         if playout.skippedDeadlines > skipped {
@@ -394,7 +395,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
 
     private func resetTimeline() {
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
-        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes)
+        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes, reclaimDelay: usesMediaGrants)
         expired = 0
         skipped = 0
         lastArrival = nil

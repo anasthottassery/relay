@@ -702,7 +702,7 @@ final class RelayTransport {
                         }
                     }, onPacket: { [player = self.mediaPlayer, metrics = self.metrics] packet in
                         let began = DispatchTime.now().uptimeNanoseconds
-                        player.enqueue(packet.payload)
+                        player.enqueue(packet.payload, catchingUp: packet.isCatchingUp)
                         metrics.recordTiming(.audioPlaybackEnqueue,
                             nanoseconds: DispatchTime.now().uptimeNanoseconds - began)
                     }, onDiscontinuity: { [player = self.mediaPlayer] in

@@ -28,17 +28,26 @@ public struct RelayDeadlinePlayout: Sendable {
     private var recoveryCandidate: (sequence: UInt32, startedAt: UInt64, count: Int)?
     private var clock = RelayClockDiscipline()
     private let correctClockDrift: Bool
+    private let reclaimDelay: Bool
+    private let initialTarget: Int
+    private var stableOutputs = 0
+    private var catchUpProgress = 0
+    private var observedArrival: UInt32?
+    private var suppliedHorizon = 0
     public var clockCorrectionPPM: Double { clock.correctionPPM }
     public var queuedPackets: Int { packets.count }
     public private(set) var skippedDeadlines: UInt64 = 0
 
     public init(payloadBytes: Int, targetPackets: Int = 8, capacity: Int = 32,
-                correctClockDrift: Bool = false, maximumTargetPackets: Int? = nil) {
+                correctClockDrift: Bool = false, maximumTargetPackets: Int? = nil,
+                reclaimDelay: Bool = false) {
         let maximum = maximumTargetPackets ?? targetPackets
         precondition(payloadBytes > 0 && targetPackets > 0 && maximum >= targetPackets && capacity > maximum)
         self.maximumTargetPackets = maximum
         self.targetPackets = targetPackets; self.capacity = capacity
         self.correctClockDrift = correctClockDrift
+        self.initialTarget = targetPackets
+        self.reclaimDelay = reclaimDelay && correctClockDrift
         silence = Data(repeating: 0, count: payloadBytes)
     }
 
@@ -73,6 +82,9 @@ public struct RelayDeadlinePlayout: Sendable {
     }
 
     private mutating func anchor(_ packet: RelayPacket, now: UInt64) {
+        stableOutputs = 0
+        catchUpProgress = 0
+        observedArrival = nil
         packets.removeAll(keepingCapacity: true)
         previousOutput = nil
         expected = packet.sequence
@@ -102,6 +114,7 @@ public struct RelayDeadlinePlayout: Sendable {
         let extra = min(maximumTargetPackets - targetPackets,
                         Int((lateBy + intervalNanoseconds - 1) / intervalNanoseconds) + 2)
         let delay = UInt64(extra) * intervalNanoseconds
+        stableOutputs = 0
         targetPackets += extra
         targetAdjustments += 1
         addedDelayNanoseconds += delay
@@ -158,6 +171,24 @@ public struct RelayDeadlinePlayout: Sendable {
         return Output(packet: packet, concealed: true, retainedPartialFrames: partial.retainedFrames)
     }
 
+    /// Require three seconds of continuous headroom. When delivery is still
+    /// bursty, the falling horizon during each gap resets the observation.
+    private mutating func shouldCatchUp(horizon: Int) -> Bool {
+        guard reclaimDelay, targetPackets > initialTarget,
+              horizon >= max(initialTarget - 2, targetPackets - 4) else {
+            stableOutputs = 0
+            return false
+        }
+        stableOutputs = min(300, stableOutputs + 1)
+        guard stableOutputs == 300 else { return false }
+        catchUpProgress += 1
+        if catchUpProgress == RelayLiveMediaBuffering.catchUpPackets {
+            targetPackets -= 1
+            catchUpProgress = 0
+        }
+        return true
+    }
+
     public mutating func pop(now: UInt64) -> Output? {
         guard var expected, now >= deadline else { return nil }
         if now - deadline >= 4 * intervalNanoseconds {
@@ -165,28 +196,42 @@ public struct RelayDeadlinePlayout: Sendable {
             // A stalled worker must not dump a large catch-up burst into playback.
             let skipped = (now - deadline) / intervalNanoseconds
             expected &+= UInt32(truncatingIfNeeded: skipped)
+            stableOutputs = 0
+            observedArrival = nil
             skippedDeadlines += skipped
             deadline += skipped * intervalNanoseconds
             packets = packets.filter { Int32(bitPattern: $0.key &- expected) >= 0 }
         }
-        let packet = packets.removeValue(forKey: expected)
+        var packet = packets.removeValue(forKey: expected)
+        var catchingUp = false
         if let packet {
             if correctClockDrift {
                 // Sequence horizon tolerates a missing interior packet. Smooth
                 // packet/timer quantization; never chase a single arrival burst.
                 let horizon = packets.keys.map { Int(Int32(bitPattern: $0 &- expected)) }.max() ?? 0
-                clock.update(errorPackets: Double(horizon - targetPackets), elapsedSeconds: 0.01)
+                // A burst supplies many deadlines. Counting the same draining
+                // batch each tick looks like a slower source and adds latency.
+                // Sample once per new high sequence, hold between arrivals.
+                if !reclaimDelay || newestArrival != observedArrival {
+                    suppliedHorizon = horizon
+                    observedArrival = newestArrival
+                }
+                clock.update(errorPackets: Double(suppliedHorizon - targetPackets), elapsedSeconds: 0.01)
+                catchingUp = shouldCatchUp(horizon: horizon)
             }
             lastPlayedSequence = packet.sequence
             lastCompleteSequence = packet.sequence
             consecutiveConcealed = 0
             recoveryCandidate = nil
         } else {
+            stableOutputs = 0
             consecutiveConcealed = min(starvationPackets, consecutiveConcealed + 1)
             if consecutiveConcealed >= 4 { clock.reset() }
         }
         self.expected = expected &+ 1
-        deadline += UInt64((Double(intervalNanoseconds) / (1 + clock.correctionPPM / 1_000_000)).rounded())
+        let fraction = catchingUp ? RelayLiveMediaBuffering.catchUpStep : 0
+        packet?.isCatchingUp = catchingUp
+        deadline += UInt64((Double(intervalNanoseconds) * (1 - fraction) / (1 + clock.correctionPPM / 1_000_000)).rounded())
         return Output(packet: packet ?? RelayPacket(type: .audio, sequence: expected, payload: silence),
                       concealed: packet == nil, retainedPartialFrames: 0)
     }

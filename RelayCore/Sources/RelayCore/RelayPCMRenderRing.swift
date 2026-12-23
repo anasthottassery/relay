@@ -28,6 +28,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     private var clock = RelayClockDiscipline()
     private var fractionalPosition: Double = 0
     private let correction = Atomic<Int>(0)
+    private let catchingUp = Atomic<Bool>(false)
     private let consumed = Atomic<UInt64>(0)
     private static let taps = 32
     private static let phases = 256
@@ -57,7 +58,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
 
     /// Producer only. A full ring refuses the entire new packet; it never moves
     /// the consumer cursor or overwrites samples that the audio thread may read.
-    public func write(_ interleaved: Data) -> Bool {
+    public func write(_ interleaved: Data, catchingUp: Bool = false) -> Bool {
         let bytesPerFrame = channelCount * MemoryLayout<Float>.size
         guard !interleaved.isEmpty, interleaved.count % bytesPerFrame == 0 else { return false }
         let frameCount = interleaved.count / bytesPerFrame
@@ -74,6 +75,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
                 }
             }
         }
+        self.catchingUp.store(catchingUp, ordering: .relaxed)
         written.store(head &+ UInt64(frameCount), ordering: .releasing)
         return true
     }
@@ -148,7 +150,10 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         let ppm = clock.update(errorPackets: Double(available - renderTarget) / Double(framesPerPacket),
                                elapsedSeconds: Double(frameCount) / Double(framesPerPacket * 100))
         correction.store(Int(ppm.rounded()), ordering: .relaxed)
-        let step = 1 + ppm / 1_000_000
+        // Match the faster deadline cadence. Otherwise recovered delay
+        // would simply move into this queue. Leave drift feedback independent.
+        let fraction = catchingUp.load(ordering: .relaxed) ? RelayLiveMediaBuffering.catchUpStep : 0
+        let step = (1 + ppm / 1_000_000) / (1 - fraction)
         var position = fractionalPosition
         var outputCount = 0
         // A bounded windowed-sinc interpolator. No allocations, locks, dispatch

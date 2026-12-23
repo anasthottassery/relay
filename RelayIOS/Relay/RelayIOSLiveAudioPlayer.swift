@@ -65,12 +65,12 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         }
     }
 
-    func enqueue(_ data: Data) {
+    func enqueue(_ data: Data, catchingUp: Bool) {
         queue.sync {
             guard let ring, let format, data.count == format.maximumPayloadBytes else {
                 metrics.recordAudioScheduleFailure(); return
             }
-            if !ring.write(data) {
+            if !ring.write(data, catchingUp: catchingUp) {
                 metrics.recordPlaybackBufferOverflow(chunkCount: 1, frameCount: Int(format.framesPerPacket))
             }
             observe(force: false)

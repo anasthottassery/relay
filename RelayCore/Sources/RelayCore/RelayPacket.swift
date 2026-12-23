@@ -14,6 +14,8 @@ public struct RelayPacket: Sendable {
     public let capturedAt: UInt64?
     /// Receiver-owned identifier, carried only by negotiated DTLS media.
     package var mediaGrantID: UInt64?
+    /// Local playout instruction only. Never encoded into a packet or datagram.
+    public internal(set) var isCatchingUp = false
 
     public init(
         type: PacketType,

@@ -75,7 +75,14 @@ receiver queue can accept stale audio. It cannot tell which layer, if any,
 held that much real audio. Skipping packets costs continuity, so evaluate
 both metrics together.
 
-## Next experiment
+## Follow-up
+
+The [backlog recovery comparison](media-recovery.md) uses the same paced
+FIFO with a receiver-issued freshness check. The [delay recovery experiment](../architecture/reclaim-playout-delay.md)
+covers a temporary burst and recurring bursts. Physical lip-sync acceptance
+remains open.
+
+## Next experiment at the time of this report
 
 Measure how far an arriving packet trails the sender's current capture position.
 Use a shared source timeline or bounded clock-offset estimate, and an
