@@ -66,6 +66,8 @@ new connection. The fixture does not model a particular router or Wi-Fi band.
 
 ## Device acceptance still required
 
+Use the [two-minute flash and tone fixture](lip-sync-fixture.md) for comparable local playback.
+
 1. Use matching builds, start a fresh connection and verify `mediaFreshness`
    says `v2 receiver grants`. Play a local video with simultaneous flashes
    and clicks through the Mac tap to the iPhone speaker.
