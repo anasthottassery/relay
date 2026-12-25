@@ -9,6 +9,7 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
     private let lock = NSLock()
     private var captureLeaseCount = 0
     private var playbackLeaseCount = 0
+    private var previousIOPreference: TimeInterval?
 
     private init() {}
 
@@ -16,8 +17,8 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
         try acquire(capturing: true) { captureLeaseCount += 1 }
     }
 
-    func acquirePlayback() throws {
-        try acquire(capturing: false) { playbackLeaseCount += 1 }
+    func acquirePlayback(preferredIO: TimeInterval? = nil) throws {
+        try acquire(capturing: false, preferredIO: preferredIO) { playbackLeaseCount += 1 }
     }
 
     func releaseCapture() {
@@ -28,7 +29,7 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
         release { playbackLeaseCount = max(0, playbackLeaseCount - 1) }
     }
 
-    private func acquire(capturing: Bool, updateCount: () -> Void) throws {
+    private func acquire(capturing: Bool, preferredIO: TimeInterval? = nil, updateCount: () -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
 
@@ -40,11 +41,25 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
                 options: capturing ? [.defaultToSpeaker] : []
             )
         }
+        // Only the first lease may request a different device quantum. An
+        // unsupported preference must never prevent playback on a route.
+        let firstLease = captureLeaseCount + playbackLeaseCount == 0
+        if firstLease, let preferredIO {
+            let old = session.preferredIOBufferDuration
+            if (try? session.setPreferredIOBufferDuration(preferredIO)) != nil {
+                previousIOPreference = old
+            }
+        }
         // Lease counts describe our owners, not the OS session's active state.
         // An interruption can deactivate it while another owner still has a lease.
         // Every explicit acquisition asks iOS; a higher-priority call can refuse.
-        try session.setActive(true)
-        updateCount()
+        do {
+            try session.setActive(true)
+            updateCount()
+        } catch {
+            if firstLease { restoreIOPreference() }
+            throw error
+        }
     }
 
     private func release(updateCount: () -> Void) {
@@ -60,5 +75,12 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
             false,
             options: [.notifyOthersOnDeactivation]
         )
+        restoreIOPreference()
+    }
+
+    private func restoreIOPreference() {
+        guard let previousIOPreference else { return }
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(previousIOPreference)
+        self.previousIOPreference = nil
     }
 }

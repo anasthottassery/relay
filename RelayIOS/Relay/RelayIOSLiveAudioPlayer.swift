@@ -17,7 +17,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
 
     init(metrics: RelayMetricsCollector) { self.metrics = metrics }
 
-    func start(format: RelayAudioFormat) throws {
+    func start(format: RelayAudioFormat, priority: RelayPlaybackPriority) throws {
         try queue.sync {
             stopLocked()
             guard format.isValidForRelayV1,
@@ -26,10 +26,11 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
                     channels: AVAudioChannelCount(format.channelCount), interleaved: false) else {
                 throw PlaybackError.invalidFormat
             }
-            try RelayAudioSessionCoordinator.shared.acquirePlayback()
+            let preference: TimeInterval? = priority == .video ? 0.005 : nil
+            try RelayAudioSessionCoordinator.shared.acquirePlayback(preferredIO: preference)
             ownsSession = true
             let ring = RelayPCMRenderRing(channelCount: Int(format.channelCount),
-                framesPerPacket: Int(format.framesPerPacket), maximumPackets: 24, correctClockDrift: true)
+                framesPerPacket: Int(format.framesPerPacket), priority: priority)
             let engine = AVAudioEngine()
             let source = AVAudioSourceNode(format: audioFormat) { [ring] silence, _, count, output in
                 let buffers = UnsafeMutableAudioBufferListPointer(output)
@@ -60,7 +61,8 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
             }
             self.engine = engine; self.ring = ring; self.format = format
             last = RelayPCMRenderSnapshot(); nextObservation = 0
-            context = ["playbackImplementation": "AVAudioSourceNode / bounded SPSC PCM ring"]
+            context = ["playbackImplementation": "AVAudioSourceNode / bounded SPSC PCM ring",
+                       "desiredIOBufferMilliseconds": preference == nil ? "system" : "5"]
             observe(force: true)
         }
     }
@@ -118,7 +120,12 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         }
         metrics.recordPlaybackBufferSample(occupancyFrames: current.queuedFrames,
             targetFrames: current.targetFrames, arrivalJitterEstimateNanoseconds: 0)
-        let duration = AVAudioSession.sharedInstance().ioBufferDuration
+        let session = AVAudioSession.sharedInstance()
+        let duration = session.ioBufferDuration
+        context["renderFirstPrimeFrames"] = String(ring.firstPrimeFrames)
+        context["sessionOutputLatencyMilliseconds"] = String(session.outputLatency * 1_000)
+        context["sessionIOBufferMilliseconds"] = String(duration * 1_000)
+        context["sessionOutputType"] = session.currentRoute.outputs.first?.portType.rawValue ?? "unknown"
         if duration.isFinite, duration > 0 {
             metrics.recordTiming(.audioHardwareIOBufferDuration,
                 nanoseconds: UInt64(min(duration * 1_000_000_000, Double(Int64.max))))

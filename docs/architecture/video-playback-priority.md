@@ -58,6 +58,9 @@ during overload. Both deliver all 1,001 ending slots from second 20 onward.
 | Completed outputs in impaired run | 1,749 | 1,835 |
 | Longest gap | 1,335 ms | 1,460 ms |
 
+The [speaker onset test](../testing/speaker-onset.md) extends this comparison
+through the iPhone renderer and documents the video-specific I/O request.
+
 Use the [local reference clip](../testing/lip-sync-fixture.md) and compare both
 modes under the same conditions. Record the first offset separately from the
 offset after a burst. Do not accept low latency if achieved by long silence.

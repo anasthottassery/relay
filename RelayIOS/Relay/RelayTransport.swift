@@ -136,7 +136,7 @@ final class RelayTransport {
         var failure: String?
         if listeningState.phase == .playing {
             do {
-                try mediaPlayer.start(format: format)
+                try mediaPlayer.start(format: format, priority: mediaReceiver.playbackPriority)
                 mediaReceiver.setPlayoutEnabled(true)
             } catch {
                 listeningState.pause(reason: .audioUnavailable)
@@ -691,7 +691,7 @@ final class RelayTransport {
                     let receiver = try RelayDatagramReceiver(host: host, port: offer.port, key: offer.key,
                         streamID: message.requestID, format: format, metrics: metrics,
                         usesMediaGrants: offer.usesMediaGrants == true, priority: .preferred)
-                    try mediaPlayer.start(format: format)
+                    try mediaPlayer.start(format: format, priority: receiver.playbackPriority)
                     mediaReceiver = receiver
                     activeMacAudioFormat = format
                     activeMacAudioStreamRequestID = message.requestID

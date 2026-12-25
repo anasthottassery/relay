@@ -9,6 +9,9 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     public let maximumFrames: Int
     private let framesPerPacket: Int
     private let baseTargetFrames: Int
+    private var videoMode = false // fixed at construction
+    private let firstPrime = Atomic<Int>(0)
+    public var firstPrimeFrames: Int { firstPrime.load(ordering: .relaxed) }
     private let storageMask: UInt64
     private let samples: UnsafeMutablePointer<Float>
     private let written = Atomic<UInt64>(0)
@@ -32,6 +35,13 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     private let consumed = Atomic<UInt64>(0)
     private static let taps = 32
     private static let phases = 256
+
+    /// Actual live settings, shared by the iOS player and timing simulations.
+    public convenience init(channelCount: Int, framesPerPacket: Int, priority: RelayPlaybackPriority) {
+        self.init(channelCount: channelCount, framesPerPacket: framesPerPacket,
+                  targetPackets: priority == .video ? 2 : 4, maximumPackets: 24, correctClockDrift: true)
+        videoMode = priority == .video
+    }
 
     public init(channelCount: Int, framesPerPacket: Int, targetPackets: Int = 4,
                 maximumPackets: Int = 12, correctClockDrift: Bool = false) {
@@ -110,9 +120,17 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         left.update(repeating: 0, count: frameCount)
         right?.update(repeating: 0, count: frameCount)
         quantum.store(max(quantum.load(ordering: .relaxed), frameCount), ordering: .relaxed)
-        let desired = frameCount >= maximumFrames ? maximumFrames
-            : min(maximumFrames, ((frameCount + framesPerPacket - 1) / framesPerPacket + (correctClockDrift ? 3 : 2)) * framesPerPacket
-                  + (correctClockDrift ? Self.taps : 0))
+        let desired: Int
+        if frameCount >= maximumFrames {
+            desired = maximumFrames
+        } else if videoMode {
+            // Cover the actual render request, one packet interval, a half
+            // interval of scheduling margin and the interpolation lookahead.
+            desired = min(maximumFrames, frameCount + framesPerPacket * 3 / 2 + Self.taps)
+        } else {
+            let packets = (frameCount + framesPerPacket - 1) / framesPerPacket + (correctClockDrift ? 3 : 2)
+            desired = min(maximumFrames, packets * framesPerPacket + (correctClockDrift ? Self.taps : 0))
+        }
         if desired > renderTarget { clock.reset() }
         renderTarget = max(renderTarget, desired)
         target.store(renderTarget, ordering: .relaxed)
@@ -123,6 +141,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
                 silence.wrappingAdd(UInt64(frameCount), ordering: .relaxed)
                 return 0
             }
+            if firstPrime.load(ordering: .relaxed) == 0 { firstPrime.store(available, ordering: .relaxed) }
             primed = true
         }
         if correctClockDrift {
