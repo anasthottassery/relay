@@ -12,6 +12,14 @@ import RelaySecurity
 import AVFoundation
 import UIKit
 
+extension RelayPlaybackPriority {
+    static let settingsKey = "relay.playback.priority"
+
+    static var preferred: Self {
+        UserDefaults.standard.string(forKey: settingsKey).flatMap(Self.init(rawValue:)) ?? .video
+    }
+}
+
 final class RelayTransport {
     static let shared = RelayTransport()
 
@@ -680,15 +688,16 @@ final class RelayTransport {
                           case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint else {
                         throw RelayTransportError.peerRejectedFormat("Invalid audio endpoint or stream key.")
                     }
-                    try mediaPlayer.start(format: format)
                     let receiver = try RelayDatagramReceiver(host: host, port: offer.port, key: offer.key,
-                        streamID: message.requestID, format: format, metrics: metrics, usesMediaGrants: offer.usesMediaGrants == true)
+                        streamID: message.requestID, format: format, metrics: metrics,
+                        usesMediaGrants: offer.usesMediaGrants == true, priority: .preferred)
+                    try mediaPlayer.start(format: format)
                     mediaReceiver = receiver
                     activeMacAudioFormat = format
                     activeMacAudioStreamRequestID = message.requestID
                     listeningState.start()
                     lastIOSReceiveAudioFormat = format
-                    metricsContext["mediaTransport"] = "DTLS 1.2 PSK / UDP; adaptive 80–300 ms receiver deadline"
+                    metricsContext["mediaTransport"] = "DTLS 1.2 PSK / UDP, adaptive receiver deadline"
                     metricsContext["mediaServiceClass"] = String(describing: RelayDTLSParameters.mediaServiceClass)
                     metricsContext["playbackImplementation"] = "AVAudioSourceNode / bounded SPSC PCM ring"
                     receiver.start(onReady: { [weak self] in

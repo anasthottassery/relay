@@ -41,6 +41,7 @@ final class RelayDatagramMediaTests: XCTestCase {
         let times = received.snapshot().counters.pipelineTimings
         XCTAssertEqual(times?["grantAgeAtAssembly"]?.sampleCount, 1)
         XCTAssertEqual(times?["grantAgeAtPlayout"]?.sampleCount, 1)
+        XCTAssertEqual(times?["assemblyToPlayout"]?.sampleCount, 1)
         XCTAssertNil(received.snapshot().counters.mediaEvents?["invalidDatagrams"])
         XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: ", "))
     }
@@ -60,8 +61,9 @@ final class RelayDatagramMediaTests: XCTestCase {
             $0.sampleRateHz == 48_000 && $0.channelCount == 2
         })
         let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
-            key: key, streamID: stream, format: format, metrics: received, usesMediaGrants: true)
+            key: key, streamID: stream, format: format, metrics: received, usesMediaGrants: true, priority: .video)
         defer { receiver.stop() }
+        XCTAssertEqual(receiver.diagnosticContext()["deadlineInitialTargetMilliseconds"], "30")
         receiver.start(onReady: { state.clientReady.signal() }, onPacket: { state.append($0) },
                        onDiscontinuity: { discontinuity.signal() }, onFailure: { state.fail($0) })
         XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
@@ -90,6 +92,8 @@ final class RelayDatagramMediaTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.15)
         XCTAssertEqual(state.packets.count, pausedCount)
         XCTAssertEqual(received.snapshot().counters.mediaEvents?["backlogRecoveries"], 1)
+        XCTAssertEqual(receiver.diagnosticContext()["deadlineTargetMilliseconds"], "30")
+        XCTAssertEqual(receiver.diagnosticContext()["deadlineMaximumTargetMilliseconds"], "100")
         XCTAssertNil(received.snapshot().counters.mediaEvents?["invalidDatagrams"])
         XCTAssertTrue(state.errors.isEmpty)
     }

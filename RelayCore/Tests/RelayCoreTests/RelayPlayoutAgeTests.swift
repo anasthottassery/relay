@@ -68,10 +68,10 @@ final class RelayPlayoutAgeTests: XCTestCase {
 
     /// Same service schedule as the legacy test. Grants travel instantly
     /// backwards. PCM and probe echoes compete for the same forward FIFO.
-    private func recover(slowdown: Bool) throws -> (peak: Int, final: Int, resets: Int, heard: Int) {
+    private func recover(slowdown: Bool, priority: RelayPlaybackPriority = .continuity) throws -> (peak: Int, final: Int, resets: Int, heard: Int) {
         var receiver = RelayMediaFreshness()
         var sender = RelayCaptureGrants()
-        var playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4, reclaimDelay: true)
+        var playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4, reclaimDelay: true, priority: priority)
         enum Transit { case pcm(RelayPacket), echo(RelayMediaGrant) }
         var fifo: [Transit] = []
         var nextDelivery = 0, resets = 0, heard = 0, peak = 0, final = 0
@@ -81,7 +81,7 @@ final class RelayPlayoutAgeTests: XCTestCase {
             let now = UInt64(ms) * 1_000_000
             if receiver.beginRecoveryIfNeeded(now: now) {
                 resets += 1
-                playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4, reclaimDelay: true)
+                playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4, reclaimDelay: true, priority: priority)
             }
             if let grant = receiver.issueIfDue(now: now) {
                 sender.receive(grant, now: now)
@@ -125,7 +125,7 @@ final class RelayPlayoutAgeTests: XCTestCase {
                 if ms >= 20_000 { heard += 1 }
             }
         }
-        print("recovery experiment slow=\(slowdown) peak=\(peak) final=\(final) resets=\(resets) last10s=\(heard) delivered=\(total) gap=\(worstGap)")
+        print("recovery experiment \(priority.rawValue) slow=\(slowdown) peak=\(peak) final=\(final) resets=\(resets) last10s=\(heard) delivered=\(total) gap=\(worstGap)")
         return (peak, final, resets, heard)
     }
 
@@ -134,6 +134,17 @@ final class RelayPlayoutAgeTests: XCTestCase {
         XCTAssertEqual(steady.peak, 80)
         XCTAssertEqual(steady.resets, 0)
         let slowed = try recover(slowdown: true)
+        XCTAssertGreaterThan(slowed.resets, 0)
+        XCTAssertLessThanOrEqual(slowed.peak, 400)
+        XCTAssertLessThanOrEqual(slowed.final, 100)
+        XCTAssertGreaterThanOrEqual(slowed.heard, 995)
+    }
+
+    func testVideoPriorityDrainsTheSameFIFOAndReturnsToLiveAudio() throws {
+        let steady = try recover(slowdown: false, priority: .video)
+        XCTAssertEqual(steady.peak, 30)
+        XCTAssertEqual(steady.resets, 0)
+        let slowed = try recover(slowdown: true, priority: .video)
         XCTAssertGreaterThan(slowed.resets, 0)
         XCTAssertLessThanOrEqual(slowed.peak, 400)
         XCTAssertLessThanOrEqual(slowed.final, 100)

@@ -201,12 +201,16 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var skipped: UInt64 = 0
     private var ready = false
     private var playoutEnabled = true
-    private var diagnostics = RelayPlayoutDiagnostics()
+    private var diagnostics: RelayPlayoutDiagnostics
+    public let playbackPriority: RelayPlaybackPriority
     private let usesMediaGrants: Bool
     private var freshness = RelayMediaFreshness()
     private var grantInFlight = false
     public init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
-                format: RelayAudioFormat, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false) throws {
+                format: RelayAudioFormat, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false,
+                priority: RelayPlaybackPriority = .continuity) throws {
+        playbackPriority = priority.resolved(usesMediaGrants: usesMediaGrants)
+        diagnostics = RelayPlayoutDiagnostics(priority: playbackPriority)
         self.usesMediaGrants = usesMediaGrants
         guard format.isValidForRelayV1 else { throw MediaError.invalidFormat }
         guard let port = NWEndpoint.Port(rawValue: port) else { throw MediaError.invalidPort }
@@ -214,7 +218,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         self.metrics = metrics
         self.format = format
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: streamID, payloadBytes: format.maximumPayloadBytes)
-        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: format.maximumPayloadBytes, reclaimDelay: usesMediaGrants)
+        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: format.maximumPayloadBytes, reclaimDelay: usesMediaGrants,
+                                                     priority: playbackPriority)
     }
     public func start(onReady: @escaping @Sendable () -> Void,
                       onPacket: @escaping @Sendable (RelayPacket) -> Void,
@@ -360,6 +365,9 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     continue
                 }
                 metrics.recordTiming(.grantAgeAtPlayout, nanoseconds: age)
+                if let assembled = output.packet.assembledAt, assembled <= handoff {
+                    metrics.recordTiming(.assemblyToPlayout, nanoseconds: handoff - assembled)
+                }
             }
             diagnostics.output(now: now, concealed: output.concealed, targetPackets: playout.targetPackets,
                                retainedPartialFrames: output.retainedPartialFrames)
@@ -395,7 +403,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
 
     private func resetTimeline() {
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
-        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes, reclaimDelay: usesMediaGrants)
+        playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes, reclaimDelay: usesMediaGrants,
+                                                     priority: playbackPriority)
         expired = 0
         skipped = 0
         lastArrival = nil
@@ -403,11 +412,12 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     public func diagnosticContext() -> [String: String] {
         dispatchPrecondition(condition: .notOnQueue(queue))
         return queue.sync {
-            diagnostics.context.merging(["deadlineInitialTargetMilliseconds": String(RelayLiveMediaBuffering.initialPackets * 10),
+            diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
+             "deadlineInitialTargetMilliseconds": String(playbackPriority.initialPackets * 10),
              "mediaFreshness": usesMediaGrants ? "v2 receiver grants" : "v1 unmeasured",
              "mediaGrantLimitMilliseconds": usesMediaGrants ? String(RelayMediaFreshness.limit / 1_000_000) : "n/a",
              "deadlineTargetMilliseconds": String(playout.targetPackets * 10),
-             "deadlineMaximumTargetMilliseconds": String(RelayLiveMediaBuffering.maximumPackets * 10),
+             "deadlineMaximumTargetMilliseconds": String(playbackPriority.maximumPackets * 10),
              "deadlineCapacityPackets": String(playout.capacity),
              "reassemblyLifetimeMilliseconds": String(reassembler.lifetimeNanoseconds / 1_000_000),
              "deadlineClockCorrectionPPM": String(playout.clockCorrectionPPM),

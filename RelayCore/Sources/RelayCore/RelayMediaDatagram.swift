@@ -106,6 +106,7 @@ public struct RelayMediaReassembler: Sendable {
         for index in 0..<fragment.fragmentCount { payload.append(partial.fragments[index]!) }
         var packet = RelayPacket(type: .audio, sequence: fragment.sequence, payload: payload)
         packet.mediaGrantID = partial.grantID
+        packet.assembledAt = now
         return packet
     }
 }

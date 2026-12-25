@@ -2,12 +2,16 @@
 /// Wall time comes from the receiver's monotonic clock. A pause ends the
 /// interval, but keeps the counters and maxima for the final stream report.
 package struct RelayPlayoutDiagnostics: Sendable {
-    package init() {}
+    private let maximumTarget: Int
+    package init(priority: RelayPlaybackPriority = .continuity) {
+        peakTarget = priority.initialPackets
+        maximumTarget = priority.maximumPackets
+    }
 
     private var firstArrival: UInt64?
     private var lastArrival: UInt64?
     private var intervals = 0
-    private var peakTarget = RelayLiveMediaBuffering.initialPackets
+    private var peakTarget: Int
     private var maximumGap: UInt64 = 0
     private var outputs: UInt64 = 0
     private var missing: UInt64 = 0
@@ -50,7 +54,7 @@ package struct RelayPlayoutDiagnostics: Sendable {
         if retainedPartialFrames > 0 { steadyPartialPackets += 1 }
         if concealed {
             steadyMissing += 1
-            if targetPackets == RelayLiveMediaBuffering.maximumPackets { steadyMissingAtCap += 1 }
+            if targetPackets == maximumTarget { steadyMissingAtCap += 1 }
         }
     }
 

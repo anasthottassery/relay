@@ -9,6 +9,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(RelayPlaybackPriority.settingsKey) private var playbackPriority: RelayPlaybackPriority = .video
     @State private var panel: String?
     @State private var importing = false
     @State private var forgetting: RelayDashboardStore.Device?
@@ -216,6 +217,14 @@ struct ContentView: View {
                     Section("Permissions") {
                         Link("Open Relay Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
                         Text("Allow Local Network to find Macs and Camera to scan codes. Bluetooth is not required.")
+                    }
+                    Section {
+                        Picker("Playback priority", selection: $playbackPriority) {
+                            Text("Video sync").tag(RelayPlaybackPriority.video)
+                            Text("Fewer gaps").tag(RelayPlaybackPriority.continuity)
+                        }
+                    } footer: {
+                        Text("Video sync reduces delay. If audio breaks up on Wi-Fi, choose Fewer gaps. Changes apply the next time you start sharing.")
                     }
                     Section("Listening") {
                         Text("Start sharing on your Mac. Active listening continues with the screen locked. Idle and paused connections may close when iOS suspends Relay.")
