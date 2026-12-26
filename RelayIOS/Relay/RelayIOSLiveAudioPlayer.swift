@@ -2,22 +2,24 @@ import AVFoundation
 import Foundation
 import RelayCore
 
-/// Live audio is pulled by the engine. Control, PCM writes and metrics remain on
-/// the worker; the render block never waits for dispatch or player completions.
+/// The control queue owns the engine, session and report state. The writer
+/// can keep publishing PCM even when the system takes time to return a route.
 nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "relay.ios.live-playback", qos: .userInitiated)
     private let metrics: RelayMetricsCollector
     private var engine: AVAudioEngine?
     private var ring: RelayPCMRenderRing?
-    private var format: RelayAudioFormat?
+    private let writer: RelayIOSPlaybackWriter
     private var ownsSession = false
     private var last = RelayPCMRenderSnapshot()
     private var lastWhole: UInt64 = 0
     private var lastPartial: UInt64 = 0
-    private var nextObservation: UInt64 = 0
     private var context: [String: String] = [:]
 
-    init(metrics: RelayMetricsCollector) { self.metrics = metrics }
+    init(metrics: RelayMetricsCollector) {
+        self.metrics = metrics
+        writer = RelayIOSPlaybackWriter(metrics: metrics)
+    }
 
     func start(format: RelayAudioFormat, priority: RelayPlaybackPriority) throws {
         try queue.sync {
@@ -61,46 +63,27 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
                 ownsSession = false
                 throw error
             }
-            self.engine = engine; self.ring = ring; self.format = format
-            last = RelayPCMRenderSnapshot(); nextObservation = 0
+            self.engine = engine; self.ring = ring
+            last = RelayPCMRenderSnapshot()
             lastWhole = 0; lastPartial = 0
             context = ["playbackImplementation": "AVAudioSourceNode / bounded SPSC PCM ring",
                        "desiredIOBufferMilliseconds": preference == nil ? "system" : "5"]
-            observe(force: true)
+            observe()
+            writer.attach(ring, format: format, observationQueue: queue) { [weak self, weak ring] in
+                // Cancellation may race a previously submitted observation.
+                guard let self, let ring, self.ring === ring else { return }
+                self.observe()
+            }
         }
     }
 
-    func enqueue(_ output: RelayDeadlinePlayout.Output) {
-        let began = DispatchTime.now().uptimeNanoseconds
-        let timing: (wait: UInt64, copy: UInt64)? = queue.sync {
-            let entered = DispatchTime.now().uptimeNanoseconds
-            guard let ring, let format, output.packet.payload.count == format.maximumPayloadBytes else {
-                metrics.recordAudioScheduleFailure(); return nil
-            }
-            let beforeWrite = DispatchTime.now().uptimeNanoseconds
-            let written = ring.write(output)
-            let afterWrite = DispatchTime.now().uptimeNanoseconds
-            if !written {
-                metrics.recordPlaybackBufferOverflow(chunkCount: 1, frameCount: Int(format.framesPerPacket))
-            }
-            observe(force: false)
-            return (entered - began, afterWrite - beforeWrite)
-        }
-        if let timing {
-            metrics.recordPlaybackHandoff(queueWait: timing.wait, pcmWrite: timing.copy,
-                total: DispatchTime.now().uptimeNanoseconds - began)
-        }
-    }
+    func enqueue(_ output: RelayDeadlinePlayout.Output) { writer.enqueue(output) }
 
     func offerRepair(_ packet: RelayPacket, validThrough expiry: UInt64) {
-        queue.sync {
-            guard let ring, DispatchTime.now().uptimeNanoseconds <= expiry,
-                  ring.offerRepair(packet) else { return }
-            metrics.recordMediaEvent(.lateRepairSubmissions)
-        }
+        writer.offerRepair(packet, validThrough: expiry)
     }
 
-    func discardBufferedAudio() { queue.sync { ring?.requestDiscard() } }
+    func discardBufferedAudio() { writer.discardBufferedAudio() }
 
     func stop() { queue.sync { stopLocked() } }
 
@@ -109,28 +92,29 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
     }
 
     func diagnosticContext() -> [String: String] {
-        queue.sync { observe(force: true); return context }
+        queue.sync { observe(); return context }
     }
 
     private func stopLocked() {
+        // Detach before the final snapshot. Transport has already paused or
+        // drained its receiver, so a later start cannot inherit this producer.
+        writer.detach()
         engine?.stop()
-        observe(force: true)
+        observe()
         if ring != nil {
             metrics.recordPlaybackBufferSample(occupancyFrames: 0,
                 targetFrames: last.targetFrames, arrivalJitterEstimateNanoseconds: 0)
         }
-        engine = nil; ring = nil; format = nil
+        engine = nil; ring = nil
         if ownsSession {
             RelayAudioSessionCoordinator.shared.releasePlayback()
             ownsSession = false
         }
     }
 
-    private func observe(force: Bool) {
+    private func observe() {
         guard let ring else { return }
         let now = DispatchTime.now().uptimeNanoseconds
-        guard force || now >= nextObservation else { return }
-        nextObservation = now + 250_000_000
         let current = ring.snapshot()
         let whole = ring.repairedWholePackets, partial = ring.repairedPartialPackets
         metrics.recordMediaEvent(.repairedWholePackets, count: whole - lastWhole)

@@ -58,3 +58,61 @@ mono and stereo at 44.1 and 48 kHz, nonzero byte offsets, signed zero and NaN
 bit patterns. The late-repair, ring, onset, clock recovery and Video sync
 tests also passed (19 tests). The simulated first read remained 53.3 ms at
 256 frames and 64.0 ms at 1,024 frames.
+
+## 3. Keep diagnostics off the writer
+
+`playback-handoff-v1` assigns each operation to one of three owners.
+
+```mermaid
+flowchart LR
+    N[Receiver deadlines] --> W[Serial PCM writer]
+    W --> R[Existing render ring]
+    R --> A[Audio callback]
+    W -. Coalesced sample request .-> C[Player control queue]
+    C --> S[Audio session and report]
+    R -. Atomic counters .-> C
+```
+
+The old path called `observe` before returning from a synchronous enqueue.
+An unusually slow audio-session query could therefore delay the next packet
+and late repair. The new [writer](../../RelayIOS/Relay/RelayIOSPlaybackWriter.swift)
+keeps normal writes, late repairs and discards ordered. The receiver still
+waits for the write itself. Dispatching every packet asynchronously could
+hide stalls by accumulating old packets, damaging video sync.
+
+At most once per 250 ms of arriving PCM, the writer signals a dispatch source.
+The [control queue](../../RelayIOS/Relay/RelayIOSLiveAudioPlayer.swift) samples
+the latest ring and route state. Multiple pending requests collapse into one.
+There is no idle timer. An observation now samples occupancy when the control
+queue runs, so small differences in sampled mean occupancy can come from
+sampling phase. The writer still records fixed-size timing summaries under
+the metrics lock. The audio callback never takes that lock.
+
+The receiver pauses or stops before engine teardown. Detaching the writer
+cancels pending requests. The callback also checks ring identity so a queued
+sample for an old stream cannot update a new stream. The control queue records
+a final snapshot after the engine stops and before releasing its session.
+A slow query can still delay a control operation such as report export.
+
+### Verify the separation
+
+Run [RelayPlaybackWriterTests](../../RelayIOS/RelayTests/RelayPlaybackWriterTests.swift)
+in the RelayIOS scheme. One test holds an observation open while the writer
+publishes three deadlines and repairs a missing packet. It verifies a 1,440-frame
+first prime, expected PCM and zero underruns before releasing the observer.
+The other test blocks a queue while ten sample requests arrive, checks they
+coalesce, and verifies detach, reattach and discard. These are deterministic
+checks of ownership. They do not model iPhone scheduling or Wi-Fi conditions.
+
+For the device comparison keep the same headphones, output level, clip,
+positions and 2.4 GHz network. Record one fresh Video sync stream per report.
+Check dialogue at the beginning and end, including a minute with the display
+off. Stop sharing and compare with B34C3BD3.
+
+- Compare the fraction of handoffs above 20 ms, queue wait, copy time, observation
+  duration, underruns per 10,000 slots and the [remaining missed slots](late-pcm-repair.md).
+- The baseline had 8 handoffs above 20 ms, 25 underruns and 7 recoveries for
+  33,952 slots. Its initial and maximum network targets were 30 and 100 ms,
+  I/O was 5 ms and first prime was 1,440 frames. Keep these policies unchanged.
+- A shorter enqueue time alone cannot establish lip-sync or eliminate network
+  stalls. Check the [sync clip](lip-sync-fixture.md) if dialogue timing changes.
