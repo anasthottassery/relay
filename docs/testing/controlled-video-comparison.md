@@ -1,0 +1,84 @@
+# Comparing two Video sync receivers
+
+**Question.** Does the iPhone handoff change leave more audio missing under
+the same conditions? Keep the [existing timing policy](iphone-playback-handoff.md)
+fixed throughout. A fast enqueue alone cannot answer this question.
+
+| Label | Receiver commit | Report implementation |
+| --- | --- | --- |
+| A | `9c389a1` | `late-pcm-repair-v1` |
+| B | `d4f0af7` | `playback-handoff-v1` |
+
+## Evidence before the comparison
+
+The two earlier user runs on 2.4 GHz had 496 of 33,952 (1.46%) and 547 of
+15,331 (3.57%) whole slots still missing after repair, respectively. Both used
+headphones. The longest measured enqueue fell from 103.43 to 3.18 ms. The
+runs differed in duration and were hours apart. Neither isolates the build
+effect. Both apps can stay responsive while many packets miss their deadlines.
+
+## Controlled input on the Mac
+
+Run from the repository root with the Swift toolchain on macOS 15 or later.
+
+```sh
+bash scripts/compare-playout-revisions.sh 9c389a1 d4f0af7
+```
+
+The script reads the relevant Swift files at each ancestor commit into a
+unique ignored build directory. It compiles them separately with the same
+harness, without a checkout. Each run feeds 6,000 stereo Float32 packets at
+48 kHz into the receiver, using a virtual 5 ms render tick and 10 ms packets.
+The clock stops at 60 seconds without flushing the tail. The comparison covers
+every rendered sample in both channels, render counts, consumed and queued
+frames, the network target at each tick, and the printed totals. A difference
+returns a nonzero exit status. The printed directory contains both results.
+
+| Schedule | Slots emitted | Initially empty | Partial | Whole repairs | Underruns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Regular | 5,997 | 0 | 0 | 0 | 0 |
+| Grouped arrivals | 5,990 | 287 | 0 | 62 | 1 |
+| Grouped with fragment omissions | 5,990 | 267 | 79 | 50 | 1 |
+
+Both revisions produced identical digests in all three schedules. Each first
+supplied frames at 50 ms on this virtual clock. Neither overflowed. Grouped
+delivery holds packets starting 200 ms into each second for 110, 120, 170,
+230, 105 and 135 ms in rotation. The third schedule also removes fragment
+index 2 from sequences 17, 90, 163 and so on. A partly recovered slot and
+an empty slot are separate outcomes. Compare both.
+
+The harness starts with inputs assumed fresh. It exercises packet splitting,
+reassembly, deadlines, repair and rendering. It skips the radio, socket,
+grant exchange, concurrent iOS queues, audio session and output hardware.
+Identical samples here constrain the search to differences outside these
+tested paths or schedules. **50 ms is not a lip-sync measurement.**
+
+## Pending physical comparison
+
+1. Keep the same Mac app (`speaker-onset-v1`), iPhone, headphones, volume,
+   source player, local dialogue clip and start time. Keep positions fixed.
+   Check both devices are on 2.4 GHz before each trial. Record the Mac
+   channel and signal level, power mode, screen state and any interference.
+2. Run **B, A, A, B**. This puts each version first in one adjacent pair,
+   balances a linear time trend and leaves the current version installed.
+   Use a new connection for every trial, including the two A runs.
+3. Select Video sync. Keep Relay foregrounded with the display awake during
+   this first comparison. Share the same 60 seconds without pausing. Check
+   speech against the picture near the start and end. Note audible breaks
+   separately. Stop Sharing before disconnecting. Collect one iPhone report
+   and the matching Mac session summary per run. Keep raw data local.
+4. Retain failed trials and label them. Repeat an interrupted pair under
+   matching conditions. Check identifiers, output route, sample format,
+   observed I/O duration, 1,440-frame prime and 30–100 ms policy. Keep the
+   screen-off experiment separate. Verify any suspected sync regression
+   with the [flash and click fixture](lip-sync-fixture.md).
+5. Compare **B minus A** within each pair. Use remaining whole slots per
+   10,000 scheduled slots as the primary measure. Also inspect remaining
+   partial slots, renderer underruns, pre-repair runs of at least six whole
+   misses per 10,000 post-warmup slots, and recoveries. See
+   [counting boundaries](late-pcm-repair.md). An underrun is a shortage in
+   the render ring. The ring can stay full of concealing samples during a gap.
+
+Two pairs are a first check. Disagreement between pairs warrants repetition.
+A reproducible rise in missing audio or a lip-sync regression warrants
+investigation before release. Avoid spending more latency to hide either.

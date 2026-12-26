@@ -1,0 +1,31 @@
+#!/bin/bash
+# Build just the packet, playout and render code from two local revisions.
+# No checkout, branch switch, working-tree mutation or device installation.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 2 ]]; then
+    echo "Usage: bash scripts/compare-playout-revisions.sh <older> <newer>" >&2
+    exit 64
+fi
+mkdir -p .build
+work=$(mktemp -d .build/playout-comparison.XXXXXXXX)
+echo "Local results in $work"
+compare_side() {
+    local side=$1 revision src file
+    revision=$(git rev-parse --verify --end-of-options "$2^{commit}")
+    git merge-base --is-ancestor "$revision" HEAD
+    src="$work/$side"
+    mkdir "$src"
+    for file in AudioFormat ClockDiscipline DeadlinePlayout LiveMediaBuffering MediaDatagram \
+                Packet PartialPCM PCMRepairs PCMRenderRing; do
+        git show "$revision:RelayCore/Sources/RelayCore/Relay$file.swift" > "$src/Relay$file.swift"
+    done
+    echo "$side $revision"
+    swiftc -O -parse-as-library -package-name RelayCore "$src"/*.swift \
+        scripts/replay-playout.swift -o "$src/replay"
+    "$src/replay" | tee "$src/result.txt"
+}
+compare_side A "$1"
+compare_side B "$2"
+diff -u "$work/A/result.txt" "$work/B/result.txt"
+echo "Matched all render and timing digests."
