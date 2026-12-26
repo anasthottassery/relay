@@ -709,11 +709,8 @@ final class RelayTransport {
                             self.publishListeningState()
                             if self.listeningState.phase == .paused { self.sendCurrentListeningState() }
                         }
-                    }, onOutput: { [player = self.mediaPlayer, metrics = self.metrics] output in
-                        let began = DispatchTime.now().uptimeNanoseconds
+                    }, onOutput: { [player = self.mediaPlayer] output in
                         player.enqueue(output)
-                        metrics.recordTiming(.audioPlaybackEnqueue,
-                            nanoseconds: DispatchTime.now().uptimeNanoseconds - began)
                     }, onRepair: { [player = self.mediaPlayer] packet, expiry in
                         player.offerRepair(packet, validThrough: expiry)
                     }, onDiscontinuity: { [player = self.mediaPlayer] in

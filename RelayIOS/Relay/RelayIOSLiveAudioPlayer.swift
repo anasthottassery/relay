@@ -71,14 +71,24 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
     }
 
     func enqueue(_ output: RelayDeadlinePlayout.Output) {
-        queue.sync {
+        let began = DispatchTime.now().uptimeNanoseconds
+        let timing: (wait: UInt64, copy: UInt64)? = queue.sync {
+            let entered = DispatchTime.now().uptimeNanoseconds
             guard let ring, let format, output.packet.payload.count == format.maximumPayloadBytes else {
-                metrics.recordAudioScheduleFailure(); return
+                metrics.recordAudioScheduleFailure(); return nil
             }
-            if !ring.write(output) {
+            let beforeWrite = DispatchTime.now().uptimeNanoseconds
+            let written = ring.write(output)
+            let afterWrite = DispatchTime.now().uptimeNanoseconds
+            if !written {
                 metrics.recordPlaybackBufferOverflow(chunkCount: 1, frameCount: Int(format.framesPerPacket))
             }
             observe(force: false)
+            return (entered - began, afterWrite - beforeWrite)
+        }
+        if let timing {
+            metrics.recordPlaybackHandoff(queueWait: timing.wait, pcmWrite: timing.copy,
+                total: DispatchTime.now().uptimeNanoseconds - began)
         }
     }
 
@@ -152,6 +162,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         context["renderConsumedSourceFrames"] = String(current.consumedFrames)
         context["renderResampler"] = "32-tap / 256-phase windowed sinc; bounded occupancy feedback"
         last = current
+        metrics.recordTiming(.audioPlaybackObservation, nanoseconds: DispatchTime.now().uptimeNanoseconds - now)
     }
 
     private enum PlaybackError: Error { case invalidFormat }

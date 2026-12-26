@@ -10,6 +10,7 @@ public enum RelayTimingStage: String, Sendable {
     case audioSendCompletion
     case receiveProcessing
     case audioPlaybackEnqueue
+    case audioPlaybackQueueWait, audioPlaybackPCMWrite, audioPlaybackObservation
     case audioHardwareIOBufferDuration
     case audioRenderCompletionInterval
     case mediaPacketArrivalInterval

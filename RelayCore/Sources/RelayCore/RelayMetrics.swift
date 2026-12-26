@@ -194,10 +194,22 @@ public final class RelayMetricsCollector: @unchecked Sendable {
     public func recordTiming(_ stage: RelayTimingStage, nanoseconds: UInt64) {
         lock.lock()
         defer { lock.unlock() }
+        recordTimingLocked(stage, nanoseconds: nanoseconds)
+    }
+
+    /// One critical section per valid handoff, outside the render callback.
+    /// Observation can run independently, so its duration is recorded separately.
+    public func recordPlaybackHandoff(queueWait: UInt64, pcmWrite: UInt64, total: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        recordTimingLocked(.audioPlaybackQueueWait, nanoseconds: queueWait)
+        recordTimingLocked(.audioPlaybackPCMWrite, nanoseconds: pcmWrite)
+        recordTimingLocked(.audioPlaybackEnqueue, nanoseconds: total)
+    }
+
+    private func recordTimingLocked(_ stage: RelayTimingStage, nanoseconds: UInt64) {
         if counters.pipelineTimings == nil { counters.pipelineTimings = [:] }
-        var summary = counters.pipelineTimings?[stage.rawValue] ?? RelayTimingSummary()
-        summary.record(nanoseconds: nanoseconds)
-        counters.pipelineTimings?[stage.rawValue] = summary
+        counters.pipelineTimings?[stage.rawValue, default: RelayTimingSummary()].record(nanoseconds: nanoseconds)
     }
 
     public func recordMediaEvent(_ event: RelayMediaEvent, count: UInt64 = 1) {

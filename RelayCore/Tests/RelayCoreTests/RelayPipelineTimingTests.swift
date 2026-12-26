@@ -27,6 +27,25 @@ final class RelayPipelineTimingTests: XCTestCase {
         XCTAssertNil(collector.snapshot().counters.pipelineTimings)
     }
 
+    func testHandoffKeepsQueueWriteAndObservationDistributionsIndependent() throws {
+        let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
+        metrics.recordPlaybackHandoff(queueWait: 2_000_000, pcmWrite: 80_000, total: 2_100_000)
+        let first = metrics.snapshot()
+        metrics.recordTiming(.audioPlaybackObservation, nanoseconds: 103_000_000)
+        metrics.recordPlaybackHandoff(queueWait: 50, pcmWrite: 100_000, total: 120_000)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let report = try decoder.decode(RelayMetricsReport.self, from: metrics.makeReport().jsonData())
+        let times = try XCTUnwrap(report.snapshot.counters.pipelineTimings)
+        XCTAssertEqual(times["audioPlaybackQueueWait"]?.maximumNanoseconds, 2_000_000)
+        XCTAssertEqual(times["audioPlaybackPCMWrite"]?.totalNanoseconds, 180_000)
+        XCTAssertEqual(times["audioPlaybackEnqueue"]?.sampleCount, 2)
+        XCTAssertEqual(times["audioPlaybackObservation"]?.bucketCounts[6], 1)
+        XCTAssertEqual(first.counters.pipelineTimings?["audioPlaybackEnqueue"]?.sampleCount, 1)
+        metrics.beginRun()
+        XCTAssertNil(metrics.snapshot().counters.pipelineTimings)
+    }
+
     func testOlderReportWithoutTimingsStillDecodes() throws {
         let data = try RelayMetricsCollector(endpoint: .iosEndpoint).makeReport().jsonData()
         let decoder = JSONDecoder()
