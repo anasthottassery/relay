@@ -13,6 +13,29 @@ from `RelayActivityShared`. Activity state contains a stream UUID, paused/resume
 availability flags and short status text. The app embeds and signs the extension;
 `NSSupportsLiveActivities` is set in the app's plist.
 
+## Mac menu bar mirroring
+
+RelayMac creates one menu bar icon in [RelayAppDelegate](../../RelayMac/Relay/RelayAppDelegate.swift).
+With iPhone Mirroring set up, macOS can also show the blue laptop from the
+[iPhone Live Activity](../../RelayIOS/RelayLiveActivity/RelayLiveActivity.swift).
+[Apple shows how macOS reuses the compact presentation](https://developer.apple.com/videos/play/wwdc2025/278/).
+Ending the activity to remove that copy would also remove the iPhone controls.
+
+To keep Pause and Resume on the iPhone and hide only Relay’s mirrored activity
+on **macOS 27.3 or later**, open **System Settings → Menu Bar → Live Activities**
+on the Mac. Turn off **Relay** with the iPhone badge. Leave the iPhone’s Live
+Activities enabled and the Mac’s “Allow Live Activities from iPhone” switch alone.
+That switch affects every iPhone app.
+
+On earlier versions, including macOS 27.2.1, [Apple’s per-app Mac setting](https://support.apple.com/en-us/120684)
+is unavailable. The iOS 27.2 SDK exposes no documented way for Relay to opt out
+of just this mirror. Changing the compact artwork would still leave a menu bar item.
+
+**Device check on macOS 27.3 or later.** Start sharing with Relay open on the
+iPhone, then lock it. Pause and resume from the Lock Screen. Check that Relay’s
+own Mac icon still works and the blue laptop stays hidden. Stop and start a new
+stream to check that the setting persists. Verify another app can still mirror.
+
 ## Behavior
 
 Start one activity for an accepted live Mac stream while Relay is foregrounded.

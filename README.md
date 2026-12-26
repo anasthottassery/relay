@@ -38,6 +38,8 @@ The [validation script](scripts/validate.sh) runs the Swift package tests and bu
 
 During sharing, Relay asks macOS to mute the captured apps locally. It supports one active iPhone at a time. It does not add an output device to macOS Sound settings. Protected content may be unavailable.
 
+If a blue laptop appears beside Relay’s Mac icon, see [how to hide the mirrored Live Activity while keeping iPhone controls](docs/architecture/ios-live-activity.md#mac-menu-bar-mirroring).
+
 To revoke a pairing, choose **Reset Pairing…** on the Mac. All previously paired iPhones will need the new code.
 
 ## How audio travels
