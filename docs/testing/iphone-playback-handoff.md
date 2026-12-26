@@ -29,3 +29,32 @@ The write fixture times 1,000 stereo writes after 20 warmups, with the render
 work outside the measured region. Use the same host and build configuration.
 The byte comparison checks channel order and storage wrap independently of
 wall-clock performance.
+
+## 2. Make the write proportional to bytes copied
+
+A 10 ms stereo packet contains 480 frames × 2 channels × 4 bytes. Previously
+the producer performed 960 individual unaligned Float loads and stores. The
+received layout already matches the interleaved ring on supported devices.
+A contiguous write takes one byte copy. A write crossing the physical storage
+boundary takes two. A late repair uses one copy into its reserved slot.
+
+The producer still checks capacity before copying. It publishes the updated
+write index only after both pieces are present. The consumer cannot observe
+a half-written packet. No new audio queue or additional delay is involved.
+Neither the sample rate nor the resampler changes.
+
+Three consecutive local Debug runs, 1,000 timed writes per run, on the same
+Mac gave these results in microseconds. The fixture repeatedly reads one
+cached payload. Very small numbers approach the timer resolution.
+
+| Version | Median across each run | 95th percentile across each run |
+| --- | --- | --- |
+| Per-sample loop | 120.541, 120.500, 120.834 | 131.250, 129.625, 128.667 |
+| Bounded copies | 0.167, 0.167, 0.250 | 0.541, 0.583, 0.750 |
+
+These timings cover the write alone. The iPhone handoff also includes queue
+scheduling, and the radio can still stall independently. The byte test uses
+mono and stereo at 44.1 and 48 kHz, nonzero byte offsets, signed zero and NaN
+bit patterns. The late-repair, ring, onset, clock recovery and Video sync
+tests also passed (19 tests). The simulated first read remained 53.3 ms at
+256 frames and 64.0 ms at 1,024 frames.

@@ -98,13 +98,17 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         let head = written.load(ordering: .relaxed)
         let occupied = head &- read.load(ordering: .acquiring)
         guard occupied <= UInt64(maximumFrames - frameCount) else { return false }
+        // Wire PCM and ring storage are already interleaved Float32. Copy raw
+        // bytes so even a slice with an unaligned base needs no Float binding.
+        let offset = Int(head & storageMask)
+        let firstBytes = min(frameCount, Int(storageMask) + 1 - offset) * bytesPerFrame
         interleaved.withUnsafeBytes { bytes in
-            for frame in 0..<frameCount {
-                let offset = Int((head &+ UInt64(frame)) & storageMask) * channelCount
-                for channel in 0..<channelCount {
-                    samples[offset + channel] = bytes.loadUnaligned(
-                        fromByteOffset: (frame * channelCount + channel) * 4, as: Float.self)
-                }
+            // A nonempty buffer is guaranteed by the input checks above.
+            let source = bytes.baseAddress!
+            let start = UnsafeMutableRawPointer(samples)
+            start.advanced(by: offset * bytesPerFrame).copyMemory(from: source, byteCount: firstBytes)
+            if firstBytes < bytes.count {
+                start.copyMemory(from: source.advanced(by: firstBytes), byteCount: bytes.count - firstBytes)
             }
         }
         self.catchingUp.store(catchingUp, ordering: .relaxed)

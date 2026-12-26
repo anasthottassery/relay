@@ -67,9 +67,8 @@ final class RelayPCMRepairs: @unchecked Sendable {
         destinations[slot] = hole
         let dest = pcm.advanced(by: slot * packetFrames * channels)
         packet.payload.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-            for i in 0..<(packetFrames * channels) {
-                dest[i] = bytes.loadUnaligned(fromByteOffset: i * 4, as: Float.self)
-            }
+            // Exactly one validated, nonempty PCM packet per repair slot.
+            UnsafeMutableRawPointer(dest).copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
         }
         published.store(head &+ 1, ordering: .releasing)
         return true
