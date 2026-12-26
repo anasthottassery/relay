@@ -369,7 +369,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     metrics.recordTiming(.assemblyToPlayout, nanoseconds: handoff - assembled)
                 }
             }
-            diagnostics.output(now: now, concealed: output.concealed, targetPackets: playout.targetPackets,
+            diagnostics.output(now: now, sequence: output.packet.sequence,
+                               concealed: output.concealed, targetPackets: playout.targetPackets,
                                retainedPartialFrames: output.retainedPartialFrames)
             if output.concealed { metrics.recordMediaEvent(.concealedPackets) }
             if output.packet.isCatchingUp { metrics.recordMediaEvent(.catchUpPackets) }
@@ -402,6 +403,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     }
 
     private func resetTimeline() {
+        diagnostics.endRun()
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
         playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes, reclaimDelay: usesMediaGrants,
                                                      priority: playbackPriority)

@@ -156,9 +156,9 @@ final class RelayPartialPCMTests: XCTestCase {
     func testDiagnosticsCountRetainedFramesInsideMisses() {
         var summary = RelayPlayoutDiagnostics()
         summary.arrival(now: 0, targetPackets: 8)
-        summary.output(now: 90_000_000, concealed: true, targetPackets: 8, retainedPartialFrames: 360)
-        summary.output(now: 1_010_000_000, concealed: true, targetPackets: 8, retainedPartialFrames: 120)
-        summary.output(now: 1_020_000_000, concealed: true, targetPackets: 8)
+        summary.output(now: 90_000_000, sequence: 0, concealed: true, targetPackets: 8, retainedPartialFrames: 360)
+        summary.output(now: 1_010_000_000, sequence: 1, concealed: true, targetPackets: 8, retainedPartialFrames: 120)
+        summary.output(now: 1_020_000_000, sequence: 2, concealed: true, targetPackets: 8)
         let report = summary.context
         XCTAssertEqual(report["streamConcealedPackets"], "3")
         XCTAssertEqual(report["partialPlayoutPackets"], "2")

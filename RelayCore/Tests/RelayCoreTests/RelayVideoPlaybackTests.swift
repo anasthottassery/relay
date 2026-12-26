@@ -10,7 +10,7 @@ final class RelayVideoPlaybackTests: XCTestCase {
         summary.arrival(now: 0, targetPackets: 3)
         XCTAssertEqual(summary.context["deadlinePeakTargetMilliseconds"], "30")
         summary.arrival(now: 900_000_000, targetPackets: 10)
-        summary.output(now: 1_050_000_000, concealed: true, targetPackets: 10)
+        summary.output(now: 1_050_000_000, sequence: 1, concealed: true, targetPackets: 10)
         XCTAssertEqual(summary.context["postWarmupConcealedAtMaxTarget"], "1")
         XCTAssertEqual(summary.context["deadlinePeakTargetMilliseconds"], "100")
     }
