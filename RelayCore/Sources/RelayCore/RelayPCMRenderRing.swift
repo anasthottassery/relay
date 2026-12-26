@@ -10,6 +10,10 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     private let framesPerPacket: Int
     private let baseTargetFrames: Int
     private var videoMode = false // fixed at construction
+    private var repairs: RelayPCMRepairs?
+    private var protectedLookahead = 0 // render consumer only
+    public var repairedWholePackets: UInt64 { repairs?.appliedWhole ?? 0 }
+    public var repairedPartialPackets: UInt64 { repairs?.appliedPartial ?? 0 }
     private let firstPrime = Atomic<Int>(0)
     public var firstPrimeFrames: Int { firstPrime.load(ordering: .relaxed) }
     private let storageMask: UInt64
@@ -41,6 +45,9 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         self.init(channelCount: channelCount, framesPerPacket: framesPerPacket,
                   targetPackets: priority == .video ? 2 : 4, maximumPackets: 24, correctClockDrift: true)
         videoMode = priority == .video
+        if videoMode {
+            repairs = RelayPCMRepairs(packetFrames: framesPerPacket, channels: channelCount, ringFrames: maximumFrames)
+        }
     }
 
     public init(channelCount: Int, framesPerPacket: Int, targetPackets: Int = 4,
@@ -65,6 +72,21 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     }
 
     deinit { samples.deallocate() }
+
+    /// Only a successful, full-sized deadline write can reserve a repair.
+    public func write(_ output: RelayDeadlinePlayout.Output) -> Bool {
+        let packet = output.packet
+        guard packet.payload.count == framesPerPacket * channelCount * 4 else { return false }
+        let start = written.load(ordering: .relaxed)
+        guard write(packet.payload, catchingUp: packet.isCatchingUp) else { return false }
+        if output.concealed { repairs?.remember(output, start: start) }
+        return true
+    }
+
+    /// Producer only. Never enqueue a late packet as new playback.
+    public func offerRepair(_ packet: RelayPacket) -> Bool {
+        repairs?.offer(packet, tail: read.load(ordering: .acquiring)) ?? false
+    }
 
     /// Producer only. A full ring refuses the entire new packet; it never moves
     /// the consumer cursor or overwrites samples that the audio thread may read.
@@ -93,6 +115,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     /// Producer only. The consumer owns the read cursor. Publish a boundary
     /// so samples written after this call survive the next render callback.
     public func requestDiscard() {
+        repairs?.forgetHoles()
         discardThrough.store(written.load(ordering: .relaxed), ordering: .releasing)
     }
 
@@ -100,6 +123,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         let cutoff = discardThrough.load(ordering: .acquiring)
         guard cutoff != appliedDiscard else { return }
         appliedDiscard = cutoff
+        protectedLookahead = 0
         let tail = read.load(ordering: .relaxed)
         // A callback already in progress may have consumed past the boundary.
         if cutoff &- tail <= UInt64(maximumFrames) { read.store(cutoff, ordering: .releasing) }
@@ -135,6 +159,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         renderTarget = max(renderTarget, desired)
         target.store(renderTarget, ordering: .relaxed)
         let tail = read.load(ordering: .relaxed)
+        repairs?.apply(to: samples, mask: storageMask, tail: tail, lookahead: protectedLookahead)
         let available = Int(written.load(ordering: .acquiring) &- tail)
         if !primed {
             guard available >= renderTarget else {
@@ -193,6 +218,9 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
             outputCount += 1
             position += step
         }
+        // The last interpolation window extends beyond the read cursor.
+        // Protect the entire filter width even when rounding advances by zero.
+        if outputCount > 0 { protectedLookahead = Self.taps }
         let inputCount = Int(position)
         fractionalPosition = position - Double(inputCount)
         read.store(tail &+ UInt64(inputCount), ordering: .releasing)
