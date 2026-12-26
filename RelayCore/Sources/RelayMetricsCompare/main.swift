@@ -28,6 +28,21 @@ private func averageOccupancyFrames(_ playback: RelayPlaybackMetrics?) -> Double
     return Double(playback.totalOccupancyFrames) / Double(playback.occupancySamples)
 }
 
+if CommandLine.arguments.dropFirst().first == "--video-baab" {
+    guard CommandLine.arguments.count == 6 else {
+        fputs("Usage: relay-metrics-compare --video-baab B1.json A1.json A2.json B2.json\n", stderr)
+        exit(64)
+    }
+    do {
+        let reports = try CommandLine.arguments.dropFirst(2).map { try loadReport(at: $0) }
+        try VideoComparison(reports).display()
+        exit(0)
+    } catch {
+        fputs("Could not compare Video sync reports: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
 guard CommandLine.arguments.count == 3 else {
     fputs("Usage: relay-metrics-compare <baseline.json> <current.json>\n", stderr)
     exit(64)

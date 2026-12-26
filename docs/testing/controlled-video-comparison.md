@@ -82,3 +82,39 @@ tested paths or schedules. **50 ms is not a lip-sync measurement.**
 Two pairs are a first check. Disagreement between pairs warrants repetition.
 A reproducible rise in missing audio or a lip-sync regression warrants
 investigation before release. Avoid spending more latency to hide either.
+
+## Score the reports
+
+Use the iPhone Stop Sharing exports in chronological order. Multiple exports
+of one session can have different filenames. Check the run and session IDs.
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --video-baab B1.json A1.json A2.json B2.json
+swift test --package-path RelayCore --filter VideoComparisonTests
+```
+
+The tool labels the outer build B and the inner build A. Check the printed
+build IDs against the table above. It rejects repeated sessions, a changed
+route or timing policy, mixed streams that disagree with run counters and
+impossible repair totals. Inspect rejected reports and retain them with the
+trial notes. A difference in startup priming can itself be a finding.
+
+| Column | Numerator | Denominator |
+| --- | --- | --- |
+| Whole | Concealed − partial − repaired whole | All stream slots |
+| Partial | Partial − repaired partial | All stream slots |
+| Underruns | Times the renderer ran out of samples | All stream slots |
+| Recoveries | Backlog recoveries | All stream slots |
+| 6+ runs | Consecutive whole misses of length ≥ 6 at handoff, counted once per run | Slots after the first second of the active interval |
+
+The tool scales each rate to 10,000 slots before subtracting unrounded
+values within each pair. Positive means more events on B. It assumes both
+builds instrument repairs, with sparse event counters omitted at zero.
+Use the ordinary two-file mode for other versions. Reports cannot establish
+that the clip, radio band, screen state, Mac build or duration matched.
+Check those controls in the trial notes before interpreting the output.
+
+Three unit tests check the arithmetic and rejection rules. As a format
+check, synthetic copies of the earlier exports produced the expected whole
+rates of 146.09 and 356.79, and burst rates of 8.56 and 24.28. Those copies
+do not add observations to the physical experiment.

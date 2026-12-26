@@ -38,6 +38,10 @@ let package = Package(
             dependencies: ["RelayCore"]
         ),
         .testTarget(
+            name: "RelayMetricsCompareTests",
+            dependencies: ["RelayMetricsCompare", "RelayCore"]
+        ),
+        .testTarget(
             name: "RelayCoreTests",
             dependencies: ["RelayCore"]
         ),
