@@ -46,6 +46,61 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: ", "))
     }
 
+    func testLateV2PacketCanRepairItsOwnDeadlineWithoutAnotherOutput() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        let stream = UUID(), key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState(expectedOutputs: 3)
+        let repaired = DispatchSemaphore(value: 0)
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent, usesMediaGrants: true)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first {
+            $0.sampleRateHz == 48_000 && $0.channelCount == 2
+        })
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port), key: key,
+            streamID: stream, format: format, metrics: received, usesMediaGrants: true, priority: .video)
+        defer { receiver.stop() }
+        let ring = RelayPCMRenderRing(channelCount: 2, framesPerPacket: 480, priority: .video)
+        receiver.start(onReady: {}, onOutput: { output in
+            _ = ring.write(output)
+            state.append(output.packet)
+        }, onRepair: { packet, expiry in
+            if DispatchTime.now().uptimeNanoseconds <= expiry, ring.offerRepair(packet) { repaired.signal() }
+        }, onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        let timeout = DispatchTime.now() + 3
+        while sent.snapshot().counters.mediaEvents?["mediaGrantsReceived"] == nil,
+              DispatchTime.now() < timeout { Thread.sleep(forTimeInterval: 0.005) }
+        XCTAssertNotNil(sent.snapshot().counters.mediaEvents?["mediaGrantsReceived"])
+        let pcm = [Float](repeating: 0.25, count: 960).withUnsafeBytes { Data($0) }
+        func capture(_ n: UInt32) -> RelayPacket {
+            RelayPacket(type: .audio, sequence: n, payload: pcm, capturedAt: DispatchTime.now().uptimeNanoseconds)
+        }
+        // Hold the simulated hardware clock so the test has no race with a
+        // real speaker. The encrypted connection and deadline timer are real.
+        sender.send([capture(40), capture(42)])
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 3), .success)
+        sender.send([capture(41)])
+        XCTAssertEqual(repaired.wait(timeout: .now() + 3), .success)
+        // Freeze the packet list while the encrypted peer is still alive.
+        // Closing the receiver first would race the sender's outstanding grant read.
+        receiver.setPlayoutEnabled(false)
+        XCTAssertEqual(state.packets.filter { $0.sequence == 41 }.map(\.payload), [Data(count: 3840)])
+        XCTAssertEqual(received.snapshot().counters.mediaEvents?["latePackets"], 1)
+        var left = [Float](repeating: 0, count: 240), right = left
+        for _ in 0..<4 {
+            XCTAssertEqual(ring.render(frameCount: 240, left: &left, right: &right), 240)
+            XCTAssertTrue(left.allSatisfy { abs($0 - 0.25) < 0.0001 })
+            XCTAssertEqual(left, right)
+        }
+        XCTAssertEqual(ring.repairedWholePackets, 1)
+        XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: ", "))
+    }
+
     func testCaptureStallProbesAndReprimesWithoutReconnecting() throws {
         let stream = UUID(), key = RelayMediaKey.generate()
         let sent = RelayMetricsCollector(endpoint: .macEndpoint)

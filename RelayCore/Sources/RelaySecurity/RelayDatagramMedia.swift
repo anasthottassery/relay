@@ -225,6 +225,17 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                       onPacket: @escaping @Sendable (RelayPacket) -> Void,
                       onDiscontinuity: @escaping @Sendable () -> Void = {},
                       onFailure: @escaping @Sendable (String) -> Void) {
+        start(onReady: onReady, onOutput: { onPacket($0.packet) }, onRepair: { _, _ in },
+              onDiscontinuity: onDiscontinuity, onFailure: onFailure)
+    }
+
+    /// Only onOutput advances the audio timeline. A repair may fill a matching
+    /// unread slot before its local grant expiry, never append another packet.
+    public func start(onReady: @escaping @Sendable () -> Void,
+                      onOutput: @escaping @Sendable (RelayDeadlinePlayout.Output) -> Void,
+                      onRepair: @escaping @Sendable (RelayPacket, UInt64) -> Void,
+                      onDiscontinuity: @escaping @Sendable () -> Void = {},
+                      onFailure: @escaping @Sendable (String) -> Void) {
         queue.async { [self] in
             guard !stopped else { return }
             connection.stateUpdateHandler = { [weak self] state in
@@ -232,11 +243,11 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 switch state {
                 case .ready:
                     self.ready = true
-                    self.receive(onFailure: onFailure)
+                    self.receive(onRepair: onRepair, onFailure: onFailure)
                     let timer = DispatchSource.makeTimerSource(queue: self.queue)
                     timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
                     timer.setEventHandler { [weak self] in
-                        self?.tick(onPacket: onPacket, onDiscontinuity: onDiscontinuity)
+                        self?.tick(onOutput: onOutput, onDiscontinuity: onDiscontinuity)
                     }
                     self.timer = timer; timer.resume()
                     onReady()
@@ -251,7 +262,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             }
         }
     }
-    private func receive(onFailure: @escaping @Sendable (String) -> Void) {
+    private func receive(onRepair: @escaping @Sendable (RelayPacket, UInt64) -> Void,
+                         onFailure: @escaping @Sendable (String) -> Void) {
         connection.receiveMessage { [weak self] data, context, complete, error in
             guard let self, !self.stopped else { return }
             if let data, complete, self.usesMediaGrants,
@@ -303,7 +315,14 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                             let adjustments = self.playout.targetAdjustments
                             let addedDelay = self.playout.addedDelayNanoseconds
                             switch self.playout.insert(packet, now: now) {
-                            case .late: self.metrics.recordMediaEvent(.latePackets)
+                            case .late:
+                                self.metrics.recordMediaEvent(.latePackets)
+                                // The same V2 grant checked at assembly bounds the
+                                // handoff to the playback worker. Never mint a new one.
+                                if self.playbackPriority == .video, let age {
+                                    let expiry = now + (RelayMediaFreshness.limit - age)
+                                    onRepair(packet, expiry)
+                                }
                             case .duplicate: self.metrics.recordMediaEvent(.duplicatePackets)
                             case .resynchronized: self.metrics.recordMediaEvent(.resynchronizations)
                             case .accepted: break
@@ -322,7 +341,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 } else { self.metrics.recordMediaEvent(.invalidDatagrams) }
             }
             if let error { onFailure(error.localizedDescription) }
-            else { self.receive(onFailure: onFailure) }
+            else { self.receive(onRepair: onRepair, onFailure: onFailure) }
         }
     }
     private func sendGrantIfDue(now: UInt64) {
@@ -337,7 +356,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         })
     }
 
-    private func tick(onPacket: @Sendable (RelayPacket) -> Void,
+    private func tick(onOutput: @Sendable (RelayDeadlinePlayout.Output) -> Void,
                       onDiscontinuity: @Sendable () -> Void) {
         guard !stopped else { return }
         let now = DispatchTime.now().uptimeNanoseconds
@@ -374,7 +393,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                                retainedPartialFrames: output.retainedPartialFrames)
             if output.concealed { metrics.recordMediaEvent(.concealedPackets) }
             if output.packet.isCatchingUp { metrics.recordMediaEvent(.catchUpPackets) }
-            onPacket(output.packet)
+            onOutput(output)
         }
         if playout.skippedDeadlines > skipped {
             metrics.recordMediaEvent(.skippedDeadlines, count: playout.skippedDeadlines - skipped)

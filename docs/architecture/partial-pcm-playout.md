@@ -2,6 +2,11 @@
 
 **EXPERIMENTAL** · Build `partial-pcm-playout-v1` · live iPhone receiver
 
+**Current behavior.** This document describes the network deadline. In Video
+sync with V2 grants, [late PCM repair](../testing/late-pcm-repair.md) can now
+replace an untouched fallback in the render ring. The deadline remains counted
+as a miss and the sequence advances once.
+
 ## Why this change
 
 The [saved reports](../testing/residual-playback-gaps.md) include partial

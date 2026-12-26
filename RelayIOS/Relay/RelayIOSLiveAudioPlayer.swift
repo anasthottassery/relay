@@ -12,6 +12,8 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
     private var format: RelayAudioFormat?
     private var ownsSession = false
     private var last = RelayPCMRenderSnapshot()
+    private var lastWhole: UInt64 = 0
+    private var lastPartial: UInt64 = 0
     private var nextObservation: UInt64 = 0
     private var context: [String: String] = [:]
 
@@ -61,21 +63,30 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
             }
             self.engine = engine; self.ring = ring; self.format = format
             last = RelayPCMRenderSnapshot(); nextObservation = 0
+            lastWhole = 0; lastPartial = 0
             context = ["playbackImplementation": "AVAudioSourceNode / bounded SPSC PCM ring",
                        "desiredIOBufferMilliseconds": preference == nil ? "system" : "5"]
             observe(force: true)
         }
     }
 
-    func enqueue(_ data: Data, catchingUp: Bool) {
+    func enqueue(_ output: RelayDeadlinePlayout.Output) {
         queue.sync {
-            guard let ring, let format, data.count == format.maximumPayloadBytes else {
+            guard let ring, let format, output.packet.payload.count == format.maximumPayloadBytes else {
                 metrics.recordAudioScheduleFailure(); return
             }
-            if !ring.write(data, catchingUp: catchingUp) {
+            if !ring.write(output) {
                 metrics.recordPlaybackBufferOverflow(chunkCount: 1, frameCount: Int(format.framesPerPacket))
             }
             observe(force: false)
+        }
+    }
+
+    func offerRepair(_ packet: RelayPacket, validThrough expiry: UInt64) {
+        queue.sync {
+            guard let ring, DispatchTime.now().uptimeNanoseconds <= expiry,
+                  ring.offerRepair(packet) else { return }
+            metrics.recordMediaEvent(.lateRepairSubmissions)
         }
     }
 
@@ -111,6 +122,10 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         guard force || now >= nextObservation else { return }
         nextObservation = now + 250_000_000
         let current = ring.snapshot()
+        let whole = ring.repairedWholePackets, partial = ring.repairedPartialPackets
+        metrics.recordMediaEvent(.repairedWholePackets, count: whole - lastWhole)
+        metrics.recordMediaEvent(.repairedPartialPackets, count: partial - lastPartial)
+        lastWhole = whole; lastPartial = partial
         metrics.recordMediaEvent(.renderedFrames, count: current.renderedFrames - last.renderedFrames)
         metrics.recordMediaEvent(.renderSilenceFrames, count: current.silenceFrames - last.silenceFrames)
         metrics.recordPlaybackUnderrun(count: current.underruns - last.underruns)

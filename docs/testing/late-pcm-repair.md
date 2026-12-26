@@ -73,3 +73,45 @@ These deliberately timed holds demonstrate the available window. Longer stalls,
 lost packets and audio already sent to hardware remain outside it. Use
 `swift test --package-path RelayCore --sanitize=thread --filter RelayLatePCMTests.testConcurrent`
 for the concurrent stereo check.
+
+## Live receiver and device check
+
+`late-pcm-repair-v1` enables this for **Video sync** with V2 grants. The Mac,
+DTLS datagram layout, 30–100 ms adaptive network target, 5 ms I/O request
+and renderer priming policy stay the same. No Wi-Fi band detection is required.
+The receiver offers complete, authenticated late packets on a separate path.
+The player checks the original grant’s expiry again on its worker. Pausing
+releases the player. Backlog recovery invalidates old grants and discards the
+old ring positions. Older streams and **Fewer gaps** keep their previous path.
+
+In `snapshot.counters.mediaEvents`, compare these counters over **one stream**
+per connection. They include warmup and carry across pause and resume.
+
+| Counter | Meaning |
+| --- | --- |
+| `latePackets` | Completed after their network deadline, including packets with no eligible slot |
+| `lateRepairSubmissions` | Copied to a free repair slot before the freshness limit |
+| `repairedWholePackets` | Previously empty slots replaced in full by the render worker |
+| `repairedPartialPackets` | Partial slots upgraded to the complete original packet |
+
+Compare whole repairs with `context.streamConcealedPackets` minus
+`context.partialPlayoutPackets` for that stream. Never subtract whole-run
+repairs from post-warmup figures. Deadline misses remain counted after a
+successful repair. A repair measures a change to queued data. A later stop or
+discard can still prevent playback. The report cannot establish acoustic sync.
+
+1. Connect both devices on 2.4 GHz. Keep their positions, the output route,
+   playback app and clip fixed. Select Video sync and start a new stream.
+2. Play two minutes of continuous dialogue, one minute awake and one locked.
+   Stop sharing before disconnecting. Save one report per run ID.
+3. Compare whole and partial repairs, deadline runs, underruns and recoveries.
+   Check the first and last dialogue cues and repeat with the
+   [sync reference](lip-sync-fixture.md). Reject the change if sync regresses.
+4. Compare 5 GHz separately. Verify pause, resume and stop do not resurrect
+   sound from a prior stream.
+
+The encrypted loopback test
+`RelayDatagramMediaTests.testLateV2PacketCanRepairItsOwnDeadlineWithoutAnotherOutput`
+holds the simulated render clock while real DTLS carries a deliberately delayed
+packet. It checks one scheduled slot for sequence 41 and the corrected stereo
+samples. It does not measure Wi-Fi performance.

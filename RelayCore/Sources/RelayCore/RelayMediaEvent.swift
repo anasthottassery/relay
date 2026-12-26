@@ -4,6 +4,7 @@ public enum RelayMediaEvent: String, Sendable {
     case senderDroppedPackets, skippedDeadlines
     case playoutTargetAdjustments, playoutAddedDelayPackets
     case renderedFrames, renderSilenceFrames
+    case lateRepairSubmissions, repairedWholePackets, repairedPartialPackets
     case timestampedDatagrams, datagramsWithoutReceiveTimestamp
     case intentionallyPausedPackets
     case mediaGrantsReceived, mediaGrantSendFailures, senderWithoutFreshGrant

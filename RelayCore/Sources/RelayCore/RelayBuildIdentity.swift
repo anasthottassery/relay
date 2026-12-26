@@ -1,5 +1,5 @@
 /// Identifies this scratch implementation in device reports and diagnostics.
 /// This is an implementation label, not a Git revision or a release version.
 public enum RelayBuildIdentity {
-    public static let current = "speaker-onset-v1"
+    public static let current = "late-pcm-repair-v1"
 }
