@@ -53,7 +53,11 @@ grant exchange, concurrent iOS queues, audio session and output hardware.
 Identical samples here constrain the search to differences outside these
 tested paths or schedules. **50 ms is not a lip-sync measurement.**
 
-## Pending physical comparison
+## Physical comparison
+
+The [first four-trial result](video-sync-24ghz-20261227.md) includes the
+measurements, exclusions and limits of the comparison. To repeat it, follow
+these steps.
 
 1. Keep the same Mac app (`speaker-onset-v1`), iPhone, headphones, volume,
    source player, local dialogue clip and start time. Keep positions fixed.
