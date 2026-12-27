@@ -69,3 +69,5 @@ sync is the guardrail here. We did not record an acoustic or video offset.
 Do not promote B as a continuity improvement. Reverting to A alone would
 still leave frequent audible failures. Before changing buffering or grant
 expiry, locate the long gaps between the Mac capture and the iPhone writer.
+The [transport and recovery analysis](grant-interruptions.md#physical-trials-on-24-ghz--27-december-2026)
+compares the four sender and receiver summaries.

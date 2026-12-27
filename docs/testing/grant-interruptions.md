@@ -112,3 +112,63 @@ listening state at the Mac. Correlate bounded sequence ranges at submission,
 assembly and missed deadlines. Keep device timestamps local. Check whether
 recovery started before or after the missing range. That evidence should
 precede any change to a grant deadline or a buffer.
+
+## Physical trials on 2.4 GHz · 27 December 2026
+
+See the [four-trial result](video-sync-24ghz-20261227.md) for the procedure
+and playback outcomes. The order was B, A, A, B. We matched each iPhone
+session ID to one Mac control summary. Its capture and media summaries came
+from the same Relay process within 100 ms of that log entry.
+
+### Where the gaps appear
+
+Both long-gap columns count intervals over 100 ms per 10,000 intervals of
+that type. The maximum gap uses the active stream counter, which spans
+recovery. The complete-packet interval histogram resets during recovery.
+
+| Trial | Longest Mac capture interval (ms) | Long datagram callback gaps | Long complete packet gaps | Max active gap (ms) | Max iPhone enqueue (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 10.984 | 59.16 | 211.79 | 1,205 | 0.075 |
+| 2 | 11.011 | 39.54 | 147.84 | 1,078 | 5.261 |
+| 3 | 10.940 | 39.16 | 161.16 | 565 | 46.084 |
+| 4 | 10.853 | 56.51 | 212.04 | 910 | 0.289 |
+
+The B trials had **more long gaps before enqueue in both pairs** even
+though their maximum enqueue times were below 0.3 ms. The earlier build
+had one enqueue over 20 ms, in trial 3. Its timer includes observation.
+Capture cadence was steady across the four runs. This directs the next
+measurement to the interval from capture through receiver callbacks. A
+stalled receiver queue could delay both grant issuance and callbacks.
+None of 94,904 datagrams supplied IP receive timestamps, so we cannot tell
+when the radio delivered the bytes relative to those callbacks.
+
+### How much time did recovery occupy?
+
+| Trial | Mean grant age at assembly (ms) | Recoveries | Probes issued | Minimum probing time | Mac failed stamps | Stale outputs at handoff |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 140.5 | 14 | 98 | 4.20 s | 551 | 45 |
+| 2 | 128.1 | 13 | 117 | 5.20 s | 561 | 33 |
+| 3 | 125.2 | 9 | 23 | 0.70 s | 210 | 34 |
+| 4 | 153.4 | 17 | 89 | 3.60 s | 451 | 37 |
+
+The receiver's [grant clock](../../RelayCore/Sources/RelayCore/RelayMediaFreshness.swift)
+allows the first probe immediately. Each further probe in the same recovery
+requires at least 50 ms. Every recovery here ended with an accepted echo.
+The lower bound is therefore **(probes issued − recoveries) × 50 ms**.
+For trial 1, (98 − 14) × 50 ms gives 4.20 seconds across the run. The bound
+omits waiting before the first probe and after the last one. It measures a
+receiver state, not audible silence. Do not add it to missing-slot time or
+subtract it from Mac rejection counts.
+
+Every Mac sender drop was a failed stamp. Trial 2 withheld more packets
+than trial 1 despite fewer whole misses. Trial 4 had the most whole misses
+and fewer failed stamps than trials 1 and 2. A failed stamp can accompany
+recovery and the total does not reveal the trigger. Similarly, grant age
+at assembly includes both directions and only covers completed packets.
+
+**Next diagnostic.** Distinguish a receiver timer that ran late, an ordinary
+grant that did not reach the Mac in time, an old capture and a probe that
+deliberately blocked submission. Record bounded counters and sequence ranges
+at those transitions and at first missing output. Keep clocks local to each
+endpoint. Test with the same deadline and priming settings so a larger buffer
+cannot mask a regression.
