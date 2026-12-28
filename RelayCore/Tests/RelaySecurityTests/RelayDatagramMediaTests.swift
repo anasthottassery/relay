@@ -5,6 +5,22 @@ import RelayCore
 @testable import RelaySecurity
 
 final class RelayDatagramMediaTests: XCTestCase {
+    func testSchedulingTrialRequiresAnExplicitCompactMacDebugLaunch() throws {
+        let key = RelayMediaKey.generate()
+        let flag = ["--relay-test-compact-voice"]
+        XCTAssertEqual(try RelayDTLSParameters.make(preSharedKey: key).serviceClass, .interactiveVideo)
+        XCTAssertEqual(try RelayDTLSParameters.senderParameters(preSharedKey: key,
+            compact16: false, arguments: flag).serviceClass, .interactiveVideo)
+        XCTAssertEqual(try RelayDTLSParameters.senderParameters(preSharedKey: key,
+            compact16: true, arguments: []).serviceClass, .interactiveVideo)
+        let trial = try RelayDTLSParameters.senderParameters(preSharedKey: key, compact16: true, arguments: flag)
+        #if DEBUG && os(macOS)
+        XCTAssertEqual(trial.serviceClass, .interactiveVoice)
+        #else
+        XCTAssertEqual(trial.serviceClass, .interactiveVideo)
+        #endif
+    }
+
     func testCompactStereoUsesTwoDatagramsAndReleasesRejectedReservations() throws {
         let stream = UUID(), key = RelayMediaKey.generate()
         let sent = RelayMetricsCollector(endpoint: .macEndpoint)

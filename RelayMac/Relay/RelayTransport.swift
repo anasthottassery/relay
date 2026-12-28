@@ -181,6 +181,10 @@ final class RelayTransport {
             let useGrants = peerSupportsMediaGrants
             let compact = useGrants && peerPrefersCompactPCM && RelayCompactPCM.supports(format)
             usedCompactPCM = compact
+            #if DEBUG
+            let scheduling = String(describing: RelayDTLSParameters.senderServiceClass(compact16: compact))
+            logger.notice("Media scheduling \(requestID.uuidString, privacy: .public) requested=\(scheduling, privacy: .public)")
+            #endif
             let sender = RelayDatagramSender(streamID: requestID, key: key, metrics: metrics,
                                              usesMediaGrants: useGrants, compact16: compact)
             mediaSender = sender
@@ -1108,7 +1112,7 @@ final class RelayTransport {
             "transport": "Network.framework TLS 1.2 PSK over TCP",
             "mediaTransport": usedDatagramMedia ? "DTLS 1.2 PSK / UDP, adaptive receiver deadline" : "TCP diagnostics",
             "mediaWirePCM": usedCompactPCM ? "s16le" : "f32le",
-            "mediaServiceClass": usedDatagramMedia ? String(describing: RelayDTLSParameters.mediaServiceClass) : "not used",
+            "mediaServiceClass": usedDatagramMedia ? String(describing: RelayDTLSParameters.senderServiceClass(compact16: usedCompactPCM)) : "not used",
             "networkServiceClass": connection.map { String(describing: $0.parameters.serviceClass) } ?? "disconnected",
             "endpoint": "macOS peer",
             "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,

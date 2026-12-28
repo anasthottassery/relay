@@ -139,3 +139,57 @@ The deterministic test feeds three packets that are valid at 380 ms and
 expired at 410, 420 and 430 ms. The fourth packet has a fresh ID and plays
 at its original 440 ms deadline. Separate tests force escalation and pause.
 42 focused checks passed across freshness, DTLS, metrics and PCM playout.
+
+## 5. Paired endpoint reports and one sender experiment
+
+The second run used the same Mac process and the new receiver. We requested
+the same dialogue, positions, headphones and awake display on 2.4 GHz.
+Each report confirmed one interval, compact stereo, headphones, 5 ms I/O,
+1,440-frame first prime, Video sync, a 30–100 ms target and the 400 ms age
+bound. Both sessions matched their Mac control IDs and all 15 media log
+chunks. The two saves per session contained identical stream reports and
+media events. No independent measurement of screen state or iPhone band.
+
+| Measurement | Compact transport only | With grant and recovery changes |
+| --- | ---: | ---: |
+| Mac channel 1 signal sample | −74 dBm | −72 dBm |
+| Mac capture candidates | 6,715 | 6,696 |
+| Whole slots missing after repair | 1,550 / 5,538 (27.99%) | 869 / 5,964 (14.57%) |
+| Incomplete partial slots after repair | 44 | 43 |
+| Post-warmup runs of ≥6 empty slots before repair | 102 | 67 |
+| Underruns | 37 | 8 |
+| Mac rejected grants at capture (expired / waiting after probe / too new) | 239 / 546 / 25 | 29 / 374 / 30 |
+| Full resets / completed with fresh output | 17 / 17 | 9 / 8 |
+| Time probing | 6.38 s | 4.00 s |
+| Mac gaps between submissions over 100 ms | 17 | 7 |
+| iPhone active fragment gaps over 100 ms | 146 | 120 |
+
+The receiver attempted 1,574 fast grants. Eight of 14 rescue windows
+reached a fresh handoff and six escalated. Eight completed hard recoveries
+took 5.16 s combined. One ended 1.38 s after its trigger without a fresh
+handoff. Avoid comparing only the completed subset. Grant arrivals on the
+Mac still had 194 intervals over 100 ms. The iPhone's longest tick gap
+within the 120 fragment gaps was 11.3 ms. No IP timestamps were available.
+
+**Listening acceptance failed twice.** The listener reported frequent
+breaks and retained lip sync. One run per setting cannot isolate the impact
+of either receiver change. Even the improved numbers are within the
+[previous range of variation](video-sync-24ghz-20261227.md). Mac submission
+and iPhone callback intervals have different boundaries. Do not subtract
+their counts to estimate packet loss.
+
+### Isolate outgoing scheduling
+
+Use the same receiver and launch the Debug Mac app with
+`--relay-test-compact-voice`. Only compact DTLS on the sender requests
+`interactiveVoice` instead of `interactiveVideo`. [Apple's service class
+documentation](https://developer.apple.com/documentation/network/nwparameters/serviceclass-swift.enum)
+describes an outgoing scheduling preference. A log confirms the request
+only. It cannot establish what the access point actually did. Check the
+Mac's `Media scheduling` log by stream ID. The receiver reports its own
+class. Relaunch normally to clear the experiment. Release ignores the flag.
+
+Run `swift test --package-path RelayCore --filter RelayDatagramMediaTests`
+and `swift test --package-path RelayCore -c release --filter testSchedulingTrialRequiresAnExplicitCompactMacDebugLaunch`.
+All ten Debug cases and the Release guard passed. Compare arrival gaps,
+missed slots, recovery and listening quality under the same sync limits.

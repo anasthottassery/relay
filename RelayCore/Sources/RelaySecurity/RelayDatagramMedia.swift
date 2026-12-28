@@ -46,7 +46,8 @@ public final class RelayDatagramSender: @unchecked Sendable {
         queue.async { [self] in
             guard !stopped else { return }
             do {
-                let listener = try NWListener(using: RelayDTLSParameters.make(preSharedKey: key))
+                let parameters = try RelayDTLSParameters.senderParameters(preSharedKey: key, compact16: compact16)
+                let listener = try NWListener(using: parameters)
                 self.listener = listener
                 listener.stateUpdateHandler = { [weak self] state in
                     guard let self, !self.stopped else { return }

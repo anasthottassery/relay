@@ -8,6 +8,23 @@ public enum RelayDTLSParameters {
     /// Raw stereo PCM is a moderate-rate, constant real-time flow. This requests
     /// low-delay scheduling; it neither reserves Wi-Fi airtime nor guarantees it.
     public static let mediaServiceClass: NWParameters.ServiceClass = .interactiveVideo
+    /// Only the compact Mac sender participates in this one-launch experiment.
+    /// The iPhone's return grants use the original service class throughout.
+    public static func senderServiceClass(compact16: Bool,
+                                          arguments: [String] = ProcessInfo.processInfo.arguments) -> NWParameters.ServiceClass {
+        #if DEBUG && os(macOS)
+        if compact16, arguments.contains("--relay-test-compact-voice") { return .interactiveVoice }
+        #endif
+        return mediaServiceClass
+    }
+
+    static func senderParameters(preSharedKey: Data, compact16: Bool,
+                                 arguments: [String] = ProcessInfo.processInfo.arguments) throws -> NWParameters {
+        let parameters = try make(preSharedKey: preSharedKey)
+        parameters.serviceClass = senderServiceClass(compact16: compact16, arguments: arguments)
+        return parameters
+    }
+
     public static func make(preSharedKey: Data) throws -> NWParameters {
         guard preSharedKey.count == RelayPairingSecretStore.secretLength else {
             throw RelayPairingSecretError.invalidSecretLength
