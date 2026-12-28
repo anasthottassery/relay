@@ -59,3 +59,44 @@ submissions first exercise release of every reserved send slot.
 Run `swift test --package-path RelayCore --filter 'RelayCompactPCMTests|RelayDatagramMediaTests|RelayMediaGrantTests'`.
 Both apps built and passed code-signature verification. The 18 checks
 passed, and the legacy Float32 replay matched the pre-change digests.
+
+## 3. Renew grants when little headroom remains
+
+On 2.4 GHz the listener still heard frequent breaks with good sync on
+`compact-transport-v1`. The single listening interval used headphones,
+Video sync and signed 16-bit stereo on the wire. The Mac sampled channel 1
+at −74 dBm. Count Stop Sharing and Disconnect exports of the same stream once.
+
+| Result | Previous Float32 trace | Compact transport only |
+| --- | ---: | ---: |
+| Whole slots missing after repair | 1,695 / 5,528 (30.66%) | 1,550 / 5,538 (27.99%) |
+| Render underruns | 29 | 37 |
+| Active fragment callback gaps over 100 ms | 158 | 146 |
+| Ordinary grant arrivals over 100 ms apart on Mac | 163 | 217 |
+| Packets withheld for expired grant / awaiting grant after probe | 225 / 453 | 239 / 546 |
+| Recoveries / time from trigger to fresh handoff | 12 / 8.50 s | 17 / 10.32 s |
+
+These two sessions do not establish a win. The iPhone issued ordinary
+grants at most 57.62 ms apart within intervals. The Mac observed gaps up
+to 990 ms. An additional grant can help if it gets through before a stall.
+It cannot cross a path that is blocked in both directions.
+
+**EXPERIMENTAL** in `adaptive-grants-v1`. For Video sync, a grant age of
+250 ms at assembly leaves 150 ms of the 400 ms budget. That is one normal
+renewal plus the 100 ms maximum target. At or beyond this point, or after
+an expired fragment or output, request a new ID every 25 ms for one second
+after the last pressure signal. Ordinary cadence is 50 ms otherwise.
+The timer still ticks every 5 ms. Never queue a second outstanding send,
+send catch-up bursts or accelerate probes. The upper bound on extra grant
+payload is 20 × 32 bytes per second before network overhead.
+
+Keep 17 IDs to cover both ends of the inclusive 400 ms validity window
+at 25 ms spacing. Invalidation clears the window and boost, never the ID
+counter. The Mac still requires a grant received by capture, local grant
+age under 300 ms and capture age under 80 ms. No sender update is needed.
+`mediaGrantCadence` describes the policy. `acceleratedMediaGrants` counts
+sends attempted in fast mode, not successful arrivals.
+
+Run `swift test --package-path RelayCore --filter 'RelayMediaFreshnessTests|RelayDatagramMediaTests|RelayMediaMonitorTests|RelayMediaGrantTests'`.
+All 27 passed, including the expiry boundary and a delayed return path.
+The synthetic example demonstrates an opportunity, not its frequency.

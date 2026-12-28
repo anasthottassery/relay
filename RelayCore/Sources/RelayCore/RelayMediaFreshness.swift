@@ -50,6 +50,12 @@ package struct RelayCaptureGrants: Sendable {
 /// Owned by the iPhone media queue. All age calculations use iPhone uptime.
 package struct RelayMediaFreshness: Sendable {
     package static let limit: UInt64 = 400_000_000
+    private static let ordinaryPeriod: UInt64 = 50_000_000
+    private static let fastPeriod: UInt64 = 25_000_000
+    // Keep even the oldest still-valid ID at the fastest possible cadence.
+    private static let historyLimit = Int(limit / fastPeriod) + 1
+    private let video: Bool
+    private var lastPressure: UInt64?
     private var recoveryStart: UInt64?
     package var probing: Bool { recoveryStart != nil }
     private var lastComplete: UInt64?
@@ -58,9 +64,12 @@ package struct RelayMediaFreshness: Sendable {
     private var nextID: UInt64 = 1
     private var issued: [(id: UInt64, time: UInt64)] = []
 
-    package init() {}
+    package init(priority: RelayPlaybackPriority = .continuity) {
+        video = priority == .video
+    }
 
     package mutating func invalidate() {
+        lastPressure = nil
         issued.removeAll(keepingCapacity: true)
         recoveryStart = nil
         lastComplete = nil
@@ -69,12 +78,18 @@ package struct RelayMediaFreshness: Sendable {
         // Never reuse an ID on resume within the same DTLS stream.
     }
 
+    package func accelerating(now: UInt64) -> Bool {
+        guard let lastPressure, now >= lastPressure else { return false }
+        return now - lastPressure < 1_000_000_000
+    }
+
     package mutating func issueIfDue(now: UInt64) -> RelayMediaGrant? {
-        if let last = issued.last, now < last.time || now - last.time < 50_000_000 { return nil }
+        let period = accelerating(now: now) ? Self.fastPeriod : Self.ordinaryPeriod
+        if let last = issued.last, now < last.time || now - last.time < period { return nil }
         guard nextID != 0 else { return nil }
         let grant = RelayMediaGrant(id: nextID, probe: probing)
         nextID &+= 1
-        if issued.count == 12 { issued.removeFirst() }
+        if issued.count == Self.historyLimit { issued.removeFirst() }
         issued.append((grant.id, now))
         return grant
     }
@@ -90,17 +105,26 @@ package struct RelayMediaFreshness: Sendable {
         return now - sent.time
     }
 
-    package mutating func assembled(now: UInt64) {
+    package mutating func assembled(now: UInt64, grantAge: UInt64? = nil) {
+        // Reserve the maximum video target and one ordinary renewal interval.
+        // More chances to deliver a new ID, never a longer life for an old ID.
+        if video, !probing, let grantAge,
+           grantAge >= Self.limit - 100_000_000 - Self.ordinaryPeriod {
+            lastPressure = now
+        }
         lastComplete = now
         staleSince = nil
     }
 
     package mutating func rejectedFragment(now: UInt64) {
-        if !probing, staleSince == nil { staleSince = now }
+        guard !probing else { return }
+        if staleSince == nil { staleSince = now }
+        if video { lastPressure = now }
     }
 
     package mutating func checkOutput(id: UInt64?, now: UInt64) -> UInt64? {
         let bound = age(of: id, now: now)
+        if video, !probing, bound == nil { lastPressure = now }
         expiredOutputs = bound == nil ? min(3, expiredOutputs + 1) : 0
         return bound
     }

@@ -246,7 +246,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var diagnostics: RelayPlayoutDiagnostics
     public let playbackPriority: RelayPlaybackPriority
     private let usesMediaGrants: Bool
-    private var freshness = RelayMediaFreshness()
+    private var freshness: RelayMediaFreshness
     private var grantInFlight = false
     private let compact16: Bool
     public init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
@@ -259,6 +259,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         playbackPriority = priority.resolved(usesMediaGrants: usesMediaGrants)
         monitor = RelayMediaMonitor(streamID: streamID)
         diagnostics = RelayPlayoutDiagnostics(priority: playbackPriority)
+        freshness = RelayMediaFreshness(priority: playbackPriority)
         self.usesMediaGrants = usesMediaGrants
         guard format.isValidForRelayV1 else { throw MediaError.invalidFormat }
         guard let port = NWEndpoint.Port(rawValue: port) else { throw MediaError.invalidPort }
@@ -356,7 +357,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                         self.metrics.recordMediaEvent(.staleMediaFragments)
                     } else if let packet = self.reassembler.accept(fragment, now: now) {
                         if let age {
-                            self.freshness.assembled(now: now)
+                            self.freshness.assembled(now: now, grantAge: age)
                             self.monitor.assembled(sequence: packet.sequence, now: now)
                             self.metrics.recordTiming(.grantAgeAtAssembly, nanoseconds: age)
                         }
@@ -403,6 +404,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         guard !grantInFlight, let grant = freshness.issueIfDue(now: now) else { return }
         grantInFlight = true
         if grant.probe { metrics.recordMediaEvent(.backlogProbesSent) }
+        if freshness.accelerating(now: now) { metrics.recordMediaEvent(.acceleratedMediaGrants) }
         connection.send(content: grant.encode(streamID: reassembler.streamID),
                         completion: .contentProcessed { [weak self] error in
             guard let self, !self.stopped else { return }
@@ -503,6 +505,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             return diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
              "deadlineInitialTargetMilliseconds": String(playbackPriority.initialPackets * 10),
              "mediaWirePCM": compact16 ? "s16le" : "f32le",
+             "mediaGrantCadence": playbackPriority == .video ? "adaptive-50-25ms" : (usesMediaGrants ? "50ms" : "n/a"),
              "mediaFreshness": usesMediaGrants ? "v2 receiver grants" : "v1 unmeasured",
              "mediaGrantLimitMilliseconds": usesMediaGrants ? String(RelayMediaFreshness.limit / 1_000_000) : "n/a",
              "deadlineTargetMilliseconds": String(playout.targetPackets * 10),

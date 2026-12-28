@@ -36,6 +36,7 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertEqual(received.snapshot().counters.mediaEvents?["datagramsReceived"], 2)
         XCTAssertEqual(sent.snapshot().counters.mediaEvents?["invalidMediaPayload"], 6)
         XCTAssertEqual(receiver.diagnosticContext()["mediaWirePCM"], "s16le")
+        XCTAssertEqual(receiver.diagnosticContext()["mediaGrantCadence"], "adaptive-50-25ms")
         XCTAssertEqual(receiver.diagnosticContext()["deadlineInitialTargetMilliseconds"], "30")
         XCTAssertTrue(state.errors.isEmpty)
     }

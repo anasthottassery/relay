@@ -2,6 +2,61 @@ import XCTest
 @testable import RelayCore
 
 final class RelayMediaFreshnessTests: XCTestCase {
+    func testVideoRenewsUnderPressureAndReturnsToNormal() throws {
+        var video = RelayMediaFreshness(priority: .video)
+        _ = try XCTUnwrap(video.issueIfDue(now: 250_000_000))
+        video.assembled(now: 250_000_000, grantAge: 249_999_999)
+        XCTAssertNil(video.issueIfDue(now: 275_000_000))
+        video.assembled(now: 275_000_000, grantAge: 250_000_000)
+        XCTAssertNotNil(video.issueIfDue(now: 275_000_000))
+        XCTAssertNil(video.issueIfDue(now: 299_999_999))
+        XCTAssertNotNil(video.issueIfDue(now: 300_000_000))
+        XCTAssertFalse(video.accelerating(now: 274_999_999))
+        XCTAssertTrue(video.accelerating(now: 1_274_999_999))
+        XCTAssertFalse(video.accelerating(now: 1_275_000_000))
+        XCTAssertNotNil(video.issueIfDue(now: 1_275_000_000))
+        XCTAssertNil(video.issueIfDue(now: 1_300_000_000))
+
+        var continuity = RelayMediaFreshness()
+        XCTAssertNotNil(continuity.issueIfDue(now: 0))
+        continuity.rejectedFragment(now: 1)
+        continuity.assembled(now: 2, grantAge: 350_000_000)
+        XCTAssertNil(continuity.issueIfDue(now: 25_000_000))
+    }
+
+    func testFastGrantsPreserveFullHistoryButNeverExtendExpiry() throws {
+        var receiver = RelayMediaFreshness(priority: .video)
+        receiver.rejectedFragment(now: 0)
+        let old = try XCTUnwrap(receiver.issueIfDue(now: 0))
+        for i in 1...16 {
+            XCTAssertNotNil(receiver.issueIfDue(now: UInt64(i) * 25_000_000))
+        }
+        XCTAssertEqual(receiver.age(of: old.id, now: 400_000_000), 400_000_000)
+        XCTAssertNil(receiver.checkOutput(id: old.id, now: 400_000_001))
+        XCTAssertTrue(receiver.beginRecoveryIfNeeded(now: 401_000_000))
+        XCTAssertFalse(receiver.accelerating(now: 401_000_000))
+        XCTAssertTrue(try XCTUnwrap(receiver.issueIfDue(now: 401_000_000)).probe)
+        receiver.rejectedFragment(now: 402_000_000)
+        XCTAssertNil(receiver.issueIfDue(now: 426_000_000))
+        receiver.invalidate()
+        XCTAssertFalse(receiver.accelerating(now: 426_000_000))
+    }
+
+    func testIntermediateGrantCanReachCaptureBeforeReversePathStalls() throws {
+        var receiver = RelayMediaFreshness(priority: .video)
+        var sender = RelayCaptureGrants()
+        let first = try XCTUnwrap(receiver.issueIfDue(now: 0))
+        sender.receive(first, now: 0)
+        receiver.rejectedFragment(now: 20_000_000)
+        let renewal = try XCTUnwrap(receiver.issueIfDue(now: 25_000_000))
+        sender.receive(renewal, now: 26_000_000)
+        // Following renewals delayed. The first grant alone would expire at 300 ms.
+        let id = try XCTUnwrap(sender.stamp(capturedAt: 305_000_000, now: 315_000_000))
+        XCTAssertEqual(id, renewal.id)
+        XCTAssertEqual(receiver.checkOutput(id: id, now: 410_000_000), 385_000_000)
+        XCTAssertNil(receiver.checkOutput(id: first.id, now: 410_000_000))
+    }
+
     func testBacklogNeedsRecentEchoAndNewCapture() throws {
         var receiver = RelayMediaFreshness()
         var sender = RelayCaptureGrants()
