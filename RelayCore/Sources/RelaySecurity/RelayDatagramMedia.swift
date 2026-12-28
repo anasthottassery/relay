@@ -27,12 +27,14 @@ public final class RelayDatagramSender: @unchecked Sendable {
     private var ready = false
     private var stopped = false
     private let usesMediaGrants: Bool
+    private var monitor: RelayMediaMonitor
     private var grants = RelayCaptureGrants()
     private var echoInFlight = false
 
     public init(streamID: UUID, key: Data, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false) {
         self.usesMediaGrants = usesMediaGrants
         self.streamID = streamID; self.key = key; self.metrics = metrics
+        monitor = RelayMediaMonitor(streamID: streamID)
     }
     public func start(onPort: @escaping @Sendable (UInt16) -> Void,
                       onReady: @escaping @Sendable () -> Void,
@@ -127,16 +129,18 @@ public final class RelayDatagramSender: @unchecked Sendable {
         while true {
             let next = admissionLock.withLock {
                 let expired = sendQueue.discardExpired(now: DispatchTime.now().uptimeNanoseconds)
-                return (expired, sendQueue.nextSubmission())
+                return (expired, sendQueue.nextTimedSubmission())
             }
             recordDrops(next.0)
             guard let submission = next.1 else { return }
             let packet = submission.packet
+            let dequeued = DispatchTime.now().uptimeNanoseconds
             var grantID: UInt64?
             if usesMediaGrants {
-                grantID = grants.stamp(capturedAt: packet.capturedAt, now: DispatchTime.now().uptimeNanoseconds)
+                grantID = grants.stamp(capturedAt: packet.capturedAt, now: dequeued)
                 guard grantID != nil else {
                     admissionLock.withLock { sendQueue.complete(submission.token) }
+                    monitor.dequeued(enqueuedAt: submission.enqueuedAt, capturedAt: packet.capturedAt, now: dequeued)
                     metrics.recordMediaEvent(.senderWithoutFreshGrant)
                     recordDrops(1)
                     continue
@@ -145,12 +149,15 @@ public final class RelayDatagramSender: @unchecked Sendable {
             let datagrams = RelayMediaDatagram.encode(packet: packet, streamID: streamID, grantID: grantID)
             let completion = SendCompletion(remaining: datagrams.count)
             let bytes = datagrams.reduce(0) { $0 + $1.count }
+            let submitted = DispatchTime.now().uptimeNanoseconds
             for data in datagrams {
                 connection.send(content: data, completion: .contentProcessed { [weak self] error in
                     guard let self, !self.stopped else { return }
                     completion.remaining -= 1
                     completion.failed = completion.failed || error != nil
                     if completion.remaining == 0 {
+                        self.monitor.completed(sequence: packet.sequence, submittedAt: submitted,
+                                               now: DispatchTime.now().uptimeNanoseconds)
                         self.admissionLock.withLock { self.sendQueue.complete(submission.token) }
                         if completion.failed { self.metrics.recordSendFailure() }
                         else { self.metrics.recordSendCompleted(type: .audio, payloadBytes: packet.payload.count,
@@ -159,6 +166,8 @@ public final class RelayDatagramSender: @unchecked Sendable {
                     }
                 })
             }
+            monitor.submitted(sequence: packet.sequence, grantID: grantID, now: submitted)
+            monitor.dequeued(enqueuedAt: submission.enqueuedAt, capturedAt: packet.capturedAt, now: dequeued)
         }
     }
 
@@ -171,6 +180,7 @@ public final class RelayDatagramSender: @unchecked Sendable {
         dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             stopped = true; ready = false
+            metrics.publishMediaStream(monitor.report)
             admissionLock.withLock {
                 acceptsPackets = false
                 sendQueue.reset()
@@ -179,6 +189,12 @@ public final class RelayDatagramSender: @unchecked Sendable {
             listener?.cancel(); listener = nil
         }
     }
+    /// For a manual export during an active stream. Stop publishes automatically.
+    public func publishDiagnostics() {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        queue.sync { metrics.publishMediaStream(monitor.report) }
+    }
+
     private final class SendCompletion: @unchecked Sendable {
         var remaining: Int; var failed = false
         init(remaining: Int) { self.remaining = remaining }
@@ -201,6 +217,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var skipped: UInt64 = 0
     private var ready = false
     private var playoutEnabled = true
+    private var monitor: RelayMediaMonitor
     private var diagnostics: RelayPlayoutDiagnostics
     public let playbackPriority: RelayPlaybackPriority
     private let usesMediaGrants: Bool
@@ -210,6 +227,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 format: RelayAudioFormat, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false,
                 priority: RelayPlaybackPriority = .continuity) throws {
         playbackPriority = priority.resolved(usesMediaGrants: usesMediaGrants)
+        monitor = RelayMediaMonitor(streamID: streamID)
         diagnostics = RelayPlayoutDiagnostics(priority: playbackPriority)
         self.usesMediaGrants = usesMediaGrants
         guard format.isValidForRelayV1 else { throw MediaError.invalidFormat }
@@ -296,6 +314,9 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 if let fragment = RelayMediaDatagram.decode(data), fragment.streamID == self.reassembler.streamID,
                    fragment.totalBytes == self.reassembler.payloadBytes,
                    self.usesMediaGrants == (fragment.grantID != nil) {
+                    if self.playoutEnabled && !self.freshness.probing {
+                        self.monitor.fragment(sequence: fragment.sequence, grantID: fragment.grantID, now: now)
+                    }
                     let age = self.freshness.age(of: fragment.grantID, now: now)
                     if self.usesMediaGrants && age == nil {
                         if self.playoutEnabled { self.freshness.rejectedFragment(now: now) }
@@ -366,6 +387,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             expired = reassembler.expiredPackets
         }
         guard playoutEnabled else { return }
+        monitor.tick(now: now)
         if usesMediaGrants {
             if freshness.beginRecoveryIfNeeded(now: now) {
                 metrics.recordMediaEvent(.backlogRecoveries)
@@ -388,6 +410,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     metrics.recordTiming(.assemblyToPlayout, nanoseconds: handoff - assembled)
                 }
             }
+            monitor.output(sequence: output.packet.sequence,
+                           empty: output.concealed && output.retainedPartialFrames == 0)
             diagnostics.output(now: now, sequence: output.packet.sequence,
                                concealed: output.concealed, targetPackets: playout.targetPackets,
                                retainedPartialFrames: output.retainedPartialFrames)
@@ -404,6 +428,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             stopped = true
+            metrics.publishMediaStream(monitor.report)
             timer?.cancel(); timer = nil
             connection.cancel()
         }
@@ -422,6 +447,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     }
 
     private func resetTimeline() {
+        monitor.endInterval()
         diagnostics.endRun()
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
         playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: reassembler.payloadBytes, reclaimDelay: usesMediaGrants,
@@ -433,7 +459,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     public func diagnosticContext() -> [String: String] {
         dispatchPrecondition(condition: .notOnQueue(queue))
         return queue.sync {
-            diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
+            metrics.publishMediaStream(monitor.report)
+            return diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
              "deadlineInitialTargetMilliseconds": String(playbackPriority.initialPackets * 10),
              "mediaFreshness": usesMediaGrants ? "v2 receiver grants" : "v1 unmeasured",
              "mediaGrantLimitMilliseconds": usesMediaGrants ? String(RelayMediaFreshness.limit / 1_000_000) : "n/a",

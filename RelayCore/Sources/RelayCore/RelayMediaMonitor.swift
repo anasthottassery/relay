@@ -1,0 +1,122 @@
+import Foundation
+
+/// One endpoint of one negotiated media stream. Only IDs already on the wire
+/// correlate peers. Elapsed times are differences on a single local clock.
+public struct RelayMediaStreamReport: Codable, Equatable, Sendable {
+    public struct Incident: Codable, Equatable, Sendable {
+        public let kind: String
+        public let sequence: UInt32?
+        public let grantID: UInt64?
+        public let durationNS: UInt64?
+        public let longestTickGapNS: UInt64?
+    }
+
+    public let streamID: UUID
+    public fileprivate(set) var timings: [String: RelayTimingSummary] = [:]
+    public fileprivate(set) var counts: [String: UInt64] = [:]
+    public fileprivate(set) var incidents: [Incident] = []
+    public fileprivate(set) var omittedIncidents: UInt64 = 0
+}
+
+/// Owned by the existing serial media worker. No additional timer, dispatch
+/// per packet, cross-device clock comparison or callback into application code.
+package struct RelayMediaMonitor: Sendable {
+    package private(set) var report: RelayMediaStreamReport
+    private var lastSubmission: UInt64?
+    private var lastTick: UInt64?
+    private var lastFragment: UInt64?
+    private var longestTickGap: UInt64 = 0
+    private var previousMiss: UInt32?
+    private var consecutiveMisses = 0
+    static let incidentLimit = 128
+    static let longGap: UInt64 = 100_000_000
+
+    package init(streamID: UUID) {
+        report = RelayMediaStreamReport(streamID: streamID)
+        report.incidents.reserveCapacity(Self.incidentLimit)
+    }
+
+    // Only fixed field names enter these dictionaries. Never key by packet ID.
+    mutating func record(_ field: String, _ duration: UInt64) {
+        report.timings[field, default: RelayTimingSummary()].record(nanoseconds: duration)
+    }
+
+    mutating func count(_ field: String) {
+        report.counts[field, default: 0] += 1
+    }
+
+    mutating func incident(_ kind: String, sequence: UInt32? = nil, grantID: UInt64? = nil,
+                           duration: UInt64? = nil, tickGap: UInt64? = nil) {
+        count(kind)
+        guard report.incidents.count < Self.incidentLimit else {
+            report.omittedIncidents += 1
+            return
+        }
+        report.incidents.append(.init(kind: kind, sequence: sequence, grantID: grantID,
+                                      durationNS: duration, longestTickGapNS: tickGap))
+    }
+
+    package mutating func dequeued(enqueuedAt: UInt64, capturedAt: UInt64?, now: UInt64) {
+        if now >= enqueuedAt { record("queueWait", now - enqueuedAt) }
+        if let capturedAt, now >= capturedAt { record("captureToDequeue", now - capturedAt) }
+    }
+
+    package mutating func submitted(sequence: UInt32, grantID: UInt64?, now: UInt64) {
+        if let lastSubmission, now >= lastSubmission {
+            let elapsed = now - lastSubmission
+            record("submissionInterval", elapsed)
+            if elapsed > Self.longGap {
+                incident("submissionGap", sequence: sequence, grantID: grantID, duration: elapsed)
+            }
+        }
+        lastSubmission = now
+    }
+
+    package mutating func completed(sequence: UInt32, submittedAt: UInt64, now: UInt64) {
+        guard now >= submittedAt else { return }
+        let elapsed = now - submittedAt
+        record("localSendCompletion", elapsed)
+        if elapsed > Self.longGap { incident("slowCompletion", sequence: sequence, duration: elapsed) }
+    }
+
+    package mutating func tick(now: UInt64) {
+        if let lastTick, now >= lastTick {
+            record("receiverTickInterval", now - lastTick)
+        }
+        if let lastFragment, now >= lastFragment {
+            let boundary = min(now, max(lastTick ?? lastFragment, lastFragment))
+            longestTickGap = max(longestTickGap, now - boundary)
+        }
+        lastTick = now
+    }
+
+    package mutating func fragment(sequence: UInt32, grantID: UInt64?, now: UInt64) {
+        defer { lastFragment = now; longestTickGap = 0 }
+        guard let lastFragment, now >= lastFragment, now - lastFragment > Self.longGap else { return }
+        let elapsed = now - lastFragment
+        // Include the open tail. Without this, a callback running immediately
+        // before a delayed timer would hide the stall. No tick means a full gap.
+        let boundary = min(now, max(lastTick ?? lastFragment, lastFragment))
+        let gap = min(elapsed, max(longestTickGap, now - boundary))
+        record("longGapWithoutTick", gap)
+        incident("fragmentGap", sequence: sequence, grantID: grantID, duration: elapsed, tickGap: gap)
+    }
+
+    package mutating func output(sequence: UInt32, empty: Bool) {
+        if !empty { previousMiss = nil; consecutiveMisses = 0; return }
+        let follows = previousMiss.map { $0 &+ 1 == sequence } ?? false
+        consecutiveMisses = follows ? min(7, consecutiveMisses + 1) : 1
+        previousMiss = sequence
+        if consecutiveMisses == 6 { incident("emptyRun", sequence: sequence &- 5) }
+    }
+
+    /// Do not bridge an intentional pause or a reset with a synthetic gap.
+    package mutating func endInterval() {
+        lastSubmission = nil
+        lastTick = nil
+        lastFragment = nil
+        longestTickGap = 0
+        consecutiveMisses = 0
+        previousMiss = nil
+    }
+}

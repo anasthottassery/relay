@@ -80,6 +80,8 @@ public struct RelayMetricsCounters: Codable, Equatable, Sendable {
     /// Keys are RelayTimingStage raw values; timings never contain PCM samples.
     public fileprivate(set) var pipelineTimings: [String: RelayTimingSummary]?
     public fileprivate(set) var mediaEvents: [String: UInt64]?
+    /// Last published stream only. Other counters accumulate for the entire connection.
+    public fileprivate(set) var lastMediaStream: RelayMediaStreamReport?
 
     public fileprivate(set) var sequenceDiscontinuities: UInt64 = 0
     public fileprivate(set) var missingAudioSequences: UInt64 = 0
@@ -210,6 +212,10 @@ public final class RelayMetricsCollector: @unchecked Sendable {
     private func recordTimingLocked(_ stage: RelayTimingStage, nanoseconds: UInt64) {
         if counters.pipelineTimings == nil { counters.pipelineTimings = [:] }
         counters.pipelineTimings?[stage.rawValue, default: RelayTimingSummary()].record(nanoseconds: nanoseconds)
+    }
+
+    package func publishMediaStream(_ report: RelayMediaStreamReport) {
+        lock.withLock { counters.lastMediaStream = report }
     }
 
     public func recordMediaEvent(_ event: RelayMediaEvent, count: UInt64 = 1) {

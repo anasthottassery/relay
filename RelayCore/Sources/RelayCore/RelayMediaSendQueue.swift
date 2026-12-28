@@ -54,8 +54,13 @@ public struct RelayMediaSendQueue: Sendable {
 
     /// Caller expires pending work immediately before requesting a submission.
     public mutating func nextSubmission() -> (token: UUID, packet: RelayPacket)? {
+        nextTimedSubmission().map { ($0.token, $0.packet) }
+    }
+
+    package mutating func nextTimedSubmission() -> (token: UUID, packet: RelayPacket, enqueuedAt: UInt64)? {
         guard !pending.isEmpty, let token = budget.reserve() else { return nil }
-        return (token, pending.removeFirst().packet)
+        let entry = pending.removeFirst()
+        return (token, entry.packet, entry.enqueuedAt)
     }
 
     public mutating func complete(_ token: UUID) { budget.complete(token) }

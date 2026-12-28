@@ -1065,6 +1065,18 @@ final class RelayTransport {
         guard metricsRunActive else { return }
         metricsRunActive = false
 
+        // A single unified-log entry can truncate a large JSON report. Only
+        // export bounded timing data at disconnect, off the media worker.
+        if let stream = metrics.snapshot().counters.lastMediaStream,
+           let data = try? JSONEncoder().encode(stream) {
+            let id = stream.streamID.uuidString
+            let size = 640
+            let parts = (data.count + size - 1) / size
+            for index in 0..<parts {
+                let chunk = String(decoding: data[(index * size)..<min(data.count, (index + 1) * size)], as: UTF8.self)
+                logger.notice("Media diagnostics \(id, privacy: .public) \(index + 1)/\(parts) \(chunk, privacy: .public)")
+            }
+        }
         if let timings = metrics.snapshot().counters.pipelineTimings,
            let json = try? JSONEncoder().encode(timings),
            let text = String(data: json, encoding: .utf8) {
@@ -1117,6 +1129,7 @@ final class RelayTransport {
                 bufferConfiguration.maximumTargetPackets
             )
         }
+        mediaSender?.publishDiagnostics()
         let report = metrics.makeReport(context: context)
         let snapshot = report.snapshot
         let filename = "relay-metrics-mac-\(snapshot.runID.uuidString).json"
