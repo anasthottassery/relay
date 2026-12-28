@@ -1,5 +1,8 @@
 # Locating gaps in live audio
 
+See the [first paired 2.4 GHz timing report](transport-timing-20261228.md)
+for a physical example of the counters below.
+
 ## 1. Separate local scheduling from the transport
 
 The [four device trials](video-sync-24ghz-20261227.md) had long callback
