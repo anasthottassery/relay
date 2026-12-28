@@ -12,6 +12,18 @@ import RelaySecurity
 import AVFoundation
 import UIKit
 
+enum RelayCompactAudioSetting {
+    static let key = "relay.media.compact16"
+    #if DEBUG
+    static let defaultValue = true
+    #else
+    static let defaultValue = false
+    #endif
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? defaultValue
+    }
+}
+
 extension RelayPlaybackPriority {
     static let settingsKey = "relay.playback.priority"
 
@@ -50,6 +62,7 @@ final class RelayTransport {
     private let audioReceiver: RelayIOSAudioPacketReceiver
     private let mediaPlayer: RelayIOSLiveAudioPlayer
     private var mediaReceiver: RelayDatagramReceiver?
+    private var advertisedCompactPCM = false
     private var metricsRunActive = false
     private var metricsContext: [String: String] = [:]
     private var pingTimer: DispatchSourceTimer?
@@ -498,12 +511,14 @@ final class RelayTransport {
 
     private func sendHello() {
         guard let connection else { return }
+        advertisedCompactPCM = RelayCompactAudioSetting.enabled
         let hello = RelayControlMessage(
             kind: .hello,
             deviceName: UIDevice.current.name,
             deviceID: RelayReceiverDiscovery.identity(),
             supportedAudioFormats: RelayAudioFormat.standardCapabilities,
-            supportsMediaGrants: true
+            supportsMediaGrants: true,
+            supportsCompactPCM: advertisedCompactPCM ? true : nil
         )
         pendingHelloRequestID = hello.requestID
         sendControlMessage(hello)
@@ -683,14 +698,15 @@ final class RelayTransport {
 
             do {
                 if let offer = message.mediaOffer {
-                    guard offer.isValid,
+                    guard offer.isCompatible(with: format, advertisedCompactPCM: advertisedCompactPCM),
                           let connection,
                           case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint else {
                         throw RelayTransportError.peerRejectedFormat("Invalid audio endpoint or stream key.")
                     }
                     let receiver = try RelayDatagramReceiver(host: host, port: offer.port, key: offer.key,
                         streamID: message.requestID, format: format, metrics: metrics,
-                        usesMediaGrants: offer.usesMediaGrants == true, priority: .preferred)
+                        usesMediaGrants: offer.usesMediaGrants == true, priority: .preferred,
+                        compact16: offer.usesCompactPCM == true)
                     try mediaPlayer.start(format: format, priority: receiver.playbackPriority)
                     mediaReceiver = receiver
                     activeMacAudioFormat = format

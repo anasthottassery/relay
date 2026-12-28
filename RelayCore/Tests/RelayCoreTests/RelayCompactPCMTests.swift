@@ -66,6 +66,28 @@ final class RelayCompactPCMTests: XCTestCase {
         }
     }
 
+    func testBothPeersMustAgreeAndOldOffersStayFullPrecision() throws {
+        let legacy = RelayControlMessage(kind: .hello, supportsMediaGrants: true)
+        let original = try RelayControlCodec.encode(legacy)
+        XCTAssertFalse(String(decoding: original, as: UTF8.self).contains("supportsCompactPCM"))
+        XCTAssertNil(try RelayControlCodec.decode(original).supportsCompactPCM)
+        let hello = RelayControlMessage(kind: .hello, supportsMediaGrants: true, supportsCompactPCM: true)
+        XCTAssertEqual(try RelayControlCodec.decode(RelayControlCodec.encode(hello)), hello)
+        let key = Data(repeating: 1, count: 32)
+        let old = RelayMediaOffer(port: 1, key: key, usesMediaGrants: true)
+        XCTAssertTrue(old.isCompatible(with: format, advertisedCompactPCM: true))
+        XCTAssertNil(old.usesCompactPCM)
+        let invalid = RelayMediaOffer(port: 1, key: key, usesCompactPCM: true)
+        XCTAssertFalse(invalid.isValid)
+        let offer = RelayMediaOffer(port: 1, key: key, usesMediaGrants: true, usesCompactPCM: true)
+        let message = RelayControlMessage(kind: .audioFormatOffer, audioFormat: format, mediaOffer: offer)
+        XCTAssertEqual(try RelayControlCodec.decode(RelayControlCodec.encode(message)), message)
+        XCTAssertFalse(offer.isCompatible(with: format, advertisedCompactPCM: false))
+        for f in RelayAudioFormat.standardCapabilities {
+            XCTAssertEqual(offer.isCompatible(with: f, advertisedCompactPCM: true), f == format)
+        }
+    }
+
     func testNegotiationAndWireValidation() throws {
         let frames = RelayMediaDatagram.encode(packet: packet(1), streamID: stream, grantID: 3, compact16: true)
         XCTAssertNil(RelayMediaDatagram.decode(frames[0]))

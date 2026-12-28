@@ -37,6 +37,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     /// Binds an explicit remote sharing request to its authenticated connection.
     public let sessionID: UUID?
     public let supportsMediaGrants: Bool?
+    public let supportsCompactPCM: Bool?
 
     public init(
         kind: Kind,
@@ -51,7 +52,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         playbackPaused: Bool? = nil,
         playbackStatus: String? = nil,
         sessionID: UUID? = nil,
-        supportsMediaGrants: Bool? = nil
+        supportsMediaGrants: Bool? = nil,
+        supportsCompactPCM: Bool? = nil
     ) {
         self.kind = kind
         self.protocolVersion = protocolVersion
@@ -66,6 +68,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         self.playbackStatus = playbackStatus
         self.sessionID = sessionID
         self.supportsMediaGrants = supportsMediaGrants
+        self.supportsCompactPCM = supportsCompactPCM
     }
 }
 
@@ -73,12 +76,20 @@ public struct RelayMediaOffer: Codable, Equatable, Sendable {
     public let port: UInt16
     public let key: Data
     public let usesMediaGrants: Bool?
-    public init(port: UInt16, key: Data, usesMediaGrants: Bool? = nil) {
+    public let usesCompactPCM: Bool?
+    public init(port: UInt16, key: Data, usesMediaGrants: Bool? = nil, usesCompactPCM: Bool? = nil) {
         self.port = port
         self.key = key
         self.usesMediaGrants = usesMediaGrants
+        self.usesCompactPCM = usesCompactPCM
     }
-    public var isValid: Bool { port > 0 && key.count == 32 }
+    public var isValid: Bool {
+        port > 0 && key.count == 32 && (usesCompactPCM != true || usesMediaGrants == true)
+    }
+    public func isCompatible(with format: RelayAudioFormat, advertisedCompactPCM: Bool) -> Bool {
+        isValid && format.isValidForRelayV1
+            && (usesCompactPCM != true || (advertisedCompactPCM && RelayCompactPCM.supports(format)))
+    }
 }
 
 /// JSON encoding for the initial Relay control-message payload format.

@@ -14,6 +14,8 @@ final class RelayTransport {
     private var activeSessionID: UUID?
     private var peerAudioFormats: [RelayAudioFormat] = []
     private var peerSupportsMediaGrants = false
+    private var peerPrefersCompactPCM = false
+    private var usedCompactPCM = false
     private var activeAudioFormat: RelayAudioFormat?
     private var lastNegotiatedAudioFormat: RelayAudioFormat?
     private var activeAudioStreamRequestID: UUID?
@@ -177,8 +179,10 @@ final class RelayTransport {
             usedDatagramMedia = true
             let key = RelayMediaKey.generate()
             let useGrants = peerSupportsMediaGrants
+            let compact = useGrants && peerPrefersCompactPCM && RelayCompactPCM.supports(format)
+            usedCompactPCM = compact
             let sender = RelayDatagramSender(streamID: requestID, key: key, metrics: metrics,
-                                             usesMediaGrants: useGrants)
+                                             usesMediaGrants: useGrants, compact16: compact)
             mediaSender = sender
             mediaReady = false
             sender.start(onPort: { [weak self, weak connection] port in
@@ -187,7 +191,8 @@ final class RelayTransport {
                           self.pendingMacStreamRequestID == requestID else { return }
                     self.sendControlMessage(RelayControlMessage(kind: .audioFormatOffer,
                         requestID: requestID, deviceName: "RelayMac", audioFormat: format,
-                        mediaOffer: RelayMediaOffer(port: port, key: key, usesMediaGrants: useGrants ? true : nil)), over: connection)
+                        mediaOffer: RelayMediaOffer(port: port, key: key, usesMediaGrants: useGrants ? true : nil,
+                                                    usesCompactPCM: compact ? true : nil)), over: connection)
                 }
             }, onReady: { [weak self] in
                 DispatchQueue.main.async {
@@ -494,12 +499,14 @@ final class RelayTransport {
                 self.audioSendQueueOverflowCount = 0
                 self.maximumAudioSendCompletionNanoseconds = 0
                 self.usedDatagramMedia = false
+                self.usedCompactPCM = false
                 self.startSecureHandshakeTimeout(for: newConnection)
                 self.streamDecoder = RelayStreamDecoder()
                 self.nextControlSequence = 0
                 self.activeSessionID = nil
                 self.peerAudioFormats = []
                 self.peerSupportsMediaGrants = false
+                self.peerPrefersCompactPCM = false
                 self.activeAudioFormat = nil
                 self.lastNegotiatedAudioFormat = nil
                 self.activeAudioStreamRequestID = nil
@@ -790,6 +797,7 @@ final class RelayTransport {
             cancelListenerRetry()
             onPeerIdentity?(message.deviceID, String((message.deviceName ?? "iPhone").prefix(80)))
             peerSupportsMediaGrants = message.supportsMediaGrants == true
+            peerPrefersCompactPCM = message.supportsCompactPCM == true
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             onPeerReady?(true)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")
@@ -1098,7 +1106,8 @@ final class RelayTransport {
         var context = [
             "implementationID": RelayBuildIdentity.current,
             "transport": "Network.framework TLS 1.2 PSK over TCP",
-            "mediaTransport": usedDatagramMedia ? "DTLS 1.2 PSK / UDP; adaptive 80–300 ms receiver deadline" : "TCP diagnostics",
+            "mediaTransport": usedDatagramMedia ? "DTLS 1.2 PSK / UDP, adaptive receiver deadline" : "TCP diagnostics",
+            "mediaWirePCM": usedCompactPCM ? "s16le" : "f32le",
             "mediaServiceClass": usedDatagramMedia ? String(describing: RelayDTLSParameters.mediaServiceClass) : "not used",
             "networkServiceClass": connection.map { String(describing: $0.parameters.serviceClass) } ?? "disconnected",
             "endpoint": "macOS peer",
@@ -1178,6 +1187,7 @@ final class RelayTransport {
         activeMacStreamRequestID = nil
         peerAudioFormats = []
         peerSupportsMediaGrants = false
+        peerPrefersCompactPCM = false
         self.connection = nil
         audioSendQueue.reset()
         self.streamDecoder = RelayStreamDecoder()

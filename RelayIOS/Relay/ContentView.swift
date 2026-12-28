@@ -9,6 +9,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(RelayCompactAudioSetting.key) private var compactAudio = RelayCompactAudioSetting.defaultValue
     @AppStorage(RelayPlaybackPriority.settingsKey) private var playbackPriority: RelayPlaybackPriority = .video
     @State private var panel: String?
     @State private var importing = false
@@ -225,6 +226,11 @@ struct ContentView: View {
                         }
                     } footer: {
                         Text("Video sync reduces delay. If audio breaks up on Wi-Fi, choose Fewer gaps. Changes apply the next time you start sharing.")
+                    }
+                    Section {
+                        Toggle("Compact Wi-Fi audio", isOn: $compactAudio)
+                    } footer: {
+                        Text("Uses 16-bit stereo to halve audio traffic with compatible Macs. Turn off for full 32-bit precision. Reconnect to apply.")
                     }
                     Section("Listening") {
                         Text("Start sharing on your Mac. Active listening continues with the screen locked. Idle and paused connections may close when iOS suspends Relay.")

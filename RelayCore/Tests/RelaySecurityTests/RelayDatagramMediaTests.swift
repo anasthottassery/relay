@@ -5,6 +5,41 @@ import RelayCore
 @testable import RelaySecurity
 
 final class RelayDatagramMediaTests: XCTestCase {
+    func testCompactStereoUsesTwoDatagramsAndReleasesRejectedReservations() throws {
+        let stream = UUID(), key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState(expectedOutputs: 1)
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent, usesMediaGrants: true, compact16: true)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first(where: RelayCompactPCM.supports))
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
+            key: key, streamID: stream, format: format, metrics: received, usesMediaGrants: true,
+            priority: .video, compact16: true)
+        defer { receiver.stop() }
+        receiver.start(onReady: {}, onPacket: { state.append($0) }, onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        let timeout = DispatchTime.now() + 3
+        while sent.snapshot().counters.mediaEvents?["mediaGrantsReceived"] == nil,
+              DispatchTime.now() < timeout { Thread.sleep(forTimeInterval: 0.005) }
+        let pcm = (0..<960).map { Float($0 - 480) / 1024 }.withUnsafeBytes { Data($0) }
+        let now = DispatchTime.now().uptimeNanoseconds
+        let invalid = (0..<6).map { RelayPacket(type: .audio, sequence: UInt32($0), payload: Data([1]), capturedAt: now) }
+        sender.send(invalid + [RelayPacket(type: .audio, sequence: 6, payload: pcm, capturedAt: now)])
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 3), .success)
+        receiver.setPlayoutEnabled(false)
+        XCTAssertEqual(state.packets.first?.payload, pcm)
+        XCTAssertEqual(state.packets.first?.sequence, 6)
+        XCTAssertEqual(received.snapshot().counters.mediaEvents?["datagramsReceived"], 2)
+        XCTAssertEqual(sent.snapshot().counters.mediaEvents?["invalidMediaPayload"], 6)
+        XCTAssertEqual(receiver.diagnosticContext()["mediaWirePCM"], "s16le")
+        XCTAssertEqual(receiver.diagnosticContext()["deadlineInitialTargetMilliseconds"], "30")
+        XCTAssertTrue(state.errors.isEmpty)
+    }
+
     func testHeldReceiverWorkerLeavesDifferentEvidenceThanStoppedCapture() throws {
         // The same socket stays connected through two distinct gaps. Only the
         // test output handler can block here. No production hooks are needed.

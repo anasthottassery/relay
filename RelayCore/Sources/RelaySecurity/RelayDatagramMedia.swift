@@ -31,7 +31,11 @@ public final class RelayDatagramSender: @unchecked Sendable {
     private var grants = RelayCaptureGrants()
     private var echoInFlight = false
 
-    public init(streamID: UUID, key: Data, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false) {
+    private let compact16: Bool
+
+    public init(streamID: UUID, key: Data, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false,
+                compact16: Bool = false) {
+        self.compact16 = compact16 && usesMediaGrants
         self.usesMediaGrants = usesMediaGrants
         self.streamID = streamID; self.key = key; self.metrics = metrics
         monitor = RelayMediaMonitor(streamID: streamID)
@@ -160,7 +164,14 @@ public final class RelayDatagramSender: @unchecked Sendable {
                     continue
                 }
             }
-            let datagrams = RelayMediaDatagram.encode(packet: packet, streamID: streamID, grantID: grantID)
+            let datagrams = RelayMediaDatagram.encode(packet: packet, streamID: streamID, grantID: grantID,
+                                                      compact16: compact16)
+            guard !datagrams.isEmpty else {
+                admissionLock.withLock { sendQueue.complete(submission.token) }
+                metrics.recordMediaEvent(.invalidMediaPayload)
+                recordDrops(1)
+                continue
+            }
             let completion = SendCompletion(remaining: datagrams.count)
             let bytes = datagrams.reduce(0) { $0 + $1.count }
             let submitted = DispatchTime.now().uptimeNanoseconds
@@ -237,9 +248,14 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private let usesMediaGrants: Bool
     private var freshness = RelayMediaFreshness()
     private var grantInFlight = false
+    private let compact16: Bool
     public init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
                 format: RelayAudioFormat, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false,
-                priority: RelayPlaybackPriority = .continuity) throws {
+                priority: RelayPlaybackPriority = .continuity, compact16: Bool = false) throws {
+        guard !compact16 || (usesMediaGrants && RelayCompactPCM.supports(format)) else {
+            throw MediaError.invalidFormat
+        }
+        self.compact16 = compact16
         playbackPriority = priority.resolved(usesMediaGrants: usesMediaGrants)
         monitor = RelayMediaMonitor(streamID: streamID)
         diagnostics = RelayPlayoutDiagnostics(priority: playbackPriority)
@@ -328,7 +344,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 self.metrics.recordMediaEvent(.datagramsReceived)
                 self.metrics.recordTransportBytesReceived(data.count)
                 let now = DispatchTime.now().uptimeNanoseconds
-                if let fragment = RelayMediaDatagram.decode(data), fragment.streamID == self.reassembler.streamID,
+                if let fragment = RelayMediaDatagram.decode(data, compact16: self.compact16), fragment.streamID == self.reassembler.streamID,
                    fragment.totalBytes == self.reassembler.payloadBytes,
                    self.usesMediaGrants == (fragment.grantID != nil) {
                     if self.playoutEnabled && !self.freshness.probing {
@@ -486,6 +502,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             metrics.publishMediaStream(monitor.report)
             return diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
              "deadlineInitialTargetMilliseconds": String(playbackPriority.initialPackets * 10),
+             "mediaWirePCM": compact16 ? "s16le" : "f32le",
              "mediaFreshness": usesMediaGrants ? "v2 receiver grants" : "v1 unmeasured",
              "mediaGrantLimitMilliseconds": usesMediaGrants ? String(RelayMediaFreshness.limit / 1_000_000) : "n/a",
              "deadlineTargetMilliseconds": String(playout.targetPackets * 10),

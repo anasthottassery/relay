@@ -36,3 +36,26 @@ The other half can still repair the same slot before render.
 Run `swift test --package-path RelayCore --filter 'RelayCompactPCMTests|RelayMediaGrantTests|RelayMediaTests|RelayPartialPCMTests|RelayLatePCMTests'`.
 All 29 passed, including reversed halves, malformed headers, exact stereo
 order, both half-loss cases and late completion at the original sequence.
+
+## 2. Negotiate compact delivery independently of playback
+
+`compact-transport-v1` adds two optional fields on the existing paired
+control channel. The iPhone advertises `supportsCompactPCM` in hello when
+**Compact Wi-Fi audio** is enabled. The Mac selects `usesCompactPCM` on
+the stream offer only when both grant support and 48 kHz stereo are present.
+An absent flag preserves the legacy path. Reject an unadvertised upgrade.
+The setting applies on reconnect. Debug builds start enabled for this
+experiment. Release builds start at the original precision unless opted in.
+
+Use one stream per connection. Check `context.mediaWirePCM` for `s16le`
+or `f32le`. Payload bytes at capture and after decoding remain Float32.
+The transport byte counts and datagram counts show the difference.
+Compare absolute gap durations and rates per scheduled slot. A different
+fragment count changes the denominator of per-datagram rates.
+
+The encrypted loopback test transfers one full 480-frame stereo packet
+in two datagrams, with the same 30 ms initial target. Six malformed
+submissions first exercise release of every reserved send slot.
+Run `swift test --package-path RelayCore --filter 'RelayCompactPCMTests|RelayDatagramMediaTests|RelayMediaGrantTests'`.
+Both apps built and passed code-signature verification. The 18 checks
+passed, and the legacy Float32 replay matched the pre-change digests.
