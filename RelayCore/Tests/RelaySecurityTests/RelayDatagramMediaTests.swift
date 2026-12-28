@@ -5,6 +5,70 @@ import RelayCore
 @testable import RelaySecurity
 
 final class RelayDatagramMediaTests: XCTestCase {
+    func testHeldReceiverWorkerLeavesDifferentEvidenceThanStoppedCapture() throws {
+        // The same socket stays connected through two distinct gaps. Only the
+        // test output handler can block here. No production hooks are needed.
+        let stream = UUID(), key = RelayMediaKey.generate()
+        let sent = RelayMetricsCollector(endpoint: .macEndpoint)
+        let received = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let state = MediaTestState(expectedOutputs: 1)
+        let release = DispatchSemaphore(value: 0)
+        let sender = RelayDatagramSender(streamID: stream, key: key, metrics: sent, usesMediaGrants: true)
+        defer { sender.stop() }
+        sender.start(onPort: { state.setPort($0) }, onReady: { state.serverReady.signal() },
+                     onFailure: { state.fail($0) })
+        XCTAssertEqual(state.portReady.wait(timeout: .now() + 5), .success)
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first {
+            $0.sampleRateHz == 48_000 && $0.channelCount == 2
+        })
+        let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
+            key: key, streamID: stream, format: format, metrics: received, usesMediaGrants: true, priority: .video)
+        defer { release.signal(); receiver.stop() }
+        receiver.start(onReady: {}, onPacket: { packet in
+            if packet.sequence == 1 {
+                state.append(packet)
+                if release.wait(timeout: .now() + 3) == .timedOut { state.fail("Worker was never released") }
+            }
+        }, onFailure: { state.fail($0) })
+        XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
+        func waitUntil(_ condition: () -> Bool) -> Bool {
+            let deadline = DispatchTime.now() + 3
+            while !condition(), DispatchTime.now() < deadline { Thread.sleep(forTimeInterval: 0.002) }
+            return condition()
+        }
+        func capture(_ n: UInt32) {
+            sender.send([RelayPacket(type: .audio, sequence: n, payload: Data(repeating: 7, count: 3840),
+                                     capturedAt: DispatchTime.now().uptimeNanoseconds)])
+        }
+        XCTAssertTrue(waitUntil { sent.snapshot().counters.mediaEvents?["mediaGrantsReceived"] != nil })
+        capture(1)
+        XCTAssertEqual(state.outputsReady.wait(timeout: .now() + 3), .success)
+        capture(2)
+        XCTAssertTrue(waitUntil { sent.snapshot().counters.sentAudioPackets == 2 })
+        // Packet 2 has completed locally while the receiver cannot run.
+        Thread.sleep(forTimeInterval: 0.135)
+        release.signal()
+        XCTAssertTrue(waitUntil { received.snapshot().counters.receivedAudioPackets == 2 })
+        // Now leave the receiver free and deliberately stop the source.
+        Thread.sleep(forTimeInterval: 0.160)
+        capture(3)
+        XCTAssertTrue(waitUntil { received.snapshot().counters.receivedAudioPackets == 3 })
+        receiver.setPlayoutEnabled(false)
+        _ = receiver.diagnosticContext()
+        sender.publishDiagnostics()
+        let phone = try XCTUnwrap(received.snapshot().counters.lastMediaStream)
+        let mac = try XCTUnwrap(sent.snapshot().counters.lastMediaStream)
+        let gaps = phone.incidents.filter { $0.kind == "fragmentGap" }
+        let blocked = try XCTUnwrap(gaps.first { $0.sequence == 2 }?.longestTickGapNS)
+        let quiet = try XCTUnwrap(gaps.first { $0.sequence == 3 }?.longestTickGapNS)
+        XCTAssertGreaterThanOrEqual(blocked, 130_000_000)
+        XCTAssertLessThan(quiet, blocked)
+        XCTAssertTrue(mac.incidents.contains { $0.kind == "submissionGap" && $0.sequence == 3 })
+        XCTAssertTrue(phone.incidents.contains { $0.kind == "grantIssueGap" })
+        XCTAssertTrue(state.errors.isEmpty, state.errors.joined(separator: ", "))
+        print("Held worker vs quiet source, longest tick gaps (ns)", blocked, quiet)
+    }
+
     func testFreshStreamRejectsOldCaptureAndPlaysNewPCMOverDTLS() throws {
         let stream = UUID(), key = RelayMediaKey.generate()
         let sent = RelayMetricsCollector(endpoint: .macEndpoint)

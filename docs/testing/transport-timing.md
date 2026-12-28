@@ -171,3 +171,32 @@ in that interval.
 Run `swift test --package-path RelayCore --filter MediaTimingComparisonTests`
 to check both input formats, reversed chunk order, incomplete or conflicting
 logs, differing streams and distinct local clock origins.
+
+## 5. Validate the diagnosis with an injected delay
+
+Run the following test on a Mac. It uses the real grant and timer code
+over encrypted loopback. The only held callback is in the test target.
+
+```sh
+swift test --package-path RelayCore --filter testHeldReceiverWorkerLeavesDifferentEvidenceThanStoppedCapture
+```
+
+In the first interval the source sends packet 2 while the receiver's
+output handler waits on a semaphore. After the Mac reports local completion,
+the test waits another 135 ms and releases the receiver. In the next interval
+the same receiver runs freely and the test holds the source for 160 ms before
+packet 3. Both intervals exceed 100 ms with no new fragment callback. The
+first must delay ordinary grant issuance. The second must leave evidence
+of a gap at Mac submission.
+
+| Same DTLS connection | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Longest time without a tick during the receiver hold | 142.74 ms | 142.74 ms | 142.76 ms |
+| Longest time without a tick during source silence | 6.02 ms | 5.81 ms | 5.87 ms |
+
+This validates the distinction for two known interventions. It also shows
+how a late grant can be a consequence of a stalled receiver. Radio conditions
+and a physical iPhone remain separate experiments. For an unchanged-playout
+check run `bash scripts/compare-playout-revisions.sh 2a2c394 9c7b19d`. All
+three render and timing digests matched. The replay excludes socket worker
+scheduling, physical audio hardware and any measurement overhead there.
