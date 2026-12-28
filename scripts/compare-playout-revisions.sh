@@ -20,6 +20,9 @@ compare_side() {
                 Packet PartialPCM PCMRepairs PCMRenderRing; do
         git show "$revision:RelayCore/Sources/RelayCore/Relay$file.swift" > "$src/Relay$file.swift"
     done
+    if git cat-file -e "$revision:RelayCore/Sources/RelayCore/RelayCompactPCM.swift" 2>/dev/null; then
+        git show "$revision:RelayCore/Sources/RelayCore/RelayCompactPCM.swift" > "$src/RelayCompactPCM.swift"
+    fi
     echo "$side $revision"
     swiftc -O -parse-as-library -package-name RelayCore "$src"/*.swift \
         scripts/replay-playout.swift -o "$src/replay"
