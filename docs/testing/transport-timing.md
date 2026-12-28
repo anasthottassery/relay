@@ -58,3 +58,42 @@ Run `swift test --package-path RelayCore --filter 'RelayMediaMonitorTests|RelayM
 The first pass had 22 passing tests, including a real DTLS loopback and
 virtual 120 ms gaps with both 5 ms and 120 ms tick gaps. The transport
 fixture exercises the local stack. It cannot measure radio conditions.
+
+## 2. Follow the grant in both directions
+
+On the iPhone, `grantIssueInterval` measures the ordinary grant cadence and
+`grantLocalCompletion` measures elapsed time from the issuing tick until the
+send callback for an ordinary grant or probe. Only one send can be outstanding.
+On the Mac, `grantArrivalInterval` measures spacing between accepted ordinary
+grants. The monitor starts a fresh interval after an observed pause or probe.
+Gaps over 100 ms produce `grantIssueGap` or `grantArrivalGap` with the first
+returning ID. Compare matching IDs. The Mac's `grantIDJumps` counts intervals
+with skipped numbers, which can include reordering. A delayed callback can
+produce a long interval even if the datagrams arrived on time.
+
+The Mac classifies each failed stamp by the first failed predicate in
+[RelayCaptureGrants](../../RelayCore/Sources/RelayCore/RelayMediaFreshness.swift).
+
+| Count | Meaning at submission |
+| --- | --- |
+| missingCapture / futureCapture | No capture timestamp or one later than local dequeue time |
+| expiredCapture | Source is at least 80 ms old, even if queue wait is shorter |
+| noGrantYet | No accepted grant or probe yet |
+| awaitingGrantAfterProbe | A probe cleared the usable grants |
+| noGrantBeforeCapture | Every retained grant arrived after capture |
+| expiredGrant | Most recent eligible grant reached 300 ms since Mac receipt |
+
+These seven counts sum to the stream's failed stamps. Compare with
+`senderWithoutFreshGrant` only for a single-stream connection. The overlapping
+`rejectedWhilePaused` subset reflects the Mac's last processed listening
+status, which can lag the phone. It never changes admission. A `start.*`
+incident opens a streak of one cause. It carries the first rejected sequence
+and latest received ID, which can be newer than the eligible one. The
+`firstSubmissionAfterRejection` marker carries the first actual ID used
+when sending resumes. Do not infer exact dropped counts by subtracting
+sequence numbers. A queue eviction can also skip a sequence.
+
+Run `swift test --package-path RelayCore --filter 'RelayGrantDiagnosticsTests|RelayGrantInterruptionTests|RelayMediaFreshnessTests|RelayMediaGrantTests|RelayDatagramMediaTests'`.
+All 25 checks passed. They include the exact 80 and 300 ms edges, old IDs
+after probing, pause overlap and an encrypted stream with six consecutive
+expired captures followed by one fresh packet.

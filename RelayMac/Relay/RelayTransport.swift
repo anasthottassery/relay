@@ -772,6 +772,7 @@ final class RelayTransport {
         case .listeningState:
             guard message.requestID == activeMacStreamRequestID,
                   mediaSender != nil, let paused = message.playbackPaused else { return }
+            mediaSender?.noteListeningPaused(paused)
             onRemoteListeningState?(paused)
             onRemotePlaybackStatus?(paused ? "iPhone listening paused · Mac output stays muted" : "iPhone listening resumed")
             playbackController.setPaused(paused, streamID: message.requestID) { [weak self, weak connection] paused, status in

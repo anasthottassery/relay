@@ -77,15 +77,25 @@ public final class RelayDatagramSender: @unchecked Sendable {
             } catch { onFailure(error.localizedDescription) }
         }
     }
+    public func noteListeningPaused(_ paused: Bool) {
+        queue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.monitor.listeningChanged(paused: paused)
+        }
+    }
+
     private func receiveGrant(onFailure: @escaping @Sendable (String) -> Void) {
         connection?.receiveMessage { [weak self] data, _, complete, error in
             guard let self, !self.stopped else { return }
             if let data, complete {
                 self.metrics.recordTransportBytesReceived(data.count)
-                if let grant = RelayMediaGrant.decode(data, streamID: self.streamID),
-                   self.grants.receive(grant, now: DispatchTime.now().uptimeNanoseconds) {
-                    self.metrics.recordMediaEvent(.mediaGrantsReceived)
-                    if grant.probe { self.echoProbe(data) }
+                if let grant = RelayMediaGrant.decode(data, streamID: self.streamID) {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    if self.grants.receive(grant, now: now) {
+                        self.metrics.recordMediaEvent(.mediaGrantsReceived)
+                        if grant.probe { self.echoProbe(data) }
+                        self.monitor.grant(grant, now: now, received: true)
+                    }
                 }
             }
             if let error { onFailure(error.localizedDescription) }
@@ -137,8 +147,10 @@ public final class RelayDatagramSender: @unchecked Sendable {
             let dequeued = DispatchTime.now().uptimeNanoseconds
             var grantID: UInt64?
             if usesMediaGrants {
-                grantID = grants.stamp(capturedAt: packet.capturedAt, now: dequeued)
-                guard grantID != nil else {
+                switch grants.decision(capturedAt: packet.capturedAt, now: dequeued) {
+                case .success(let id): grantID = id
+                case .failure(let reason):
+                    monitor.rejected(reason, sequence: packet.sequence, grantID: grants.lastReceivedID)
                     admissionLock.withLock { sendQueue.complete(submission.token) }
                     monitor.dequeued(enqueuedAt: submission.enqueuedAt, capturedAt: packet.capturedAt, now: dequeued)
                     metrics.recordMediaEvent(.senderWithoutFreshGrant)
@@ -373,8 +385,10 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                         completion: .contentProcessed { [weak self] error in
             guard let self, !self.stopped else { return }
             self.grantInFlight = false
+            self.monitor.grantCompleted(issued: now, now: DispatchTime.now().uptimeNanoseconds)
             if error != nil { self.metrics.recordMediaEvent(.mediaGrantSendFailures) }
         })
+        monitor.grant(grant, now: now, received: false)
     }
 
     private func tick(onOutput: @Sendable (RelayDeadlinePlayout.Output) -> Void,

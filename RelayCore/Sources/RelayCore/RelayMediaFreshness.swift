@@ -19,11 +19,31 @@ package struct RelayCaptureGrants: Sendable {
         return true
     }
 
+    package enum Rejection: String, Error, CaseIterable, Sendable {
+        case missingCapture, futureCapture, expiredCapture
+        case noGrantYet, awaitingGrantAfterProbe, noGrantBeforeCapture, expiredGrant
+    }
+
+    /// The first failed predicate owns the rejection. Never replace a packet's
+    /// original capture timestamp to make a newer grant appear eligible.
+    package func decision(capturedAt: UInt64?, now: UInt64) -> Result<UInt64, Rejection> {
+        guard let capturedAt else { return .failure(.missingCapture) }
+        guard now >= capturedAt else { return .failure(.futureCapture) }
+        guard now - capturedAt < 80_000_000 else { return .failure(.expiredCapture) }
+        guard !grants.isEmpty else {
+            return .failure(highestID == 0 ? .noGrantYet : .awaitingGrantAfterProbe)
+        }
+        guard let eligible = grants.last(where: { $0.received <= capturedAt }) else {
+            return .failure(.noGrantBeforeCapture)
+        }
+        guard now - eligible.received < 300_000_000 else { return .failure(.expiredGrant) }
+        return .success(eligible.id)
+    }
+
+    package var lastReceivedID: UInt64? { highestID == 0 ? nil : highestID }
+
     package func stamp(capturedAt: UInt64?, now: UInt64) -> UInt64? {
-        guard let capturedAt, now >= capturedAt, now - capturedAt < 80_000_000,
-              let eligible = grants.last(where: { $0.received <= capturedAt }),
-              now - eligible.received < 300_000_000 else { return nil }
-        return eligible.id
+        try? decision(capturedAt: capturedAt, now: now).get()
     }
 }
 

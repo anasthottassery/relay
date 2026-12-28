@@ -56,12 +56,56 @@ package struct RelayMediaMonitor: Sendable {
                                       durationNS: duration, longestTickGapNS: tickGap))
     }
 
+    private var previousOrdinary: (id: UInt64, time: UInt64)?
+    private var lastRejection: RelayCaptureGrants.Rejection?
+    private var listeningPaused = false
+
+    /// Only a status observation on the sender. Never gates audio or grants.
+    package mutating func listeningChanged(paused: Bool) {
+        guard paused != listeningPaused else { return }
+        listeningPaused = paused
+        endInterval()
+    }
+
+    package mutating func grant(_ grant: RelayMediaGrant, now: UInt64, received: Bool) {
+        guard !grant.probe, !listeningPaused else {
+            previousOrdinary = nil
+            return
+        }
+        if let last = previousOrdinary, now >= last.time, grant.id > last.id {
+            let interval = now - last.time
+            record(received ? "grantArrivalInterval" : "grantIssueInterval", interval)
+            if received && grant.id - last.id > 1 { count("grantIDJumps") }
+            if interval > Self.longGap {
+                incident(received ? "grantArrivalGap" : "grantIssueGap", grantID: grant.id, duration: interval)
+            }
+        }
+        previousOrdinary = (grant.id, now)
+    }
+
+    package mutating func grantCompleted(issued: UInt64, now: UInt64) {
+        if now >= issued { record("grantLocalCompletion", now - issued) }
+    }
+
+    package mutating func rejected(_ reason: RelayCaptureGrants.Rejection, sequence: UInt32, grantID: UInt64?) {
+        count(reason.rawValue)
+        if listeningPaused { count("rejectedWhilePaused") }
+        if reason != lastRejection {
+            incident("start." + reason.rawValue, sequence: sequence, grantID: grantID)
+        }
+        lastRejection = reason
+    }
+
     package mutating func dequeued(enqueuedAt: UInt64, capturedAt: UInt64?, now: UInt64) {
         if now >= enqueuedAt { record("queueWait", now - enqueuedAt) }
         if let capturedAt, now >= capturedAt { record("captureToDequeue", now - capturedAt) }
     }
 
     package mutating func submitted(sequence: UInt32, grantID: UInt64?, now: UInt64) {
+        if lastRejection != nil {
+            incident("firstSubmissionAfterRejection", sequence: sequence, grantID: grantID)
+            lastRejection = nil
+        }
         if let lastSubmission, now >= lastSubmission {
             let elapsed = now - lastSubmission
             record("submissionInterval", elapsed)
@@ -112,6 +156,8 @@ package struct RelayMediaMonitor: Sendable {
 
     /// Do not bridge an intentional pause or a reset with a synthetic gap.
     package mutating func endInterval() {
+        previousOrdinary = nil
+        lastRejection = nil
         lastSubmission = nil
         lastTick = nil
         lastFragment = nil
