@@ -105,27 +105,52 @@ package struct RelayMediaFreshness: Sendable {
         return bound
     }
 
-    /// Called on the enabled playout tick only. A single straggler alongside
-    /// healthy media must not flush the timeline. Startup has no idle timeout.
+    package enum RecoveryCause: String, Sendable {
+        case assemblyStall, staleFragments, expiredOutputs
+    }
+
+    package enum EchoResult: Equatable, Sendable {
+        case accepted(age: UInt64)
+        case slow(age: UInt64)
+        case unmatched
+    }
+
     package mutating func beginRecoveryIfNeeded(now: UInt64) -> Bool {
-        guard !probing else { return false }
-        let stalled = lastComplete.map { now >= $0 && now - $0 >= 450_000_000 } ?? false
-        let stale = staleSince.map { now >= $0 && now - $0 >= 120_000_000 } ?? false
-        guard stalled || stale || expiredOutputs >= 3 else { return false }
+        startRecovery(now: now) != nil
+    }
+
+    /// Preserve the OR condition. Simultaneous triggers get the first label.
+    package mutating func startRecovery(now: UInt64) -> RecoveryCause? {
+        guard !probing else { return nil }
+        let cause: RecoveryCause
+        if let lastComplete, now >= lastComplete, now - lastComplete >= 450_000_000 {
+            cause = .assemblyStall
+        } else if let staleSince, now >= staleSince, now - staleSince >= 120_000_000 {
+            cause = .staleFragments
+        } else if expiredOutputs >= 3 {
+            cause = .expiredOutputs
+        } else {
+            return nil
+        }
         invalidate()
         recoveryStart = now
-        return true
+        return cause
+    }
+
+    package mutating func acceptEcho(_ grant: RelayMediaGrant, now: UInt64) -> Bool {
+        if case .accepted = evaluateEcho(grant, now: now) { return true }
+        return false
     }
 
     /// An echo from an earlier recovery or pause can never restart output.
-    package mutating func acceptEcho(_ grant: RelayMediaGrant, now: UInt64) -> Bool {
+    package mutating func evaluateEcho(_ grant: RelayMediaGrant, now: UInt64) -> EchoResult {
         guard let recoveryStart, grant.probe, let age = elapsed(id: grant.id, now: now),
-              now >= recoveryStart else { return false }
+              now >= recoveryStart else { return .unmatched }
         // Allow a slower but usable path after a second. Reserve at least
         // 200 ms for the initial playout target, grant cadence and jitter.
         let limit: UInt64 = now - recoveryStart < 1_000_000_000 ? 100_000_000 : 200_000_000
-        guard age <= limit else { return false }
+        guard age <= limit else { return .slow(age: age) }
         invalidate()
-        return true
+        return .accepted(age: age)
     }
 }

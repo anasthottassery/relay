@@ -160,6 +160,12 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertEqual(received.snapshot().counters.mediaEvents?["backlogRecoveries"], 1)
         XCTAssertEqual(receiver.diagnosticContext()["deadlineTargetMilliseconds"], "30")
         XCTAssertEqual(receiver.diagnosticContext()["deadlineMaximumTargetMilliseconds"], "100")
+        let measured = try XCTUnwrap(received.snapshot().counters.lastMediaStream)
+        XCTAssertEqual(measured.counts["assemblyStall"], 1)
+        XCTAssertEqual(measured.timings["probing"]?.sampleCount, 1)
+        XCTAssertEqual(measured.timings["echoToAssembly"]?.sampleCount, 1)
+        XCTAssertEqual(measured.timings["recoveryToFreshOutput"]?.sampleCount, 1)
+        XCTAssertEqual(measured.incidents.first { $0.kind == "freshOutput" }?.sequence, 2)
         XCTAssertNil(received.snapshot().counters.mediaEvents?["invalidDatagrams"])
         XCTAssertTrue(state.errors.isEmpty)
     }

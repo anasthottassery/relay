@@ -106,7 +106,9 @@ public final class RelayDatagramSender: @unchecked Sendable {
     // A probe has already invalidated every PCM grant. Suppress new PCM
     // while the old backlog drains. Do not build a new queue of echoes.
     private func echoProbe(_ data: Data) {
-        guard !echoInFlight, let connection else { return }
+        guard let connection else { return }
+        monitor.probeEcho(busy: echoInFlight)
+        guard !echoInFlight else { return }
         echoInFlight = true
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
             guard let self, !self.stopped else { return }
@@ -299,8 +301,11 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             if let data, complete, self.usesMediaGrants,
                let echo = RelayMediaGrant.decode(data, streamID: self.reassembler.streamID), echo.probe {
                 self.metrics.recordTransportBytesReceived(data.count)
-                if self.playoutEnabled, self.freshness.acceptEcho(echo, now: DispatchTime.now().uptimeNanoseconds) {
-                    self.metrics.recordMediaEvent(.backlogProbeReplies)
+                if self.playoutEnabled {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    let result = self.freshness.evaluateEcho(echo, now: now)
+                    self.monitor.echo(result, grantID: echo.id, now: now)
+                    if case .accepted = result { self.metrics.recordMediaEvent(.backlogProbeReplies) }
                 }
             } else if let data, complete {
                 // Network's IP timestamps use MONOTONIC_RAW, not DispatchTime's
@@ -336,6 +341,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     } else if let packet = self.reassembler.accept(fragment, now: now) {
                         if let age {
                             self.freshness.assembled(now: now)
+                            self.monitor.assembled(sequence: packet.sequence, now: now)
                             self.metrics.recordTiming(.grantAgeAtAssembly, nanoseconds: age)
                         }
                         self.metrics.recordPacketDecoded(type: .audio, payloadBytes: packet.payload.count)
@@ -403,7 +409,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         guard playoutEnabled else { return }
         monitor.tick(now: now)
         if usesMediaGrants {
-            if freshness.beginRecoveryIfNeeded(now: now) {
+            if let cause = freshness.startRecovery(now: now) {
+                monitor.startedRecovery(cause, now: now)
                 metrics.recordMediaEvent(.backlogRecoveries)
                 resetTimeline()
                 onDiscontinuity()
@@ -419,6 +426,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     metrics.recordMediaEvent(.staleMediaOutputs)
                     continue
                 }
+                monitor.freshOutput(sequence: output.packet.sequence, grantID: output.packet.mediaGrantID, now: handoff)
                 metrics.recordTiming(.grantAgeAtPlayout, nanoseconds: age)
                 if let assembled = output.packet.assembledAt, assembled <= handoff {
                     metrics.recordTiming(.assemblyToPlayout, nanoseconds: handoff - assembled)
@@ -442,6 +450,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             stopped = true
+            monitor.interruptRecovery(now: DispatchTime.now().uptimeNanoseconds)
             metrics.publishMediaStream(monitor.report)
             timer?.cancel(); timer = nil
             connection.cancel()
@@ -454,6 +463,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         queue.sync {
             guard !stopped, playoutEnabled != enabled else { return }
             playoutEnabled = enabled
+            monitor.interruptRecovery(now: DispatchTime.now().uptimeNanoseconds)
             freshness.invalidate()
             diagnostics.endInterval()
             resetTimeline()

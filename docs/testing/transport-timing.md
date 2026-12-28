@@ -97,3 +97,40 @@ Run `swift test --package-path RelayCore --filter 'RelayGrantDiagnosticsTests|Re
 All 25 checks passed. They include the exact 80 and 300 ms edges, old IDs
 after probing, pause overlap and an encrypted stream with six consecutive
 expired captures followed by one fresh packet.
+
+## 3. Distinguish probing from the return of usable audio
+
+`recovery-timing-v1` keeps the same state transitions and adds observations.
+On the iPhone the first satisfied condition labels each recovery. A gap of
+at least 450 ms since assembly wins a tie (`assemblyStall`), followed by
+120 ms since a stale fragment with no new complete packet (`staleFragments`),
+then three expired real outputs (`expiredOutputs`). Their counts should sum
+to `backlogRecoveries` on a single-stream connection. The incident sequence
+is the most recent complete packet, when available.
+
+| Timing | Start and end |
+| --- | --- |
+| slowEchoAge | Issue to reply for a matching probe outside the current 100 or 200 ms acceptance window, still within the 400 ms lifetime |
+| acceptedEchoAge | Issue of the specific successful probe to receipt of its echo |
+| probing | Trigger to first accepted echo, including earlier attempts |
+| echoToAssembly | Accepted echo to first fresh complete assembly |
+| echoToFreshOutput | Accepted echo to first valid real or partially retained output at the handoff freshness check |
+| recoveryToFreshOutput | Trigger to that same handoff. This excludes the time leading up to the trigger and the audio device's output latency. |
+| unfinishedRecovery | Trigger to pause, stop or replacement before a fresh output |
+
+A stale echo after a new recovery can count as `unmatchedEcho`. A missing
+reply has no age sample. Mac `echoBusy` counts probes while another reply
+is in flight. `echoSubmitted` counts attempted replies. Completion at the
+local socket cannot prove the phone received the echo.
+
+Compare `endedWhileProbing` and `endedBeforeFreshOutput` separately. An
+interrupted episode never contributes a successful handoff duration.
+The probe timer continues through recovery, while ordinary interval
+measurements restart at the reset. Do not add histogram maxima from
+different events or interpret the totals as audible silence.
+
+Run `swift test --package-path RelayCore --filter 'RelayRecoveryDiagnosticsTests|RelayMediaFreshnessTests|RelayDatagramMediaTests'`.
+The controlled case deliberately delays a first probe beyond 100 ms, then
+accepts the second at 100 ms, measures 250 ms in probing and observes the
+first usable output 310 ms after the trigger. A real encrypted loopback also
+stalls capture, probes and returns fresh sequence 2 on the same connection.

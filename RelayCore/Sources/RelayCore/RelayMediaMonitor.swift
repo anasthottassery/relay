@@ -56,6 +56,65 @@ package struct RelayMediaMonitor: Sendable {
                                       durationNS: duration, longestTickGapNS: tickGap))
     }
 
+    private struct Recovery: Sendable {
+        let start: UInt64
+        var echo: UInt64?
+        var assembled = false
+    }
+
+    private var recovery: Recovery?
+    private var lastComplete: UInt32?
+
+    package mutating func startedRecovery(_ cause: RelayMediaFreshness.RecoveryCause, now: UInt64) {
+        interruptRecovery(now: now)
+        incident(cause.rawValue, sequence: lastComplete)
+        recovery = Recovery(start: now)
+    }
+
+    package mutating func probeEcho(busy: Bool) {
+        count(busy ? "echoBusy" : "echoSubmitted")
+    }
+
+    package mutating func echo(_ result: RelayMediaFreshness.EchoResult, grantID: UInt64, now: UInt64) {
+        switch result {
+        case .unmatched:
+            count("unmatchedEcho")
+        case .slow(let age):
+            record("slowEchoAge", age)
+        case .accepted(let age):
+            guard let start = recovery?.start, now >= start else { return }
+            recovery?.echo = now
+            record("acceptedEchoAge", age)
+            record("probing", now - start)
+            incident("echoAccepted", grantID: grantID, duration: now - start)
+        }
+    }
+
+    package mutating func assembled(sequence: UInt32, now: UInt64) {
+        lastComplete = sequence
+        guard let current = recovery, !current.assembled,
+              let echo = current.echo, now >= echo else { return }
+        record("echoToAssembly", now - echo)
+        recovery?.assembled = true
+    }
+
+    // Called only for a nonempty, still-fresh output. Silence, expired
+    // output and late repair must not complete the measured recovery.
+    package mutating func freshOutput(sequence: UInt32, grantID: UInt64?, now: UInt64) {
+        guard let current = recovery, let echo = current.echo, now >= echo else { return }
+        record("echoToFreshOutput", now - echo)
+        record("recoveryToFreshOutput", now - current.start)
+        incident("freshOutput", sequence: sequence, grantID: grantID, duration: now - current.start)
+        recovery = nil
+    }
+
+    package mutating func interruptRecovery(now: UInt64) {
+        guard let current = recovery else { return }
+        recovery = nil
+        count(current.echo == nil ? "endedWhileProbing" : "endedBeforeFreshOutput")
+        if now >= current.start { record("unfinishedRecovery", now - current.start) }
+    }
+
     private var previousOrdinary: (id: UInt64, time: UInt64)?
     private var lastRejection: RelayCaptureGrants.Rejection?
     private var listeningPaused = false
@@ -156,6 +215,7 @@ package struct RelayMediaMonitor: Sendable {
 
     /// Do not bridge an intentional pause or a reset with a synthetic gap.
     package mutating func endInterval() {
+        lastComplete = nil
         previousOrdinary = nil
         lastRejection = nil
         lastSubmission = nil
