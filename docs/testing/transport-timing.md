@@ -134,3 +134,40 @@ The controlled case deliberately delays a first probe beyond 100 ms, then
 accepts the second at 100 ms, measures 250 ms in probing and observes the
 first usable output 310 ms after the trigger. A real encrypted loopback also
 stalls capture, probes and returns fresh sequence 2 on the same connection.
+
+## 4. Repeat the physical measurement
+
+Keep the [previous test conditions](video-sync-24ghz-20261227.md). Use the
+same instrumented version on both devices and one stream per connection.
+Play a minute without pausing. Stop Sharing in the Mac window, then disconnect
+so the Mac finalizes its metrics. The phone can save two copies of the same
+session. Use its Stop Sharing export once. Raw reports stay outside Git.
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --media-timing phone.json mac.json
+```
+
+If direct access to the Mac app's container is unavailable, run these
+commands promptly after disconnect. Preserve the NDJSON format.
+
+```sh
+mkdir -p .build
+/usr/bin/log show --last 10m --style ndjson \
+  --predicate 'subsystem == "mdat.Relay" AND category == "Transport" AND eventMessage BEGINSWITH "Media diagnostics "' \
+  > .build/relay-timing.ndjson
+swift run --package-path RelayCore relay-metrics-compare --media-timing phone.json .build/relay-timing.ndjson
+```
+
+The [comparison command](../../RelayCore/Sources/RelayMetricsCompare/MediaTimingComparison.swift)
+checks stream identity and rejects missing or conflicting chunks. It reports
+the number of sampled fragment gaps with over 20 ms of absent timer progress.
+This descriptive threshold spans four nominal ticks. It does not control
+playback. Both matching counts use the exact sequence number returning after
+a gap. A delayed send can also be the first after a rejection, so these
+counts can overlap. Inspect omitted incident counts before using a negative
+match as evidence. Gaps interrupted by reset have no returning fragment
+in that interval.
+
+Run `swift test --package-path RelayCore --filter MediaTimingComparisonTests`
+to check both input formats, reversed chunk order, incomplete or conflicting
+logs, differing streams and distinct local clock origins.

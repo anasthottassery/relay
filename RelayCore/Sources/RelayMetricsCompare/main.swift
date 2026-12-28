@@ -28,6 +28,22 @@ private func averageOccupancyFrames(_ playback: RelayPlaybackMetrics?) -> Double
     return Double(playback.totalOccupancyFrames) / Double(playback.occupancySamples)
 }
 
+if CommandLine.arguments.dropFirst().first == "--media-timing" {
+    guard CommandLine.arguments.count == 4 else {
+        fputs("Usage: relay-metrics-compare --media-timing phone.json mac.json|mac.ndjson\n", stderr)
+        exit(64)
+    }
+    do {
+        let phone = try loadReport(at: CommandLine.arguments[2])
+        let mac = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[3]))
+        print(try MediaTimingComparison(phoneReport: phone, macData: mac).summary)
+        exit(0)
+    } catch {
+        fputs("Could not pair media timings: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.dropFirst().first == "--video-baab" {
     guard CommandLine.arguments.count == 6 else {
         fputs("Usage: relay-metrics-compare --video-baab B1.json A1.json A2.json B2.json\n", stderr)
