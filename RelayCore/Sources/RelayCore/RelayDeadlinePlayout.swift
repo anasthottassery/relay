@@ -144,6 +144,14 @@ public struct RelayDeadlinePlayout: Sendable {
         return false
     }
 
+    /// The deadline already advanced. Preserve this slot without passing any
+    /// expired PCM to the renderer or the next partial packet's edge fade.
+    package mutating func silenceExpired(_ output: Output) -> Output {
+        previousOutput = nil
+        return Output(packet: RelayPacket(type: .audio, sequence: output.packet.sequence, payload: silence),
+                      concealed: true, retainedPartialFrames: 0)
+    }
+
     /// Live PCM only. A miss still counts as concealed, but authenticated
     /// fragments can replace part of the silence without delaying this deadline.
     package mutating func pop(now: UInt64, reassembler: RelayMediaReassembler,

@@ -61,6 +61,9 @@ package struct RelayMediaFreshness: Sendable {
     private var lastComplete: UInt64?
     private var staleSince: UInt64?
     private var expiredOutputs = 0
+    private var rescueStart: UInt64?
+    package var rescuing: Bool { rescueStart != nil }
+    private static let rescueWindow: UInt64 = 100_000_000
     private var nextID: UInt64 = 1
     private var issued: [(id: UInt64, time: UInt64)] = []
 
@@ -70,6 +73,7 @@ package struct RelayMediaFreshness: Sendable {
 
     package mutating func invalidate() {
         lastPressure = nil
+        rescueStart = nil
         issued.removeAll(keepingCapacity: true)
         recoveryStart = nil
         lastComplete = nil
@@ -126,6 +130,7 @@ package struct RelayMediaFreshness: Sendable {
         let bound = age(of: id, now: now)
         if video, !probing, bound == nil { lastPressure = now }
         expiredOutputs = bound == nil ? min(3, expiredOutputs + 1) : 0
+        if bound != nil { rescueStart = nil }
         return bound
     }
 
@@ -143,7 +148,9 @@ package struct RelayMediaFreshness: Sendable {
         startRecovery(now: now) != nil
     }
 
-    /// Preserve the OR condition. Simultaneous triggers get the first label.
+    /// Hard stalls always take priority. When assemblies are still arriving,
+    /// allow fresh audio behind a burst of expired IDs to meet its own deadline.
+    /// The timer keeps popping slots. Only a fresh nonempty handoff ends rescue.
     package mutating func startRecovery(now: UInt64) -> RecoveryCause? {
         guard !probing else { return nil }
         let cause: RecoveryCause
@@ -152,6 +159,13 @@ package struct RelayMediaFreshness: Sendable {
         } else if let staleSince, now >= staleSince, now - staleSince >= 120_000_000 {
             cause = .staleFragments
         } else if expiredOutputs >= 3 {
+            if let rescueStart {
+                if now >= rescueStart, now - rescueStart < Self.rescueWindow { return nil }
+            } else if video, let lastComplete, now >= lastComplete,
+                      now - lastComplete < Self.rescueWindow {
+                rescueStart = now
+                return nil
+            }
             cause = .expiredOutputs
         } else {
             return nil

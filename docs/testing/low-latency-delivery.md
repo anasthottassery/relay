@@ -100,3 +100,42 @@ sends attempted in fast mode, not successful arrivals.
 Run `swift test --package-path RelayCore --filter 'RelayMediaFreshnessTests|RelayDatagramMediaTests|RelayMediaMonitorTests|RelayMediaGrantTests'`.
 All 27 passed, including the expiry boundary and a delayed return path.
 The synthetic example demonstrates an opportunity, not its frequency.
+
+## 4. Preserve a fresh tail behind an expired burst
+
+In the compact run, 13 of 17 resets began after three consecutive expired
+nonempty outputs. Each full recovery invalidates the Mac's grants, stops
+PCM, waits for an echo, then waits for newly authorized capture. The phone
+spent 6.38 s probing. If fresh data is already queued behind old data,
+clearing the queue also throws away audio that could meet its deadline.
+
+**EXPERIMENTAL** in `video-expiry-recovery-v1`. For Video sync only, keep
+the existing deadline timeline running during a short recovery attempt.
+
+1. Replace each expired real or partial output with an empty slot of the
+   same sequence. Clear the previous sample used for edge fades. Never
+   hand expired PCM to the ring or grant it a new timestamp.
+2. On the third consecutive expiry, if a complete assembly arrived within
+   100 ms, keep issuing ordinary grants. Leave the ring, sequence clock
+   and queued audio in place. Continue popping at the normal deadlines.
+3. The next valid nonempty output ends the attempt. More expiries, silence
+   and assemblies cannot extend its fixed 100 ms window. At expiry, or if
+   the independent 120 ms stale-fragment or 450 ms assembly-stall condition
+   trips, take the existing probe path. No recent assembly means immediate
+   probing. Pause clears the attempt and all grants.
+
+The 100 ms is a bound on deferring a reset, never a playout hold. It can
+delay hard recovery on a truly blocked path. The 30–100 ms target range,
+400 ms grant limit, probe acceptance and render priming stay unchanged.
+Continuity keeps its original policy.
+
+Compare `expiryRescueAttempts`, `expiryRescueFreshOutputs` and
+`expiryRescueEscalations`. A pause or stop may truncate a window. Probe
+timings start at escalation. Expired Video sync slots now count as whole
+misses, whereas previous builds omitted them from the slot denominator.
+Compare renderer silence and the listener's experience alongside the rates.
+
+The deterministic test feeds three packets that are valid at 380 ms and
+expired at 410, 420 and 430 ms. The fourth packet has a fresh ID and plays
+at its original 440 ms deadline. Separate tests force escalation and pause.
+42 focused checks passed across freshness, DTLS, metrics and PCM playout.

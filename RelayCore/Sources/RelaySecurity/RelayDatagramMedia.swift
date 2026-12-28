@@ -427,27 +427,35 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         guard playoutEnabled else { return }
         monitor.tick(now: now)
         if usesMediaGrants {
+            let rescuing = freshness.rescuing
             if let cause = freshness.startRecovery(now: now) {
+                if rescuing { metrics.recordMediaEvent(.expiryRescueEscalations) }
                 monitor.startedRecovery(cause, now: now)
                 metrics.recordMediaEvent(.backlogRecoveries)
                 resetTimeline()
                 onDiscontinuity()
+            } else if !rescuing, freshness.rescuing {
+                metrics.recordMediaEvent(.expiryRescueAttempts)
             }
             sendGrantIfDue(now: now)
             guard !freshness.probing else { return }
         }
         for _ in 0..<4 {
-            guard let output = playout.pop(now: now, reassembler: reassembler, format: format) else { break }
+            guard var output = playout.pop(now: now, reassembler: reassembler, format: format) else { break }
             if usesMediaGrants, !output.concealed || output.retainedPartialFrames > 0 {
                 let handoff = DispatchTime.now().uptimeNanoseconds
-                guard let age = freshness.checkOutput(id: output.packet.mediaGrantID, now: handoff) else {
+                let rescuing = freshness.rescuing
+                if let age = freshness.checkOutput(id: output.packet.mediaGrantID, now: handoff) {
+                    if rescuing { metrics.recordMediaEvent(.expiryRescueFreshOutputs) }
+                    monitor.freshOutput(sequence: output.packet.sequence, grantID: output.packet.mediaGrantID, now: handoff)
+                    metrics.recordTiming(.grantAgeAtPlayout, nanoseconds: age)
+                    if let assembled = output.packet.assembledAt, assembled <= handoff {
+                        metrics.recordTiming(.assemblyToPlayout, nanoseconds: handoff - assembled)
+                    }
+                } else {
                     metrics.recordMediaEvent(.staleMediaOutputs)
-                    continue
-                }
-                monitor.freshOutput(sequence: output.packet.sequence, grantID: output.packet.mediaGrantID, now: handoff)
-                metrics.recordTiming(.grantAgeAtPlayout, nanoseconds: age)
-                if let assembled = output.packet.assembledAt, assembled <= handoff {
-                    metrics.recordTiming(.assemblyToPlayout, nanoseconds: handoff - assembled)
+                    guard playbackPriority == .video else { continue }
+                    output = playout.silenceExpired(output)
                 }
             }
             monitor.output(sequence: output.packet.sequence,

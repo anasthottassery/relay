@@ -2,6 +2,76 @@ import XCTest
 @testable import RelayCore
 
 final class RelayMediaFreshnessTests: XCTestCase {
+    func testVideoCanUseFreshAudioBehindExpiredBurstOnItsOriginalDeadline() throws {
+        var receiver = RelayMediaFreshness(priority: .video)
+        let early = try XCTUnwrap(receiver.issueIfDue(now: 0))
+        let recent = try XCTUnwrap(receiver.issueIfDue(now: 350_000_000))
+        let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first)
+        let pcm = Data(repeating: 42, count: format.maximumPayloadBytes)
+        var timeline = RelayDeadlinePlayout(payloadBytes: pcm.count, targetPackets: 3)
+        let fragments = RelayLiveMediaBuffering.makeReassembler(streamID: UUID(), payloadBytes: pcm.count)
+        for sequence: UInt32 in 1...4 {
+            var packet = RelayPacket(type: .audio, sequence: sequence, payload: pcm)
+            packet.mediaGrantID = sequence == 4 ? recent.id : early.id
+            let age = try XCTUnwrap(receiver.age(of: packet.mediaGrantID, now: 380_000_000))
+            receiver.assembled(now: 380_000_000, grantAge: age)
+            XCTAssertEqual(timeline.insert(packet, now: 380_000_000), .accepted)
+        }
+        for sequence: UInt32 in 1...3 {
+            let tick = 400_000_000 + UInt64(sequence) * 10_000_000
+            let expired = try XCTUnwrap(timeline.pop(now: tick, reassembler: fragments, format: format))
+            XCTAssertNil(receiver.checkOutput(id: expired.packet.mediaGrantID, now: tick))
+            let slot = timeline.silenceExpired(expired)
+            XCTAssertTrue(slot.concealed)
+            XCTAssertEqual(slot.packet.sequence, sequence)
+            XCTAssertNil(slot.packet.mediaGrantID)
+            XCTAssertEqual(slot.packet.payload, Data(count: pcm.count))
+        }
+        XCTAssertNil(receiver.startRecovery(now: 435_000_000))
+        XCTAssertTrue(receiver.rescuing)
+        XCTAssertFalse(try XCTUnwrap(receiver.issueIfDue(now: 435_000_000)).probe)
+        XCTAssertNil(timeline.pop(now: 439_999_999))
+        let fresh = try XCTUnwrap(timeline.pop(now: 440_000_000))
+        XCTAssertEqual(receiver.checkOutput(id: fresh.packet.mediaGrantID, now: 440_000_000), 90_000_000)
+        XCTAssertEqual(fresh.packet.sequence, 4)
+        XCTAssertEqual(fresh.packet.payload, pcm)
+        XCTAssertFalse(receiver.rescuing)
+        XCTAssertNil(receiver.startRecovery(now: 550_000_000))
+        XCTAssertEqual(timeline.targetPackets, 3)
+    }
+
+    func testRescueHasAFixedEndEvenWithFurtherArrivalsAndExpiries() throws {
+        var receiver = RelayMediaFreshness(priority: .video)
+        receiver.assembled(now: 0)
+        for _ in 1...3 { XCTAssertNil(receiver.checkOutput(id: 88, now: 30_000_000)) }
+        XCTAssertNil(receiver.startRecovery(now: 35_000_000))
+        let ordinary = try XCTUnwrap(receiver.issueIfDue(now: 35_000_000))
+        receiver.assembled(now: 120_000_000)
+        XCTAssertNil(receiver.checkOutput(id: 88, now: 129_000_000))
+        XCTAssertNil(receiver.startRecovery(now: 134_999_999))
+        XCTAssertEqual(receiver.startRecovery(now: 135_000_000), .expiredOutputs)
+        XCTAssertFalse(receiver.rescuing)
+        XCTAssertNil(receiver.age(of: ordinary.id, now: 135_000_000))
+        XCTAssertTrue(try XCTUnwrap(receiver.issueIfDue(now: 135_000_000)).probe)
+    }
+
+    func testStallOverridesRescueAndPauseClearsIt() {
+        var receiver = RelayMediaFreshness(priority: .video)
+        receiver.assembled(now: 0)
+        receiver.rejectedFragment(now: 1)
+        for _ in 1...3 { XCTAssertNil(receiver.checkOutput(id: 88, now: 40_000_000)) }
+        var silent = receiver
+        XCTAssertEqual(silent.startRecovery(now: 100_000_000), .expiredOutputs)
+        XCTAssertNil(receiver.startRecovery(now: 45_000_000))
+        XCTAssertTrue(receiver.rescuing)
+        var paused = receiver
+        paused.invalidate()
+        XCTAssertFalse(paused.rescuing)
+        XCTAssertNil(paused.startRecovery(now: 500_000_000))
+        XCTAssertEqual(receiver.startRecovery(now: 120_000_001), .staleFragments)
+        XCTAssertTrue(receiver.probing)
+    }
+
     func testVideoRenewsUnderPressureAndReturnsToNormal() throws {
         var video = RelayMediaFreshness(priority: .video)
         _ = try XCTUnwrap(video.issueIfDue(now: 250_000_000))
