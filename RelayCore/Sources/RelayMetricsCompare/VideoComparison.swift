@@ -68,6 +68,12 @@ struct VideoComparison {
               builds[0] == builds[3], builds[1] == builds[2], builds[0] != builds[1] else {
             throw Invalid("Expected two distinct receiver builds in B A A B order.")
         }
+        // The same Float32 renderer can receive two very different wire loads.
+        // Exports predating compact negotiation could only contain Float32.
+        let wire = reports.map { $0.context["mediaWirePCM"] ?? "f32le" }
+        guard ["f32le", "s16le"].contains(wire[0]), Set(wire).count == 1 else {
+            throw Invalid("Unknown or changed mediaWirePCM. Compare one wire format at a time.")
+        }
         for key in ["osVersion", "iosReceiveAudioFormat", "mediaTransport", "mediaFreshness",
                     "mediaGrantLimitMilliseconds", "mediaServiceClass", "sessionOutputType",
                     "sessionIOBufferMilliseconds", "deadlineInitialTargetMilliseconds",
@@ -98,6 +104,6 @@ struct VideoComparison {
         for (index, pair) in deltas.enumerated() {
             print("Pair \(index + 1) B minus A\t\(row(pair))")
         }
-        print("Check the band, Mac build, clip, duration, screen state and lip-sync separately.")
+        print("Check the band, Mac build and sender scheduling, clip, duration, screen state and lip sync separately.")
     }
 }

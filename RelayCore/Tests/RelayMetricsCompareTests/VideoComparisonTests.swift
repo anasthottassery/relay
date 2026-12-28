@@ -42,6 +42,17 @@ final class VideoComparisonTests: XCTestCase {
         XCTAssertThrowsError(try VideoComparison([b, trial(1), trial(2), sameSession]))
     }
 
+    func testReceiverComparisonHoldsWireLoadConstantAcrossDecodedFloat32Streams() {
+        let compact = (0..<4).map { trial($0, updates: ["mediaWirePCM": "s16le"]) }
+        let full = trial(1, updates: ["mediaWirePCM": "f32le"])
+        XCTAssertNoThrow(try VideoComparison(compact))
+        XCTAssertNoThrow(try VideoComparison([trial(0), full, trial(2), trial(3)]))
+        XCTAssertThrowsError(try VideoComparison([compact[0], full, compact[2], compact[3]]))
+        XCTAssertThrowsError(try VideoComparison([compact[0], trial(1), compact[2], compact[3]]))
+        let unknown = (0..<4).map { trial($0, updates: ["mediaWirePCM": "other"]) }
+        XCTAssertThrowsError(try VideoComparison(unknown))
+    }
+
     func testRejectsMixedConditionsAndImpossibleCounts() {
         for (key, value) in ["sessionOutputType": "Speaker", "deadlineInitialTargetMilliseconds": "80",
                              "streamPlayoutPackets": "0", "activePlayoutIntervals": "2",

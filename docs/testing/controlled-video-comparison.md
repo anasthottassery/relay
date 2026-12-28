@@ -17,6 +17,16 @@ headphones. The longest measured enqueue fell from 103.43 to 3.18 ms. The
 runs differed in duration and were hours apart. Neither isolates the build
 effect. Both apps can stay responsive while many packets miss their deadlines.
 
+## Keep the sender comparable
+
+The [compact delivery experiment](low-latency-delivery.md) allows two
+wire formats with the same decoded Float32 stereo output. The receiver
+scorer accepts four `s16le` runs or four `f32le` runs. A report predating
+`mediaWirePCM` used Float32. Mixed or unknown encodings fail validation.
+Keep the same Mac launch options throughout. The iPhone's service class
+cannot verify the Mac's outgoing scheduling request. Record the Mac
+`Media scheduling` entry for each stream when using Debug builds.
+
 ## Controlled input on the Mac
 
 Run from the repository root with the Swift toolchain on macOS 15 or later.
