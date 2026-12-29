@@ -193,3 +193,41 @@ Run `swift test --package-path RelayCore --filter RelayDatagramMediaTests`
 and `swift test --package-path RelayCore -c release --filter testSchedulingTrialRequiresAnExplicitCompactMacDebugLaunch`.
 All ten Debug cases and the Release guard passed. Compare arrival gaps,
 missed slots, recovery and listening quality under the same sync limits.
+
+## 6. Mac voice scheduling trial, 28 December 2026
+
+**Decision — keep the default.** The listener heard frequent breaks with
+correct lip sync in both runs. The Mac log confirmed the voice request
+for the second stream. The app was relaunched without the flag afterward.
+
+We matched all 15 Mac log chunks and the control session for each trial.
+Stop and Disconnect had the same media event totals. Count each pair once.
+Both receivers ran `video-expiry-recovery-v1` with compact stereo, Video sync,
+headphones, 5 ms I/O, a 1,440-frame first prime and a 400 ms grant limit.
+
+| Measurement | Ordinary scheduling | Voice scheduling |
+| --- | ---: | ---: |
+| Mac signal on 2.4 GHz, channel 1 | −72 dBm | −73 dBm |
+| Empty 10 ms slots after repairs | 869 / 5,964 (14.57%) | 1,045 / 6,516 (16.04%) |
+| Post-warmup runs of six or more empty slots before repair | 67 | 81 |
+| Render underruns | 8 | 4 |
+| Full recoveries | 9 | 3 |
+| Seconds probing | 4.00 | 1.39 |
+| Mac submission gaps over 100 ms | 7 | 3 |
+| iPhone fragment callback gaps over 100 ms | 120 | 143 |
+
+Fewer underruns can coexist with more missing sound. A renderer consuming
+a scheduled block of silence still has data to read. The rate above counts
+whole slots after repair and excludes time with the timeline stopped.
+The different run lengths and one observation per condition preclude a
+causal comparison.
+
+The first long gap on the phone ended at sequence 30 after 128.89 ms.
+Its longest receiver tick interval was 5.67 ms. The first Mac grant
+rejection came at sequence 83. Grant rejection cannot explain every gap.
+There were no IP receive timestamps. These reports cannot distinguish
+radio contention, access point queues and operating system delivery.
+
+Keep the 30–100 ms Video sync target, renderer priming and freshness checks
+fixed. Evaluate changes against the sound that reaches the listener and
+track any synthesized samples separately from recovered source audio.
