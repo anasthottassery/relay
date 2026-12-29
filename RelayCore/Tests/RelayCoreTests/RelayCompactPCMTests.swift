@@ -10,6 +10,45 @@ final class RelayCompactPCMTests: XCTestCase {
         return RelayPacket(type: .audio, sequence: sequence, payload: samples.withUnsafeBytes { Data($0) })
     }
 
+    func testChannelCopyReproducesAllStereoSamplesExactlyOrFallsBack() throws {
+        for silent in [false, true] {
+            let samples = (0..<960).map { silent ? Float.zero : Float(($0 / 2) * 127 - 32768) / 32768 }
+            let audio = RelayPacket(type: .audio, sequence: .max, payload: samples.withUnsafeBytes { Data($0) })
+            let packed = RelayMediaDatagram.encode(packet: audio, streamID: stream, grantID: 7,
+                                                   compact16: true, channelCopy: true)
+            XCTAssertEqual(packed.map(\.count), [silent ? 42 : 1000])
+            let bytes = try XCTUnwrap(packed.first)
+            XCTAssertNil(RelayMediaDatagram.decode(bytes, compact16: true))
+            XCTAssertNil(RelayMediaDatagram.decode(bytes, compact16: false, channelCopy: true))
+            let fragment = try XCTUnwrap(RelayMediaDatagram.decode(bytes, compact16: true, channelCopy: true))
+            var assembly = RelayLiveMediaBuffering.makeReassembler(streamID: stream, payloadBytes: 3840)
+            let restored = try XCTUnwrap(assembly.accept(fragment, now: 1))
+            XCTAssertEqual(restored.mediaGrantID, 7)
+            XCTAssertEqual(restored.sequence, .max)
+            XCTAssertEqual(restored.payload, audio.payload)
+            for offset in [4, 5, 6, 7, 28, 29, 39] {
+                var bad = bytes
+                bad[offset] = offset == 39 ? 0 : 255
+                XCTAssertNil(RelayMediaDatagram.decode(bad, compact16: true, channelCopy: true))
+            }
+            if silent {
+                var bad = bytes
+                bad[41] = 1
+                XCTAssertNil(RelayMediaDatagram.decode(bad, compact16: true, channelCopy: true))
+            }
+        }
+        var oneBit = Data(count: 3840)
+        oneBit.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            bytes.storeBytes(of: Float(1.0 / 32768), toByteOffset: 3836, as: Float.self)
+        }
+        let stereo = RelayPacket(type: .audio, sequence: 13, payload: oneBit)
+        let original = RelayMediaDatagram.encode(packet: stereo, streamID: stream, grantID: 1, compact16: true)
+        let encoded = RelayMediaDatagram.encode(packet: stereo, streamID: stream, grantID: 1,
+                                                compact16: true, channelCopy: true)
+        XCTAssertEqual(encoded, original)
+        XCTAssertEqual(encoded.count, 2)
+    }
+
     func testStereoCoverageAndWireLoad() throws {
         let pcm = packet(.max)
         let v2 = RelayMediaDatagram.encode(packet: pcm, streamID: stream, grantID: 9)

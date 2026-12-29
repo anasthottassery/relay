@@ -214,3 +214,30 @@ gap is not proof of radio loss. Isolate the route before further tuning.
 
 All 235 package tests and three iOS simulator writer tests passed on the
 updated implementation. Signed Debug builds succeeded for iOS and macOS.
+
+## 8. A lossless transport experiment for duplicated channels
+
+**EXPERIMENTAL.** Keep the selected sample representation. For the
+existing compact stream, compare the already quantized S16LE left and right
+words. If all 480 pairs are identical, transmit one copy. The receiver
+reconstructs the exact same two Float32 channels as ordinary compact
+delivery. There is no mixing, resampling, additional quantization, buffering
+or dependence on any other packet. Full-precision streams are untouched.
+
+The optional RLYD version 4 uses the existing 40-byte grant header, flags
+and reserved bytes zero, fragment index 0, count 1. Total payload is either
+960 bytes (480 little-endian words) or two zero bytes for 480 silent stereo
+frames. Reject all other sizes, nonzero silence markers, missing grants,
+mixed fragments or unnegotiated V4. Restore 3,840 logical bytes and the same
+sequence and grant before playout. If a single pair differs, the V3 bytes,
+fragment boundaries and partial-repair behavior stay unchanged.
+
+Each qualifying packet uses 1,000 or 42 bytes including Relay headers,
+down from 2,000. This trades the chance of receiving half a packet for
+one smaller transmission. Independent stereo may offer almost no savings.
+The shorter silence marker exposes silent intervals via datagram length.
+Keep this behind a mutually agreed debug trial pending evidence.
+
+Run `swift test --package-path RelayCore --filter 'RelayCompactPCMTests|RelayMediaGrantTests|RelayPartialPCMTests'`.
+All 16 passed. Tests include exact stereo restoration, a one-bit difference
+in the final pair, bad markers, unnegotiated versions and header validation.
