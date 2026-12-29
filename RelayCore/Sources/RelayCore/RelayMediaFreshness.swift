@@ -57,6 +57,8 @@ package struct RelayMediaFreshness: Sendable {
     private let video: Bool
     private var lastPressure: UInt64?
     private var recoveryStart: UInt64?
+    private var moderateReply: (id: UInt64, received: UInt64)?
+    package private(set) var usedEarlyVideoRecovery = false
     package var probing: Bool { recoveryStart != nil }
     private var lastComplete: UInt64?
     private var staleSince: UInt64?
@@ -74,6 +76,8 @@ package struct RelayMediaFreshness: Sendable {
     package mutating func invalidate() {
         lastPressure = nil
         rescueStart = nil
+        moderateReply = nil
+        usedEarlyVideoRecovery = false
         issued.removeAll(keepingCapacity: true)
         recoveryStart = nil
         lastComplete = nil
@@ -184,11 +188,27 @@ package struct RelayMediaFreshness: Sendable {
     package mutating func evaluateEcho(_ grant: RelayMediaGrant, now: UInt64) -> EchoResult {
         guard let recoveryStart, grant.probe, let age = elapsed(id: grant.id, now: now),
               now >= recoveryStart else { return .unmatched }
-        // Allow a slower but usable path after a second. Reserve at least
-        // 200 ms for the initial playout target, grant cadence and jitter.
-        let limit: UInt64 = now - recoveryStart < 1_000_000_000 ? 100_000_000 : 200_000_000
-        guard age <= limit else { return .slow(age: age) }
+        // No PCM travels on a probe. During the old one-second wait, a
+        // pair of timely, separately delivered replies can demonstrate that
+        // the path is draining. Never raise the existing 200 ms ceiling.
+        let waiting = now - recoveryStart
+        let early = age > 100_000_000 && waiting < 1_000_000_000
+        if age > 200_000_000 {
+            moderateReply = nil
+            return .slow(age: age)
+        }
+        if early {
+            guard video else { return .slow(age: age) }
+            let prior = moderateReply
+            if let prior, grant.id <= prior.id { return .slow(age: age) }
+            moderateReply = (grant.id, now)
+            guard waiting >= 250_000_000, let prior, now >= prior.received,
+                  (25_000_000...200_000_000).contains(now - prior.received) else {
+                return .slow(age: age)
+            }
+        }
         invalidate()
+        usedEarlyVideoRecovery = early
         return .accepted(age: age)
     }
 }

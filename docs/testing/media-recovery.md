@@ -30,7 +30,9 @@ stateDiagram-v2
   muted but PCM cannot be submitted. One outstanding echo is allowed. Queued
   network data can drain. Reordered messages cannot restore old grants.
 * Accept a matching echo within 100 ms, relaxing to 200 ms after one second
-  for a slower path. Only a later ordinary grant authorizes new PCM. If the
+  for a slower path. Video sync can also exit after 250 ms with
+  [two independently arriving moderate replies](video-sync-dropouts.md#6-shorten-the-wait-for-fresh-capture-after-a-hard-reset).
+  Only a later ordinary grant authorizes new PCM. If the
   path cannot return an echo in time, playback remains silent. Old data can
   never restart a stopped or paused stream. A pause clears outstanding probes.
 * Compare `backlogRecoveries`, `backlogProbesSent` and `backlogProbeReplies`

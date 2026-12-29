@@ -69,7 +69,7 @@ final class RelayPlayoutAgeTests: XCTestCase {
     /// Same service schedule as the legacy test. Grants travel instantly
     /// backwards. PCM and probe echoes compete for the same forward FIFO.
     private func recover(slowdown: Bool, priority: RelayPlaybackPriority = .continuity) throws -> (peak: Int, final: Int, resets: Int, heard: Int) {
-        var receiver = RelayMediaFreshness()
+        var receiver = RelayMediaFreshness(priority: priority)
         var sender = RelayCaptureGrants()
         var playout = RelayLiveMediaBuffering.makePlayout(payloadBytes: 4, reclaimDelay: true, priority: priority)
         enum Transit { case pcm(RelayPacket), echo(RelayMediaGrant) }
@@ -97,8 +97,8 @@ final class RelayPlayoutAgeTests: XCTestCase {
                 if !fifo.isEmpty {
                     switch fifo.removeFirst() {
                     case .pcm(let packet):
-                        if receiver.age(of: packet.mediaGrantID, now: now) != nil {
-                            receiver.assembled(now: now)
+                        if let age = receiver.age(of: packet.mediaGrantID, now: now) {
+                            receiver.assembled(now: now, grantAge: age)
                             _ = playout.insert(packet, now: now)
                         } else {
                             receiver.rejectedFragment(now: now)

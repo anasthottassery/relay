@@ -13,6 +13,6 @@ public enum RelayMediaEvent: String, Sendable {
     case acceleratedMediaGrants
     case staleMediaFragments, staleMediaOutputs
     case expiryRescueAttempts, expiryRescueFreshOutputs, expiryRescueEscalations
-    case backlogRecoveries, backlogProbeReplies, backlogProbesSent
+    case backlogRecoveries, backlogProbeReplies, backlogProbesSent, earlyVideoProbeReplies
     case catchUpPackets
 }

@@ -158,6 +158,57 @@ final class RelayMediaFreshnessTests: XCTestCase {
         XCTAssertFalse(receiver.beginRecoveryIfNeeded(now: 2_000_000_000))
     }
 
+    func testModerateVideoRepliesRecoverSoonerButRequireANewCaptureGrant() throws {
+        for priority: RelayPlaybackPriority in [.video, .continuity] {
+            var phone = RelayMediaFreshness(priority: priority)
+            var mac = RelayCaptureGrants()
+            let old = try XCTUnwrap(phone.issueIfDue(now: 0))
+            mac.receive(old, now: 0)
+            phone.rejectedFragment(now: 0)
+            XCTAssertTrue(phone.beginRecoveryIfNeeded(now: 120_000_000))
+            let start: UInt64 = 120_000_000
+            var probes: [RelayMediaGrant] = []
+            for ms in [0, 50, 100, 150, 200, 250] {
+                let now = start + UInt64(ms) * 1_000_000
+                let probe = try XCTUnwrap(phone.issueIfDue(now: now))
+                mac.receive(probe, now: now)
+                probes.append(probe)
+                if ms >= 150 {
+                    let accepted = phone.acceptEcho(probes[(ms - 150) / 50], now: now)
+                    XCTAssertEqual(accepted, ms == 250 && priority == .video)
+                }
+            }
+            XCTAssertEqual(phone.usedEarlyVideoRecovery, priority == .video)
+            XCTAssertNil(mac.stamp(capturedAt: 370_000_000, now: 370_000_000))
+            XCTAssertNil(phone.age(of: old.id, now: 370_000_000))
+            if priority == .video {
+                let fresh = try XCTUnwrap(phone.issueIfDue(now: 371_000_000))
+                XCTAssertFalse(fresh.probe)
+                mac.receive(fresh, now: 375_000_000)
+                XCTAssertNil(mac.stamp(capturedAt: 374_000_000, now: 376_000_000))
+                XCTAssertEqual(mac.stamp(capturedAt: 376_000_000, now: 377_000_000), fresh.id)
+                XCTAssertNil(phone.age(of: fresh.id, now: 771_000_001))
+            }
+        }
+    }
+
+    func testVideoProbesRejectBunchedDuplicateOldOrSlowReplies() throws {
+        var phone = RelayMediaFreshness(priority: .video)
+        phone.assembled(now: 0)
+        XCTAssertTrue(phone.beginRecoveryIfNeeded(now: 450_000_000))
+        let probes = try (0..<7).map { n in
+            try XCTUnwrap(phone.issueIfDue(now: 450_000_000 + UInt64(n) * 50_000_000))
+        }
+        XCTAssertFalse(phone.acceptEcho(probes[2], now: 750_000_000)) // isolated 200 ms
+        XCTAssertFalse(phone.acceptEcho(probes[3], now: 755_000_000)) // same delivery burst
+        XCTAssertFalse(phone.acceptEcho(probes[3], now: 790_000_000)) // duplicate
+        XCTAssertFalse(phone.acceptEcho(probes[1], now: 791_000_000)) // > 200 ms
+        XCTAssertFalse(phone.acceptEcho(probes[4], now: 800_000_000))
+        phone.invalidate()
+        XCTAssertFalse(phone.acceptEcho(probes[5], now: 850_000_000))
+        XCTAssertFalse(phone.usedEarlyVideoRecovery)
+    }
+
     func testRecoveryCanUseASlowerPathAfterOneSecond() throws {
         var receiver = RelayMediaFreshness()
         receiver.assembled(now: 0)

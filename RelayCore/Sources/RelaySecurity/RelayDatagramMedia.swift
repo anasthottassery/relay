@@ -323,7 +323,10 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     let now = DispatchTime.now().uptimeNanoseconds
                     let result = self.freshness.evaluateEcho(echo, now: now)
                     self.monitor.echo(result, grantID: echo.id, now: now)
-                    if case .accepted = result { self.metrics.recordMediaEvent(.backlogProbeReplies) }
+                    if case .accepted = result {
+                        self.metrics.recordMediaEvent(.backlogProbeReplies)
+                        if self.freshness.usedEarlyVideoRecovery { self.metrics.recordMediaEvent(.earlyVideoProbeReplies) }
+                    }
                 }
             } else if let data, complete {
                 // Network's IP timestamps use MONOTONIC_RAW, not DispatchTime's

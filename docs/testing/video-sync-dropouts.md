@@ -122,7 +122,7 @@ matched. The two exports had matching media events.
 Of 7,727 slots, 757 were concealed, including 57 partials. Full repairs
 covered 115 empty and four partial slots. Another 53 tails restored
 18,365 frame positions. That leaves 532 slots without original audio
-(6.89%) and 106 incomplete. The writer queued 73 continuation slots and
+(6.88%) and 106 incomplete. The writer queued 73 continuation slots and
 68 fades. The renderer reported 18 underruns. Forty post-warmup runs of at
 least six empty slots remained before repair. There were 144 active
 fragment gaps over 100 ms and six such sender submission gaps. The network
@@ -149,3 +149,32 @@ builds, median / p95 fell from 1.894 / 1.970 ms to 0.054 / 0.059 ms.
 The replay still produced the same 20 continuations and 2,832 tail frames
 with the same timing and aggregate waveform error to five decimal places.
 This measures computation only. Verify actual handoff intervals on iPhone.
+
+## 6. Shorten the wait for fresh capture after a hard reset
+
+During the first device run seven hard recoveries took 5.884 s from
+trigger to the next fresh handoff. Probing alone consumed 4.589 s. Three
+probe intervals exceeded a second and accounted for 3.959 s of that wait.
+Of 467 Mac packets rejected by the grant check, 420 were waiting for a
+new grant after a probe. These intervals can overlap with radio stalls.
+
+**EXPERIMENTAL** in `video-recovery-pair-v1`. Previously a path returning
+echoes in 150 ms could be quiet for one second before those responses
+qualified. For Video sync, after 250 ms of probing, two matching replies
+with increasing IDs, each over 100 ms and at most 200 ms old, received
+25–200 ms apart, can end probing. A reply over 200 ms clears the evidence.
+An isolated response or two replies delivered in a single burst cannot do
+this. Count successes under `earlyVideoProbeReplies` within total replies.
+
+An echo contains no playable PCM. Invalidate every old ID, grant again,
+and accept only a new capture. Preserve the 100 ms fast path, original
+one-second fallback, 200 ms absolute echo ceiling and 400 ms media bound.
+There is a tradeoff. Starting too early on a still congested path could
+cause another reset. Compare resets and time to fresh audio together.
+Continuity retains its previous rule.
+
+Run `swift test --package-path RelayCore --filter 'RelayPlayoutAgeTests|RelayMediaFreshnessTests|RelayDatagramMediaTests|RelayGrantInterruptionTests'`.
+All 32 passed. The FIFO test now constructs the actual selected freshness
+policy and feeds it measured grant ages. With a steady path the Video sync
+fixture retained 30 ms at first and last handoff. After the slowdown the
+last observed age was 40 ms. Neither number includes hardware latency.
