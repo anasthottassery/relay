@@ -9,6 +9,7 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
     private let observationInterval: UInt64
     private var ring: RelayPCMRenderRing?
     private var format: RelayAudioFormat?
+    private var concealment: RelayPCMConcealment?
     private var observations: DispatchSourceUserDataAdd?
     private var nextObservation: UInt64 = 0
 
@@ -17,7 +18,7 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
         self.observationInterval = observationInterval
     }
 
-    func attach(_ ring: RelayPCMRenderRing, format: RelayAudioFormat,
+    func attach(_ ring: RelayPCMRenderRing, format: RelayAudioFormat, priority: RelayPlaybackPriority = .continuity,
                 observationQueue: DispatchQueue, sample: @escaping @Sendable () -> Void) {
         queue.sync {
             observations?.cancel()
@@ -25,6 +26,7 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
             source.setEventHandler(handler: sample)
             self.ring = ring
             self.format = format
+            concealment = priority == .video ? RelayPCMConcealment(format: format) : nil
             observations = source
             nextObservation = DispatchTime.now().uptimeNanoseconds + observationInterval
             source.activate()
@@ -37,6 +39,7 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
             observations = nil
             ring = nil
             format = nil
+            concealment = nil
         }
     }
 
@@ -45,13 +48,21 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
         let timing: (wait: UInt64, copy: UInt64)? = queue.sync {
             let entered = DispatchTime.now().uptimeNanoseconds
             guard let ring, let format, output.packet.payload.count == format.maximumPayloadBytes else {
+                concealment?.reset()
                 metrics.recordAudioScheduleFailure(); return nil
             }
+            // Include prediction in handoff time. PCM write still measures only ring publication.
+            let (prepared, kind) = concealment?.process(output) ?? (output, .original)
             let beforeWrite = DispatchTime.now().uptimeNanoseconds
-            let written = ring.write(output)
+            let written = ring.write(prepared)
             let afterWrite = DispatchTime.now().uptimeNanoseconds
             if !written {
+                concealment?.reset()
                 metrics.recordPlaybackBufferOverflow(chunkCount: 1, frameCount: Int(format.framesPerPacket))
+            } else if kind == .continuation {
+                metrics.recordMediaEvent(.continuationSlotsQueued)
+            } else if kind == .fade {
+                metrics.recordMediaEvent(.fadeSlotsQueued)
             }
             // Coalesce slow samples. A blocked observer cannot accumulate work
             // proportional to the number of packets. Idle streams have no timer.
@@ -75,5 +86,10 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
         }
     }
 
-    func discardBufferedAudio() { queue.sync { ring?.requestDiscard() } }
+    func discardBufferedAudio() {
+        queue.sync {
+            concealment?.reset()
+            ring?.requestDiscard()
+        }
+    }
 }

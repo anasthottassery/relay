@@ -12,6 +12,35 @@ struct RelayPlaybackWriterTests {
         return RelayPacket(type: .audio, sequence: sequence, payload: samples.withUnsafeBytes { Data($0) })
     }
 
+    @Test func videoConcealsOnlyBeforeDiscardAndPreservesFullRepair() throws {
+        let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let writer = RelayIOSPlaybackWriter(metrics: metrics)
+        let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video,
+                                      recoverLateTails: true)
+        writer.attach(ring, format: format, priority: .video, observationQueue: .main) {}
+        defer { writer.detach() }
+        var clock = RelayDeadlinePlayout(payloadBytes: format.maximumPayloadBytes, targetPackets: 3)
+        _ = clock.insert(packet(0), now: 0)
+        _ = clock.insert(packet(1), now: 0)
+        for ms in [30, 40, 50] {
+            let slot = clock.pop(now: UInt64(ms) * 1_000_000)
+            writer.enqueue(try #require(slot))
+        }
+        #expect(metrics.snapshot().counters.mediaEvents?["continuationSlotsQueued"] == 1)
+        writer.offerRepair(packet(2), validThrough: .max)
+        var out = [Float](repeating: 0, count: 240)
+        #expect(ring.render(frameCount: 240, left: &out) == 240)
+        #expect(ring.repairedWholePackets == 1)
+        writer.discardBufferedAudio()
+        for ms in [60, 70, 80] {
+            let slot = clock.pop(now: UInt64(ms) * 1_000_000)
+            writer.enqueue(try #require(slot))
+        }
+        #expect(ring.render(frameCount: 240, left: &out) == 240)
+        #expect(out.allSatisfy { $0 == 0 })
+        #expect(metrics.snapshot().counters.mediaEvents?["continuationSlotsQueued"] == 1)
+    }
+
     @Test func blockedObservationCannotHoldBackPCMOrLateRepair() throws {
         let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
         let writer = RelayIOSPlaybackWriter(metrics: metrics, observationInterval: 0)

@@ -14,6 +14,8 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
     private var last = RelayPCMRenderSnapshot()
     private var lastWhole: UInt64 = 0
     private var lastPartial: UInt64 = 0
+    private var lastTails: UInt64 = 0
+    private var lastTailFrames: UInt64 = 0
     private var context: [String: String] = [:]
 
     init(metrics: RelayMetricsCollector) {
@@ -34,7 +36,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
             try RelayAudioSessionCoordinator.shared.acquirePlayback(preferredIO: preference)
             ownsSession = true
             let ring = RelayPCMRenderRing(channelCount: Int(format.channelCount),
-                framesPerPacket: Int(format.framesPerPacket), priority: priority)
+                framesPerPacket: Int(format.framesPerPacket), priority: priority, recoverLateTails: priority == .video)
             let engine = AVAudioEngine()
             let source = AVAudioSourceNode(format: audioFormat) { [ring] silence, _, count, output in
                 let buffers = UnsafeMutableAudioBufferListPointer(output)
@@ -66,10 +68,12 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
             self.engine = engine; self.ring = ring
             last = RelayPCMRenderSnapshot()
             lastWhole = 0; lastPartial = 0
+            lastTails = 0; lastTailFrames = 0
             context = ["playbackImplementation": "AVAudioSourceNode / bounded SPSC PCM ring",
+                       "gapTreatment": priority == .video ? "tail-repair+causal-30ms-v1" : "original",
                        "desiredIOBufferMilliseconds": preference == nil ? "system" : "5"]
             observe()
-            writer.attach(ring, format: format, observationQueue: queue) { [weak self, weak ring] in
+            writer.attach(ring, format: format, priority: priority, observationQueue: queue) { [weak self, weak ring] in
                 // Cancellation may race a previously submitted observation.
                 guard let self, let ring, self.ring === ring else { return }
                 self.observe()
@@ -120,6 +124,10 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         metrics.recordMediaEvent(.repairedWholePackets, count: whole - lastWhole)
         metrics.recordMediaEvent(.repairedPartialPackets, count: partial - lastPartial)
         lastWhole = whole; lastPartial = partial
+        let tails = ring.repairedTailPackets, frames = ring.repairedTailFrames
+        metrics.recordMediaEvent(.repairedTailPackets, count: tails - lastTails)
+        metrics.recordMediaEvent(.repairedTailFrames, count: frames - lastTailFrames)
+        lastTails = tails; lastTailFrames = frames
         metrics.recordMediaEvent(.renderedFrames, count: current.renderedFrames - last.renderedFrames)
         metrics.recordMediaEvent(.renderSilenceFrames, count: current.silenceFrames - last.silenceFrames)
         metrics.recordPlaybackUnderrun(count: current.underruns - last.underruns)

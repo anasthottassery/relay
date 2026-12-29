@@ -66,3 +66,30 @@ fell from 3,559.78 to 1,698.89. Every 5 ms callback matched the old path
 in frames rendered, consumed, queued and clock correction. All previously
 exact callbacks stayed exact. The input is a deliberately periodic test
 signal. This cannot establish a percentage improvement for speech or Wi-Fi.
+
+## 3. Enable the two paths on iPhone Video sync
+
+`video-gap-repair-v1` uses the bounded estimator on the existing serial
+playback writer. It runs before ring publication, outside the real-time
+callback. Full handoff time includes that work. The PCM write timer still
+covers ring publication only. The renderer checks any replacement against
+its latest read cursor. The Continuity preset keeps its old behavior.
+
+A paused or detached writer, hard recovery, invalid buffer or rejected
+write must drop its history. Starting a new stream constructs a new
+estimator. Check `context.gapTreatment` for `tail-repair+causal-30ms-v1`.
+All four events below accumulate per connection. Use a fresh connection
+per test. Keep the old missed-deadline and recovery counters.
+
+| Event | Meaning |
+| --- | --- |
+| `continuationSlotsQueued` | Predicted 10 ms slots submitted successfully, including the taper |
+| `fadeSlotsQueued` | Slots with just the short fade to silence |
+| `repairedTailPackets` | Whole misses with an original suffix restored by the consumer |
+| `repairedTailFrames` | Source frames used in those suffixes, including the blend |
+
+An estimate can later be repaired. Do not sum queued estimates and repairs
+as a measure of audible output. The simulator ran all three
+`RelayIOSTests/RelayPlaybackWriterTests`, including full repair after a
+prediction and a discard followed by silence. Both apps built and passed
+signature checks. Listening on an actual device remains a separate test.
