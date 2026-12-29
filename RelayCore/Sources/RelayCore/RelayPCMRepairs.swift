@@ -16,6 +16,7 @@ final class RelayPCMRepairs: @unchecked Sendable {
     private let packetFrames: Int
     private let channels: Int
     private let ringFrames: Int
+    private let allowTails: Bool
     private var holes: [Hole] = [] // Producer only, bounded by the PCM ring.
     private let destinations: UnsafeMutablePointer<Hole>
     private let pcm: UnsafeMutablePointer<Float>
@@ -23,11 +24,16 @@ final class RelayPCMRepairs: @unchecked Sendable {
     private let drained = Atomic<UInt64>(0)
     private let whole = Atomic<UInt64>(0)
     private let partial = Atomic<UInt64>(0)
+    private let tails = Atomic<UInt64>(0)
+    private let tailFrames = Atomic<UInt64>(0)
+    var appliedTails: UInt64 { tails.load(ordering: .relaxed) }
+    var appliedTailFrames: UInt64 { tailFrames.load(ordering: .relaxed) }
 
     var appliedWhole: UInt64 { whole.load(ordering: .relaxed) }
     var appliedPartial: UInt64 { partial.load(ordering: .relaxed) }
 
-    init(packetFrames: Int, channels: Int, ringFrames: Int) {
+    init(packetFrames: Int, channels: Int, ringFrames: Int, allowTails: Bool) {
+        self.allowTails = allowTails
         self.packetFrames = packetFrames
         self.channels = channels
         self.ringFrames = ringFrames
@@ -52,6 +58,24 @@ final class RelayPCMRepairs: @unchecked Sendable {
 
     func forgetHoles() { holes.removeAll(keepingCapacity: true) }
 
+    /// Both checks use absolute frame positions, including around UInt64 wrap.
+    /// Only a whole miss has a replaceable tail. A partial may contain authentic
+    /// frames at any offset. Leave it intact once the filter has touched it.
+    private func firstWritable(_ hole: Hole, tail: UInt64, lookahead: Int) -> Int? {
+        let ahead = hole.start &- tail
+        let prefix: Int
+        if ahead <= UInt64(ringFrames - packetFrames) {
+            prefix = max(0, lookahead - Int(ahead))
+        } else {
+            let consumed = tail &- hole.start
+            guard consumed < UInt64(packetFrames) else { return nil }
+            prefix = Int(consumed) + lookahead
+        }
+        if prefix == 0 { return 0 }
+        guard allowTails, !hole.partial, packetFrames - prefix >= max(1, packetFrames / 10) else { return nil }
+        return prefix
+    }
+
     /// Publication means "try this", never "played". An absolute frame index
     /// distinguishes a slot from later audio at the same physical ring offset.
     func offer(_ packet: RelayPacket, tail: UInt64) -> Bool {
@@ -60,7 +84,7 @@ final class RelayPCMRepairs: @unchecked Sendable {
         let hole = holes[index]
         guard hole.partialGrant == nil || hole.partialGrant == packet.mediaGrantID else { return false }
         holes.remove(at: index)
-        guard hole.start &- tail <= UInt64(ringFrames - packetFrames) else { return false }
+        guard firstWritable(hole, tail: tail, lookahead: 0) != nil else { return false }
         let head = published.load(ordering: .relaxed)
         guard head &- drained.load(ordering: .acquiring) < UInt64(Self.capacity) else { return false }
         let slot = Int(head % UInt64(Self.capacity))
@@ -85,16 +109,33 @@ final class RelayPCMRepairs: @unchecked Sendable {
             let slot = Int(cursor % UInt64(Self.capacity))
             cursor &+= 1
             let hole = destinations[slot]
-            let distance = hole.start &- tail
-            guard distance >= UInt64(lookahead), distance <= UInt64(ringFrames - packetFrames) else { continue }
+            guard let prefix = firstWritable(hole, tail: tail, lookahead: lookahead) else { continue }
             let source = pcm.advanced(by: slot * packetFrames * channels)
-            let offset = Int(hole.start & mask)
-            let first = min(packetFrames, Int(mask) + 1 - offset) * channels
-            samples.advanced(by: offset * channels).update(from: source, count: first)
-            if first < packetFrames * channels {
-                samples.update(from: source.advanced(by: first), count: packetFrames * channels - first)
+            var start = prefix
+            if prefix > 0 {
+                // Blend from the existing slot for 1 ms, in phase across channels.
+                let fade = max(1, packetFrames / 10)
+                for i in 0..<fade {
+                    let gain = Float(i + 1) / Float(fade)
+                    let dest = Int((hole.start &+ UInt64(start)) & mask) * channels
+                    for ch in 0..<channels {
+                        samples[dest + ch] = samples[dest + ch] * (1 - gain) + source[start * channels + ch] * gain
+                    }
+                    start += 1
+                }
             }
-            if hole.partial { partial.wrappingAdd(1, ordering: .relaxed) }
+            let offset = Int((hole.start &+ UInt64(start)) & mask)
+            let remaining = packetFrames - start
+            let first = min(remaining, Int(mask) + 1 - offset) * channels
+            let src = source.advanced(by: start * channels)
+            samples.advanced(by: offset * channels).update(from: src, count: first)
+            if first < remaining * channels {
+                samples.update(from: src.advanced(by: first), count: remaining * channels - first)
+            }
+            if prefix > 0 {
+                tails.wrappingAdd(1, ordering: .relaxed)
+                tailFrames.wrappingAdd(UInt64(packetFrames - prefix), ordering: .relaxed)
+            } else if hole.partial { partial.wrappingAdd(1, ordering: .relaxed) }
             else { whole.wrappingAdd(1, ordering: .relaxed) }
         }
         drained.store(cursor, ordering: .releasing)

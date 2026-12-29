@@ -12,6 +12,56 @@ final class RelayLatePCMTests: XCTestCase {
         .init(packet: packet(sequence, value: 0, frames: frames, stereo: stereo), concealed: true, retainedPartialFrames: 0)
     }
 
+    func testLateTailKeepsConsumedAndFilterFramesAndFitsExactlyInTheSlot() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        for frames in [441, 480] {
+            let ring = RelayPCMRenderRing(channelCount: 2, framesPerPacket: frames, priority: .video,
+                                          recoverLateTails: true)
+            for seq in UInt32(0)..<4 { XCTAssertTrue(ring.write(miss(seq, frames: frames, stereo: true))) }
+            // Two callbacks must span at least one full slot, including
+            // the odd final frame of a 441-frame packet at 44.1 kHz.
+            let n = (frames + 1) / 2
+            var left = [Float](repeating: 0, count: n), right = left
+            XCTAssertEqual(ring.render(frameCount: n, left: &left, right: &right), n)
+            let before = ring.snapshot()
+            XCTAssertTrue(ring.offerRepair(packet(0, frames: frames, stereo: true)))
+            XCTAssertEqual(ring.snapshot().queuedFrames, before.queuedFrames)
+            XCTAssertEqual(ring.render(frameCount: n, left: &left, right: &right), n)
+            XCTAssertEqual(left.first, 0)
+            XCTAssertEqual(left[n / 2], 0.25, accuracy: 0.0001)
+            XCTAssertEqual(left, right.map { -$0 })
+            XCTAssertEqual(ring.repairedTailFrames, UInt64(frames - 32) - before.consumedFrames)
+            XCTAssertEqual(ring.repairedTailPackets, 1)
+            XCTAssertEqual(ring.repairedWholePackets, 0)
+            XCTAssertEqual(ring.repairedPartialPackets, 0)
+            XCTAssertFalse(ring.offerRepair(packet(0, frames: frames, stereo: true)))
+            XCTAssertEqual(ring.render(frameCount: n, left: &left, right: &right), n)
+            XCTAssertTrue(left.allSatisfy { $0 == 0 })
+        }
+    }
+
+    func testTailAcrossStorageWrapProtectsLookaheadAndNeverRevivesDiscardedAudio() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        let repairs = RelayPCMRepairs(packetFrames: 480, channels: 1, ringFrames: 960, allowTails: true)
+        var samples = [Float](repeating: 0, count: 1024)
+        repairs.remember(miss(1), start: 800)
+        XCTAssertTrue(repairs.offer(packet(1), tail: 900))
+        repairs.apply(to: &samples, mask: 1023, tail: 904, lookahead: 32)
+        XCTAssertTrue(samples[800..<936].allSatisfy { $0 == 0 })
+        XCTAssertEqual(samples[936], 0.25 / 48, accuracy: 0.00001)
+        XCTAssertTrue(samples[984...].allSatisfy { $0 == 0.25 })
+        XCTAssertTrue(samples[..<256].allSatisfy { $0 == 0.25 })
+        XCTAssertEqual(samples[256], 0)
+        repairs.remember(miss(2), start: 1280)
+        XCTAssertTrue(repairs.offer(packet(2), tail: 1290))
+        repairs.apply(to: &samples, mask: 1023, tail: 1760, lookahead: 0)
+        XCTAssertEqual(repairs.appliedTails, 1)
+        repairs.remember(.init(packet: packet(3), concealed: true, retainedPartialFrames: 240), start: 1760)
+        XCTAssertFalse(repairs.offer(packet(3), tail: 1800))
+        repairs.remember(miss(4), start: 2240)
+        XCTAssertFalse(repairs.offer(packet(4), tail: 2680))
+    }
+
     func testOnlyHolesAreEligibleAndPartialGrantMustMatch() throws {
         guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
         let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video)

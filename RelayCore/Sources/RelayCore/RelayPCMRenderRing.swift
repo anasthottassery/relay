@@ -12,6 +12,8 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     private var videoMode = false // fixed at construction
     private var repairs: RelayPCMRepairs?
     private var protectedLookahead = 0 // render consumer only
+    public var repairedTailPackets: UInt64 { repairs?.appliedTails ?? 0 }
+    public var repairedTailFrames: UInt64 { repairs?.appliedTailFrames ?? 0 }
     public var repairedWholePackets: UInt64 { repairs?.appliedWhole ?? 0 }
     public var repairedPartialPackets: UInt64 { repairs?.appliedPartial ?? 0 }
     private let firstPrime = Atomic<Int>(0)
@@ -41,12 +43,14 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
     private static let phases = 256
 
     /// Actual live settings, shared by the iOS player and timing simulations.
-    public convenience init(channelCount: Int, framesPerPacket: Int, priority: RelayPlaybackPriority) {
+    public convenience init(channelCount: Int, framesPerPacket: Int, priority: RelayPlaybackPriority,
+                            recoverLateTails: Bool = false) {
         self.init(channelCount: channelCount, framesPerPacket: framesPerPacket,
                   targetPackets: priority == .video ? 2 : 4, maximumPackets: 24, correctClockDrift: true)
         videoMode = priority == .video
         if videoMode {
-            repairs = RelayPCMRepairs(packetFrames: framesPerPacket, channels: channelCount, ringFrames: maximumFrames)
+            repairs = RelayPCMRepairs(packetFrames: framesPerPacket, channels: channelCount,
+                                      ringFrames: maximumFrames, allowTails: recoverLateTails)
         }
     }
 
