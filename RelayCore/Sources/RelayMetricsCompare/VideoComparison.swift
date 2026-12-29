@@ -36,19 +36,23 @@ struct VideoComparison {
             let bursts = try count("postWarmupWholeRuns6Plus")
             let wholeRepairs = events["repairedWholePackets", default: 0]
             let partialRepairs = events["repairedPartialPackets", default: 0]
+            let tails = events["repairedTailPackets", default: 0]
             guard steady > 0, steady <= slots, bursts <= steady / 6,
                   counters.pipelineTimings?["audioPlaybackEnqueue"]?.sampleCount == slots,
                   events["concealedPackets", default: 0] == concealed,
                   concealed <= slots, partial <= concealed, partialRepairs <= partial,
-                  wholeRepairs <= concealed - partial, bursts <= (concealed - partial) / 6 else {
+                  wholeRepairs <= concealed - partial, tails <= concealed - partial - wholeRepairs,
+                  bursts <= (concealed - partial) / 6 else {
                 throw Invalid("Trial \(index) has inconsistent stream and run totals or no post-warmup data.")
             }
             // A 60 ms empty run is counted at handoff. Repairs cover the entire stream.
             func rate(_ value: UInt64, _ denominator: UInt64) -> Double {
                 Double(value) * 10_000 / Double(denominator)
             }
-            rates = [rate(concealed - partial - wholeRepairs, slots),
-                     rate(partial - partialRepairs, slots), rate(playback.underruns, slots),
+            // A restored tail moves one empty slot into partial. Predictions
+            // alone never count as source audio, even when they sound smooth.
+            rates = [rate(concealed - partial - wholeRepairs - tails, slots),
+                     rate(partial - partialRepairs + tails, slots), rate(playback.underruns, slots),
                      rate(events["backlogRecoveries", default: 0], slots), rate(bursts, steady)]
         }
     }

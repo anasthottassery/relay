@@ -93,3 +93,20 @@ as a measure of audible output. The simulator ran all three
 `RelayIOSTests/RelayPlaybackWriterTests`, including full repair after a
 prediction and a discard followed by silence. Both apps built and passed
 signature checks. Listening on an actual device remains a separate test.
+
+## 4. Compare source coverage honestly
+
+Use the [receiver comparison workflow](controlled-video-comparison.md)
+for repeated same-format trials. In a report from this build, let `C` be
+all concealed slots at handoff, `P` slots with partial data at handoff,
+`W` subsequent full repairs of whole misses, `R` full repairs of partial
+slots, and `T` suffix-only repairs. A tail can come only from a whole miss.
+
+- Slots with no original samples after repair = `C − P − W − T`.
+- Slots with some original samples remaining incomplete = `P − R + T`.
+- Together those add to `C − W − R`. A suffix cannot make a packet whole.
+
+Predictions move neither total. The six-slot burst rate still describes
+handoff before repairs. Older reports have zero suffix repairs. The scorer
+rejects impossible counts before subtraction. The complete package suite
+passed 232 tests, including the coverage calculation and invalid counts.
