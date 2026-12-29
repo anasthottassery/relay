@@ -178,3 +178,39 @@ All 32 passed. The FIFO test now constructs the actual selected freshness
 policy and feeds it measured grant ages. With a steady path the Video sync
 fixture retained 30 ms at first and last handoff. After the slowdown the
 last observed age was 40 ms. Neither number includes hardware latency.
+
+## 7. Verify the writer fix on the phone, 29 December 2026
+
+The same Mac process used normal scheduling on channel 1. We requested
+the same awake headphone test. Both receivers confirmed compact PCM, one
+active interval, 5 ms I/O, a 1,440-frame prime, 30–100 ms playout and
+the 400 ms grant ceiling. Each control session and all 15 Mac chunks
+matched. Duplicate Stop and Disconnect exports agreed on media counters.
+
+| Measurement | First phone build | Faster writer and paired replies |
+| --- | ---: | ---: |
+| Mac signal sample | −75 dBm | −74 dBm |
+| Longest playback handoff | 16.54 ms | 2.84 ms |
+| Handoffs over 5 ms | 117 / 7,727 | 0 / 7,316 |
+| Slots with no original audio | 532 / 7,727 (6.88%) | 615 / 7,316 (8.41%) |
+| Incomplete slots after repair | 106 | 182 |
+| Runs of ≥6 whole misses per 10,000 steady slots before repair | 52.42 | 59.27 |
+| Tail repairs / restored frame spans | 53 / 18,365 | 67 / 18,020 |
+| Underruns | 18 | 7 |
+| Full resets / total seconds to fresh PCM | 7 / 5.884 | 3 / 1.096 |
+| Active receiver fragment gaps over 100 ms | 144 | 100 |
+| Mac submission gaps over 100 ms | 6 | 2 |
+
+**The writer regression was absent in this run. Listening still failed.**
+The listener heard frequent breaks and retained sync both times. All three
+accepted echoes in the second run were within 92.04 ms. None needed paired
+replies. The shorter recovery total cannot be attributed to that change.
+
+The second run had a 271.35 ms callback gap returning at sequence 3. The
+longest receiver tick interval inside it was 5.66 ms. The first Mac stamp
+rejection was at sequence 54. A late packet can repair an unread suffix
+but cannot change audio the speaker already consumed. An endpoint callback
+gap is not proof of radio loss. Isolate the route before further tuning.
+
+All 235 package tests and three iOS simulator writer tests passed on the
+updated implementation. Signed Debug builds succeeded for iOS and macOS.
