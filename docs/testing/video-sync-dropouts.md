@@ -241,3 +241,26 @@ Keep this behind a mutually agreed debug trial pending evidence.
 Run `swift test --package-path RelayCore --filter 'RelayCompactPCMTests|RelayMediaGrantTests|RelayPartialPCMTests'`.
 All 16 passed. Tests include exact stereo restoration, a one-bit difference
 in the final pair, bad markers, unnegotiated versions and header validation.
+
+## 9. Restrict the trial to matching Debug peers
+
+The iPhone advertises `supportsChannelCopy` only in Debug with compact
+audio enabled. The Mac must also be in Debug, launched once with
+`--relay-test-channel-copy`, and negotiating granted 48 kHz compact stereo.
+Only then may its offer include `usesChannelCopy`. The phone rejects
+unadvertised support and offers without compact grants. A normal launch
+and older peers retain the existing protocol. Confirm
+`context.channelCopy` on the phone. The comparison tool rejects mixed
+settings. There is no change to the stored audio preference.
+
+Use sender media events at disconnect to measure eligibility without
+retaining audio. `copiedChannelPackets` counts identical non-silent pairs,
+`copiedSilentPackets` counts exact zero packets and
+`distinctStereoPackets` counts V3 fallback. Compare non-silent eligibility
+separately. Each copy saved one datagram, with 1,000 bytes saved for a
+non-silent packet or 1,958 for silence. These are submitted application
+bytes before network overhead. They reveal neither delivery nor airtime.
+
+Run `swift test --package-path RelayCore --filter 'RelayCompactPCMTests|RelayDatagramMediaTests|VideoComparisonTests'`.
+All 23 passed. Encrypted loopback delivered the same input in one or two
+datagrams according to negotiation. Both signed Debug apps built.

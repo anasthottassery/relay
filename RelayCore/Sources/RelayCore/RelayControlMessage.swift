@@ -38,6 +38,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
     public let sessionID: UUID?
     public let supportsMediaGrants: Bool?
     public let supportsCompactPCM: Bool?
+    public let supportsChannelCopy: Bool?
 
     public init(
         kind: Kind,
@@ -53,7 +54,8 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         playbackStatus: String? = nil,
         sessionID: UUID? = nil,
         supportsMediaGrants: Bool? = nil,
-        supportsCompactPCM: Bool? = nil
+        supportsCompactPCM: Bool? = nil,
+        supportsChannelCopy: Bool? = nil
     ) {
         self.kind = kind
         self.protocolVersion = protocolVersion
@@ -69,6 +71,7 @@ public struct RelayControlMessage: Codable, Equatable, Sendable {
         self.sessionID = sessionID
         self.supportsMediaGrants = supportsMediaGrants
         self.supportsCompactPCM = supportsCompactPCM
+        self.supportsChannelCopy = supportsChannelCopy
     }
 }
 
@@ -77,17 +80,23 @@ public struct RelayMediaOffer: Codable, Equatable, Sendable {
     public let key: Data
     public let usesMediaGrants: Bool?
     public let usesCompactPCM: Bool?
-    public init(port: UInt16, key: Data, usesMediaGrants: Bool? = nil, usesCompactPCM: Bool? = nil) {
+    public let usesChannelCopy: Bool?
+    public init(port: UInt16, key: Data, usesMediaGrants: Bool? = nil, usesCompactPCM: Bool? = nil,
+                usesChannelCopy: Bool? = nil) {
         self.port = port
         self.key = key
         self.usesMediaGrants = usesMediaGrants
         self.usesCompactPCM = usesCompactPCM
+        self.usesChannelCopy = usesChannelCopy
     }
     public var isValid: Bool {
         port > 0 && key.count == 32 && (usesCompactPCM != true || usesMediaGrants == true)
+            && (usesChannelCopy != true || usesCompactPCM == true)
     }
-    public func isCompatible(with format: RelayAudioFormat, advertisedCompactPCM: Bool) -> Bool {
+    public func isCompatible(with format: RelayAudioFormat, advertisedCompactPCM: Bool,
+                             advertisedChannelCopy: Bool = false) -> Bool {
         isValid && format.isValidForRelayV1
+            && (usesChannelCopy != true || advertisedChannelCopy)
             && (usesCompactPCM != true || (advertisedCompactPCM && RelayCompactPCM.supports(format)))
     }
 }

@@ -15,6 +15,7 @@ final class RelayTransport {
     private var peerAudioFormats: [RelayAudioFormat] = []
     private var peerSupportsMediaGrants = false
     private var peerPrefersCompactPCM = false
+    private var peerSupportsChannelCopy = false
     private var usedCompactPCM = false
     private var activeAudioFormat: RelayAudioFormat?
     private var lastNegotiatedAudioFormat: RelayAudioFormat?
@@ -182,11 +183,14 @@ final class RelayTransport {
             let compact = useGrants && peerPrefersCompactPCM && RelayCompactPCM.supports(format)
             usedCompactPCM = compact
             #if DEBUG
+            let copy = compact && peerSupportsChannelCopy && ProcessInfo.processInfo.arguments.contains("--relay-test-channel-copy")
             let scheduling = String(describing: RelayDTLSParameters.senderServiceClass(compact16: compact))
             logger.notice("Media scheduling \(requestID.uuidString, privacy: .public) requested=\(scheduling, privacy: .public)")
+            #else
+            let copy = false
             #endif
             let sender = RelayDatagramSender(streamID: requestID, key: key, metrics: metrics,
-                                             usesMediaGrants: useGrants, compact16: compact)
+                                             usesMediaGrants: useGrants, compact16: compact, channelCopy: copy)
             mediaSender = sender
             mediaReady = false
             sender.start(onPort: { [weak self, weak connection] port in
@@ -196,7 +200,8 @@ final class RelayTransport {
                     self.sendControlMessage(RelayControlMessage(kind: .audioFormatOffer,
                         requestID: requestID, deviceName: "RelayMac", audioFormat: format,
                         mediaOffer: RelayMediaOffer(port: port, key: key, usesMediaGrants: useGrants ? true : nil,
-                                                    usesCompactPCM: compact ? true : nil)), over: connection)
+                                                    usesCompactPCM: compact ? true : nil,
+                                                    usesChannelCopy: copy ? true : nil)), over: connection)
                 }
             }, onReady: { [weak self] in
                 DispatchQueue.main.async {
@@ -511,6 +516,7 @@ final class RelayTransport {
                 self.peerAudioFormats = []
                 self.peerSupportsMediaGrants = false
                 self.peerPrefersCompactPCM = false
+                self.peerSupportsChannelCopy = false
                 self.activeAudioFormat = nil
                 self.lastNegotiatedAudioFormat = nil
                 self.activeAudioStreamRequestID = nil
@@ -802,6 +808,7 @@ final class RelayTransport {
             onPeerIdentity?(message.deviceID, String((message.deviceName ?? "iPhone").prefix(80)))
             peerSupportsMediaGrants = message.supportsMediaGrants == true
             peerPrefersCompactPCM = message.supportsCompactPCM == true
+            peerSupportsChannelCopy = message.supportsChannelCopy == true
             peerAudioFormats = (message.supportedAudioFormats ?? []).filter(\.isValidForRelayV1)
             onPeerReady?(true)
             print("Hello Relay received from:", message.deviceName ?? "unknown peer")
@@ -1192,6 +1199,7 @@ final class RelayTransport {
         peerAudioFormats = []
         peerSupportsMediaGrants = false
         peerPrefersCompactPCM = false
+        peerSupportsChannelCopy = false
         self.connection = nil
         audioSendQueue.reset()
         self.streamDecoder = RelayStreamDecoder()

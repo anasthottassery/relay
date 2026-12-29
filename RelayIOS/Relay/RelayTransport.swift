@@ -63,6 +63,7 @@ final class RelayTransport {
     private let mediaPlayer: RelayIOSLiveAudioPlayer
     private var mediaReceiver: RelayDatagramReceiver?
     private var advertisedCompactPCM = false
+    private var advertisedChannelCopy = false
     private var metricsRunActive = false
     private var metricsContext: [String: String] = [:]
     private var pingTimer: DispatchSourceTimer?
@@ -512,13 +513,17 @@ final class RelayTransport {
     private func sendHello() {
         guard let connection else { return }
         advertisedCompactPCM = RelayCompactAudioSetting.enabled
+        #if DEBUG
+        advertisedChannelCopy = advertisedCompactPCM
+        #endif
         let hello = RelayControlMessage(
             kind: .hello,
             deviceName: UIDevice.current.name,
             deviceID: RelayReceiverDiscovery.identity(),
             supportedAudioFormats: RelayAudioFormat.standardCapabilities,
             supportsMediaGrants: true,
-            supportsCompactPCM: advertisedCompactPCM ? true : nil
+            supportsCompactPCM: advertisedCompactPCM ? true : nil,
+            supportsChannelCopy: advertisedChannelCopy ? true : nil
         )
         pendingHelloRequestID = hello.requestID
         sendControlMessage(hello)
@@ -698,7 +703,8 @@ final class RelayTransport {
 
             do {
                 if let offer = message.mediaOffer {
-                    guard offer.isCompatible(with: format, advertisedCompactPCM: advertisedCompactPCM),
+                    guard offer.isCompatible(with: format, advertisedCompactPCM: advertisedCompactPCM,
+                                             advertisedChannelCopy: advertisedChannelCopy),
                           let connection,
                           case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint else {
                         throw RelayTransportError.peerRejectedFormat("Invalid audio endpoint or stream key.")
@@ -706,7 +712,7 @@ final class RelayTransport {
                     let receiver = try RelayDatagramReceiver(host: host, port: offer.port, key: offer.key,
                         streamID: message.requestID, format: format, metrics: metrics,
                         usesMediaGrants: offer.usesMediaGrants == true, priority: .preferred,
-                        compact16: offer.usesCompactPCM == true)
+                        compact16: offer.usesCompactPCM == true, channelCopy: offer.usesChannelCopy == true)
                     try mediaPlayer.start(format: format, priority: receiver.playbackPriority)
                     mediaReceiver = receiver
                     activeMacAudioFormat = format

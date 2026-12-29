@@ -1,5 +1,6 @@
 public enum RelayMediaEvent: String, Sendable {
     case datagramsReceived, invalidDatagrams, expiredReassemblies
+    case copiedChannelPackets, copiedSilentPackets, distinctStereoPackets
     case latePackets, duplicatePackets, concealedPackets, resynchronizations
     case senderDroppedPackets, skippedDeadlines, invalidMediaPayload
     case playoutTargetAdjustments, playoutAddedDelayPackets

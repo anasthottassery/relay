@@ -63,7 +63,7 @@ final class VideoComparisonTests: XCTestCase {
     }
 
     func testRejectsMixedConditionsAndImpossibleCounts() {
-        for (key, value) in ["sessionOutputType": "Speaker", "deadlineInitialTargetMilliseconds": "80",
+        for (key, value) in ["sessionOutputType": "Speaker", "channelCopy": "enabled", "deadlineInitialTargetMilliseconds": "80",
                              "streamPlayoutPackets": "0", "activePlayoutIntervals": "2",
                              "postWarmupPlayoutPackets": "0", "partialPlayoutPackets": "15"] {
             XCTAssertThrowsError(try VideoComparison([trial(0), trial(1), trial(2), trial(3, updates: [key: value])]), key)

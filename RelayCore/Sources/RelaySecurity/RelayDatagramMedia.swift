@@ -32,10 +32,12 @@ public final class RelayDatagramSender: @unchecked Sendable {
     private var echoInFlight = false
 
     private let compact16: Bool
+    private let channelCopy: Bool
 
     public init(streamID: UUID, key: Data, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false,
-                compact16: Bool = false) {
+                compact16: Bool = false, channelCopy: Bool = false) {
         self.compact16 = compact16 && usesMediaGrants
+        self.channelCopy = channelCopy && compact16 && usesMediaGrants
         self.usesMediaGrants = usesMediaGrants
         self.streamID = streamID; self.key = key; self.metrics = metrics
         monitor = RelayMediaMonitor(streamID: streamID)
@@ -166,7 +168,7 @@ public final class RelayDatagramSender: @unchecked Sendable {
                 }
             }
             let datagrams = RelayMediaDatagram.encode(packet: packet, streamID: streamID, grantID: grantID,
-                                                      compact16: compact16)
+                                                      compact16: compact16, channelCopy: channelCopy)
             guard !datagrams.isEmpty else {
                 admissionLock.withLock { sendQueue.complete(submission.token) }
                 metrics.recordMediaEvent(.invalidMediaPayload)
@@ -175,6 +177,10 @@ public final class RelayDatagramSender: @unchecked Sendable {
             }
             let completion = SendCompletion(remaining: datagrams.count)
             let bytes = datagrams.reduce(0) { $0 + $1.count }
+            if channelCopy {
+                if datagrams.count == 2 { metrics.recordMediaEvent(.distinctStereoPackets) }
+                else { metrics.recordMediaEvent(bytes == 42 ? .copiedSilentPackets : .copiedChannelPackets) }
+            }
             let submitted = DispatchTime.now().uptimeNanoseconds
             for data in datagrams {
                 connection.send(content: data, completion: .contentProcessed { [weak self] error in
@@ -250,13 +256,16 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var freshness: RelayMediaFreshness
     private var grantInFlight = false
     private let compact16: Bool
+    private let channelCopy: Bool
     public init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
                 format: RelayAudioFormat, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false,
-                priority: RelayPlaybackPriority = .continuity, compact16: Bool = false) throws {
-        guard !compact16 || (usesMediaGrants && RelayCompactPCM.supports(format)) else {
+                priority: RelayPlaybackPriority = .continuity, compact16: Bool = false,
+                channelCopy: Bool = false) throws {
+        guard !channelCopy || compact16, !compact16 || (usesMediaGrants && RelayCompactPCM.supports(format)) else {
             throw MediaError.invalidFormat
         }
         self.compact16 = compact16
+        self.channelCopy = channelCopy
         playbackPriority = priority.resolved(usesMediaGrants: usesMediaGrants)
         monitor = RelayMediaMonitor(streamID: streamID)
         diagnostics = RelayPlayoutDiagnostics(priority: playbackPriority)
@@ -349,7 +358,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 self.metrics.recordMediaEvent(.datagramsReceived)
                 self.metrics.recordTransportBytesReceived(data.count)
                 let now = DispatchTime.now().uptimeNanoseconds
-                if let fragment = RelayMediaDatagram.decode(data, compact16: self.compact16), fragment.streamID == self.reassembler.streamID,
+                if let fragment = RelayMediaDatagram.decode(data, compact16: self.compact16, channelCopy: self.channelCopy), fragment.streamID == self.reassembler.streamID,
                    fragment.totalBytes == self.reassembler.payloadBytes,
                    self.usesMediaGrants == (fragment.grantID != nil) {
                     if self.playoutEnabled && !self.freshness.probing {
@@ -517,6 +526,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             return diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
              "deadlineInitialTargetMilliseconds": String(playbackPriority.initialPackets * 10),
              "mediaWirePCM": compact16 ? "s16le" : "f32le",
+             "channelCopy": channelCopy ? "enabled" : "disabled",
              "mediaGrantCadence": playbackPriority == .video ? "adaptive-50-25ms" : (usesMediaGrants ? "50ms" : "n/a"),
              "mediaFreshness": usesMediaGrants ? "v2 receiver grants" : "v1 unmeasured",
              "mediaGrantLimitMilliseconds": usesMediaGrants ? String(RelayMediaFreshness.limit / 1_000_000) : "n/a",

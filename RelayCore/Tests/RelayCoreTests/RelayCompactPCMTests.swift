@@ -127,6 +127,19 @@ final class RelayCompactPCMTests: XCTestCase {
         }
     }
 
+    func testChannelCopyRequiresBothNegotiationAndCompactPCM() throws {
+        let key = Data(repeating: 1, count: 32)
+        XCTAssertFalse(RelayMediaOffer(port: 1, key: key, usesChannelCopy: true).isValid)
+        let offer = RelayMediaOffer(port: 1, key: key, usesMediaGrants: true, usesCompactPCM: true, usesChannelCopy: true)
+        XCTAssertFalse(offer.isCompatible(with: format, advertisedCompactPCM: true))
+        XCTAssertTrue(offer.isCompatible(with: format, advertisedCompactPCM: true, advertisedChannelCopy: true))
+        let hello = RelayControlMessage(kind: .hello, supportsMediaGrants: true, supportsCompactPCM: true,
+                                        supportsChannelCopy: true)
+        XCTAssertEqual(try RelayControlCodec.decode(RelayControlCodec.encode(hello)), hello)
+        let msg = RelayControlMessage(kind: .audioFormatOffer, mediaOffer: offer)
+        XCTAssertEqual(try RelayControlCodec.decode(RelayControlCodec.encode(msg)), msg)
+    }
+
     func testNegotiationAndWireValidation() throws {
         let frames = RelayMediaDatagram.encode(packet: packet(1), streamID: stream, grantID: 3, compact16: true)
         XCTAssertNil(RelayMediaDatagram.decode(frames[0]))

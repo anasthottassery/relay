@@ -78,6 +78,10 @@ struct VideoComparison {
         guard ["f32le", "s16le"].contains(wire[0]), Set(wire).count == 1 else {
             throw Invalid("Unknown or changed mediaWirePCM. Compare one wire format at a time.")
         }
+        let copy = reports.map { $0.context["channelCopy"] ?? "disabled" }
+        guard ["disabled", "enabled"].contains(copy[0]), Set(copy).count == 1 else {
+            throw Invalid("Changed channel-copy policy. Check the sender launch settings.")
+        }
         for key in ["osVersion", "iosReceiveAudioFormat", "mediaTransport", "mediaFreshness",
                     "mediaGrantLimitMilliseconds", "mediaServiceClass", "sessionOutputType",
                     "sessionIOBufferMilliseconds", "deadlineInitialTargetMilliseconds",
