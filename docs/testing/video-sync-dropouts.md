@@ -110,3 +110,42 @@ Predictions move neither total. The six-slot burst rate still describes
 handoff before repairs. Older reports have zero suffix repairs. The scorer
 rejects impossible counts before subtraction. The complete package suite
 passed 232 tests, including the coverage calculation and invalid counts.
+
+## 5. Device result and writer cost, 29 December 2026
+
+**Listening failed.** Frequent breaks remained with good sync. The iPhone
+13 reported one compact stereo interval on headphones with 5 ms I/O, a
+1,440-frame first prime and Video sync at 30–100 ms. Mac Wi-Fi sampled
+channel 1 at −75 dBm. All 15 sender chunks and the control session
+matched. The two exports had matching media events.
+
+Of 7,727 slots, 757 were concealed, including 57 partials. Full repairs
+covered 115 empty and four partial slots. Another 53 tails restored
+18,365 frame positions. That leaves 532 slots without original audio
+(6.89%) and 106 incomplete. The writer queued 73 continuation slots and
+68 fades. The renderer reported 18 underruns. Forty post-warmup runs of at
+least six empty slots remained before repair. There were 144 active
+fragment gaps over 100 ms and six such sender submission gaps. The network
+conditions differed from yesterday. Do not credit all rate changes to code.
+
+### Regression and correction
+
+The first phone implementation spent more than 10 ms in 96 handoffs.
+The maximum was 16.54 ms, while queue wait peaked at 0.097 ms and PCM
+write at 0.316 ms. These separate maxima cannot be subtracted. The
+calculation between those stages needed its own measurement.
+
+`video-gap-repair-v2` keeps packet ownership, clocks and the serial
+writer in Swift. [RelayDSP](../../RelayCore/Sources/RelayDSP/RelayDSP.c)
+performs the fixed-size search and blend with one synchronous call.
+No allocation, retained pointers or callbacks in C. The inputs are
+validated against the two supported frame counts, channel count, history
+length, replacement size and allowed period. The render callback never
+calls the estimator.
+
+Run `swift test --package-path RelayCore --filter RelayPCMConcealmentTests`.
+For 100 first losses after two matching stereo packets in local Mac Debug
+builds, median / p95 fell from 1.894 / 1.970 ms to 0.054 / 0.059 ms.
+The replay still produced the same 20 continuations and 2,832 tail frames
+with the same timing and aggregate waveform error to five decimal places.
+This measures computation only. Verify actual handoff intervals on iPhone.

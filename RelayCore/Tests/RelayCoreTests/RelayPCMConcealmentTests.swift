@@ -141,6 +141,26 @@ final class RelayPCMConcealmentTests: XCTestCase {
               "tail frames", new.repairedTailFrames, "absolute error", originalError, adjustedError)
     }
 
+    func testMeasureFirstMissingSlotCostSeparatelyFromRingPublication() {
+        let format = RelayAudioFormat.standardCapabilities[1]
+        let first = slot(format, 0) { i, _ in Float(sin(Double(i) * .pi / 120)) * 0.4 }
+        let second = slot(format, 1) { i, _ in Float(sin(Double(i) * .pi / 120)) * 0.4 }
+        let gap = slot(format, 2)
+        var plc = RelayPCMConcealment(format: format)
+        var costs: [UInt64] = []
+        for _ in 0..<100 {
+            _ = plc.process(first)
+            _ = plc.process(second)
+            let begin = DispatchTime.now().uptimeNanoseconds
+            let result = plc.process(gap)
+            costs.append(DispatchTime.now().uptimeNanoseconds - begin)
+            XCTAssertEqual(result.1, .continuation)
+            XCTAssertEqual(result.0.packet.payload.count, format.maximumPayloadBytes)
+        }
+        costs.sort()
+        print("First missing slot ns across 100 trials, median", costs[49], "p95", costs[94], "max", costs[99])
+    }
+
     func testUncorrelatedNoiseOnlyFadesTheBoundary() {
         let format = RelayAudioFormat.standardCapabilities[0]
         var plc = RelayPCMConcealment(format: format)
