@@ -33,3 +33,36 @@ The new option defaults off in this step. The app will select it explicitly.
 Run `swift test --package-path RelayCore --filter 'RelayLatePCMTests|RelayPCMRenderRingTests|RelaySpeakerOnsetTests'`.
 All 16 passed, including the 44.1 and 48 kHz stereo cases, wraparound,
 the filter boundary, stale destination rejection and playback onset.
+
+## 2. Conceal short losses without holding back the next packet
+
+**EXPERIMENTAL.** Recovery can restore real samples that arrive late.
+Concealment is a short estimate for a still-empty deadline. It cannot
+restore dialogue lost during a long outage. Neither operation changes the
+number of frames, clock feedback or the sequence of any future packet.
+
+[RelayPCMConcealment](../../RelayCore/Sources/RelayCore/RelayPCMConcealment.swift)
+retains two consecutive real 10 ms packets. At a whole miss it compares
+the last 5 ms to offsets of 2.5–15 ms. A coarse search and a full-rate
+local refinement use summed squared differences divided by the energy
+of both windows. A common lag keeps the stereo channels aligned.
+
+- At a normalized error of at most 0.15, continue the matched cycle,
+  blending from the previous boundary, sustaining up to 10 ms and fading
+  to zero by 30 ms. These are tuning choices, not listening guarantees.
+- With no match, taper the last usable frame to zero over 1 ms. Empty
+  history, silence or an invalid boundary leaves the slot silent.
+- Never train on predictions. Pass original and partial packets unchanged.
+  A sequence jump, partial, discard, or new stream breaks the history.
+  Replacement slots keep their original sequence and hole status so real
+  PCM can supersede them. No lookahead, extra timer or render-thread search.
+
+Run `swift test --package-path RelayCore --filter RelayPCMConcealmentTests`.
+Four tests passed. In the four-second, 48 kHz stereo replay, eight synthetic
+delivery holds from 110 to 230 ms caused 37 whole misses. The new path
+prepared 20 continuation slots and restored 2,832 tail frames. Against a
+sample-aligned, independent ideal ring, summed left-channel absolute error
+fell from 3,559.78 to 1,698.89. Every 5 ms callback matched the old path
+in frames rendered, consumed, queued and clock correction. All previously
+exact callbacks stayed exact. The input is a deliberately periodic test
+signal. This cannot establish a percentage improvement for speech or Wi-Fi.
