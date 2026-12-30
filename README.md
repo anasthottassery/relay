@@ -8,7 +8,7 @@ The idea is to pair nearby devices once, then use them together for different ta
 
 The current prototype runs on iOS and macOS. Pair your iPhone with a Mac on the same local network, then listen to the Mac’s audio through the phone. The next time you use Relay, you can reconnect without scanning the QR code again.
 
-**Experimental build.** Audio can break up or fall behind video. Both recent [movie playback tests](docs/testing/5ghz-playout-age.md) missed the lip-sync target.
+**Experimental build.** On 2.4 GHz Wi-Fi, dialogue can sound in sync while parts of words still drop out. The [latest timing investigation](docs/testing/delivery-gaps-20261230.md) tracks those problems separately. Reliable playback across networks remains an open issue.
 
 ## About this branch
 
@@ -31,16 +31,25 @@ The [validation script](scripts/validate.sh) runs the Swift package tests and bu
 ## Listen on your iPhone
 
 1. Connect both devices to the same local network. Open Relay on both and grant local network access when prompted.
-2. Click the Relay icon in the Mac menu bar and choose **Pair an iPhone…**.
+2. Right-click the Relay icon in the Mac menu bar and choose **Pair an iPhone…**.
 3. On the iPhone, tap **+** and scan the QR code. If the Mac appears in **Devices** without connecting, tap **Connect**. Keep the pairing code private.
 4. Choose **Share Mac Audio** on the Mac. Allow system audio capture if prompted. Play a local audio file and adjust the volume on the iPhone.
-5. Choose **Stop Sharing** on the Mac and check that sound returns to the Mac.
+5. Choose **Stop Sharing** in the Mac window and check that sound returns to the Mac. While connected, clicking the menu-bar icon controls listening. Right-click to open the menu.
 
 During sharing, Relay asks macOS to mute the captured apps locally. It supports one active iPhone at a time. It does not add an output device to macOS Sound settings. Protected content may be unavailable.
 
 If a blue laptop appears beside Relay’s Mac icon, see [how to hide the mirrored Live Activity while keeping iPhone controls](docs/architecture/ios-live-activity.md#mac-menu-bar-mirroring).
 
 To revoke a pairing, choose **Reset Pairing…** on the Mac. All previously paired iPhones will need the new code.
+
+## Playback settings
+
+On the iPhone, open **⋯ → Settings** before starting a test.
+
+- **Video sync** prioritizes keeping dialogue close to the picture. **Fewer gaps** gives late audio more time to arrive, which can add delay. Changes take effect the next time sharing starts.
+- **Compact Wi-Fi audio** sends 16-bit stereo with a compatible Mac. Turn it off for 32-bit precision. Reconnect after changing this setting. The [lossless channel-copy experiment](docs/testing/video-sync-dropouts.md#10-test-lossless-channel-copying-on-24-ghz-30-december-2026) is separate and off in a normal launch.
+
+To compare networks, keep the clip, playback settings and iPhone output the same. Check whether words drop out and whether speech leads or trails the picture. Changing headphones or the playback preset mid-test makes the results harder to interpret.
 
 ## How audio travels
 
@@ -61,7 +70,13 @@ swift test --package-path RelayCore --filter RelayPlayoutAgeTests
 
 In a [controlled simulation](docs/testing/5ghz-playout-age.md), two streams delivered packets on the same schedule. When the simulation skipped older packets to catch up, peak playback age was 90 ms, with gaps in the audio. When it delivered every packet in order, the simulated backlog pushed peak playback age to 5.3 seconds.
 
-These figures come from a simulated clock. The cause of the delay heard on real devices is still under investigation.
+These figures come from a simulated clock. To check real devices, use the [flash and click clip](docs/testing/lip-sync-fixture.md) to measure audio against video. To investigate dropouts, [pair the Mac and iPhone reports](docs/testing/transport-timing.md#4-repeat-the-physical-measurement) from the same stream.
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --media-timing phone.json mac.json
+```
+
+Replace the filenames with your local exports. The tool compares the spacing of audio and small return messages in both directions. It cannot measure one-way latency or identify the exact wireless hop responsible for a gap. Keep raw reports out of Git.
 
 <details>
 <summary>More engineering notes</summary>
