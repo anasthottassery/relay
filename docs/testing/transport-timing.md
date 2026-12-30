@@ -203,3 +203,28 @@ and a physical iPhone remain separate experiments. For an unchanged-playout
 check run `bash scripts/compare-playout-revisions.sh 2a2c394 9c7b19d`. All
 three render and timing digests matched. The replay excludes socket worker
 scheduling, physical audio hardware and any measurement overhead there.
+
+## 6. Compare both directions before blaming audio processing
+
+The same `--media-timing` command now shows the complete stream before
+the retained incidents. In a busy run the first 128 incidents can fill
+before the worst stall. The full histograms are still available.
+
+- Compare Mac PCM submission intervals with active fragment gaps at the
+  phone. A PCM packet may span several fragments. Do not subtract the counts.
+- For each fragment gap over 100 ms, check the longest time without an
+  iPhone timer tick. The count over 20 ms includes gaps omitted from the
+  incident list. A missing or mismatched sample count cannot show that
+  the worker stayed responsive.
+- Compare ordinary grant issues on the phone with accepted grant arrivals
+  on the Mac. These small messages travel back over the same DTLS session.
+  Many intervals at most 1 ms on receipt alongside long gaps, despite
+  well-spaced issues, are evidence of uneven delivery in the reverse
+  direction. These histograms cannot identify where the delay occurred.
+  Pauses, probes and skipped IDs can affect the two denominators.
+
+The counts come from endpoint-local clocks and existing stream summaries.
+Missing timing data stays unavailable. No app, clock, timer or packet
+format changes are needed. Run
+`swift test --package-path RelayCore --filter MediaTimingComparisonTests`
+to check the 1, 20 and 100 ms boundaries, pause reset and incident cap.

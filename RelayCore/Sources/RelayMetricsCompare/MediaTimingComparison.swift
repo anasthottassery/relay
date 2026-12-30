@@ -61,6 +61,49 @@ struct MediaTimingComparison {
         return try decoder.decode(RelayMediaStreamReport.self, from: Data(joined.utf8))
     }
 
+    // A capped incident list is useful for matching IDs, never as the
+    // denominator for a stream. Use only stream-scoped measurements here.
+    private static func intervals(_ timing: RelayTimingSummary?, above limit: UInt64 = 100) -> String {
+        guard let timing, timing.sampleCount > 0 else { return "unavailable" }
+        let bounds = RelayTimingSummary.bucketUpperBoundsMilliseconds
+        let counts = timing.bucketCounts
+        guard counts.count == bounds.count + 1,
+              let first = bounds.firstIndex(of: 1), let last = bounds.firstIndex(of: limit) else {
+            return "incompatible histogram"
+        }
+        // Subtract checked counts so a malformed file cannot overflow a sum.
+        var remaining = timing.sampleCount
+        var short: UInt64 = 0
+        var long: UInt64 = 0
+        for (index, count) in counts.enumerated() {
+            guard count <= remaining else { return "inconsistent histogram" }
+            remaining -= count
+            if index == first { short = timing.sampleCount - remaining }
+            if index == last { long = remaining }
+        }
+        guard remaining == 0 else { return "inconsistent histogram" }
+        return "\(timing.sampleCount) intervals, \(short) <=1 ms, \(long) >\(limit) ms"
+    }
+
+    private var deliverySummary: [String] {
+        var lines = [
+            "Full stream · compare spacing within each endpoint",
+            "Mac PCM submissions · \(Self.intervals(mac.timings["submissionInterval"]))",
+            "iPhone grant issues · \(Self.intervals(phone.timings["grantIssueInterval"]))",
+            "Mac grant arrivals · \(Self.intervals(mac.timings["grantArrivalInterval"]))"
+        ]
+        if let gaps = phone.counts["fragmentGap"], gaps > 0 {
+            let tick = phone.timings["longGapWithoutTick"]
+            let coverage = tick?.sampleCount == gaps ? Self.intervals(tick, above: 20) : "incomplete coverage"
+            lines.append("iPhone active fragment gaps >100 ms · \(gaps)")
+            lines.append("Longest tick-free span per gap · \(coverage)")
+        } else {
+            lines.append("No active fragment gaps recorded. This does not prove continuous audio.")
+        }
+        lines.append("PCM submissions and fragments have different units. Counts are not packet loss.")
+        return lines
+    }
+
     var summary: String {
         var lines = ["One matching media stream. Durations in ms, measured on each local clock."]
         for (name, trace) in [("Mac", mac), ("iPhone", phone)] {
@@ -72,9 +115,11 @@ struct MediaTimingComparison {
             }
             for (key, n) in trace.counts.sorted(by: { $0.key < $1.key }) { lines.append("\(key)  \(n)") }
         }
+        lines.append("")
+        lines.append(contentsOf: deliverySummary)
         let gaps = phone.incidents.filter { $0.kind == "fragmentGap" }
         let longTicks = gaps.filter { ($0.longestTickGapNS ?? 0) > 20_000_000 }
-        lines.append("\nRecorded fragment gaps over 100 ms: \(gaps.count). With a tick gap over 20 ms: \(longTicks.count).")
+        lines.append("\nRetained fragment gaps over 100 ms: \(gaps.count). With a tick gap over 20 ms: \(longTicks.count).")
         for kind in ["submissionGap", "firstSubmissionAfterRejection"] {
             let sequences = Set(mac.incidents.filter { $0.kind == kind }.compactMap(\.sequence))
             let matches = gaps.compactMap(\.sequence).filter(sequences.contains)
