@@ -264,3 +264,77 @@ bytes before network overhead. They reveal neither delivery nor airtime.
 Run `swift test --package-path RelayCore --filter 'RelayCompactPCMTests|RelayDatagramMediaTests|VideoComparisonTests'`.
 All 23 passed. Encrypted loopback delivered the same input in one or two
 datagrams according to negotiation. Both signed Debug apps built.
+
+## 10. Test lossless channel copying on 2.4 GHz, 30 December 2026
+
+**Keep channel copying experimental.** The listener heard fewer breaks
+than on earlier attempts, unchanged quality and good lip sync with copying.
+The normal run sounded about the same and stayed in sync. This pair
+demonstrates a byte saving. It gives no evidence of an audible advantage.
+
+### Method
+
+Use the same Debug build (`b6e9ca7`, `video-channel-copy-v1`). Run the
+Mac once with the flag in section 9, then relaunch normally. Request the
+same minute of dialogue, fixed positions, headphones, awake display and
+a fresh connection per run. Stop Sharing in the Mac window and disconnect.
+
+Both iPhone exports per run agreed on media events and stream diagnostics.
+Count each stream once. Match the control session and all 15 Mac chunks
+per stream. Verify each pair with `relay-metrics-compare --media-timing`.
+Compare the aggregate counters via section 4. The four-run receiver
+comparison requires a fixed wire mode and does not apply to this pair.
+
+Both runs used one active interval, compact 48 kHz S16LE stereo, Video
+sync, interactive video scheduling, headphones, 5 ms I/O, a 1,440-frame
+prime, 30–100 ms playout targets and a 400 ms grant limit. The Mac reported
+2.4 GHz channel 1 at 20 MHz in each run. We asked for 2.4 GHz on the
+iPhone but did not independently verify its band.
+
+| Measurement | Copy enabled first | Normal second |
+| --- | ---: | ---: |
+| Mac signal sample | −69 dBm | −67 dBm |
+| First to last Mac submission | 72.56 s | 59.92 s |
+| Audio packets submitted / rejected by grant check | 7,202 / 54 | 5,973 / 20 |
+| Mac submission gaps over 100 ms | 2 | 1 |
+| iPhone fragment callback gaps over 100 ms | 161 | 90 |
+| Same callback gaps per minute of Mac submission span | 133.1 | 90.1 |
+| Longest receiver tick gap inside those gaps | 7.04 ms | 9.62 ms |
+| Longest playback handoff | 1.86 ms | 1.75 ms |
+| Concealed / initially partial / whole repairs / partial repairs / tail repairs | 970 / 27 / 206 / 6 / 115 | 428 / 45 / 93 / 4 / 46 |
+| 10 ms slots with no original audio after repair | 622 / 7,240 (8.59%) | 244 / 5,966 (4.09%) |
+| Slots still incomplete after repair | 136 (1.88%) | 87 (1.46%) |
+| Runs of ≥6 whole misses before repair / post-warmup slots | 58 / 7,150 | 25 / 5,876 |
+| Same runs per 10,000 post-warmup slots | 81.12 | 42.55 |
+| Render underruns | 2 | 3 |
+| Hard recoveries / time to fresh output | 1 / 205 ms | 1 / 134 ms |
+
+### What the optimization saved
+
+Calculate the size of the **same 7,202 submissions** in both modes.
+Ordinary compact stereo would use 14,404 datagrams and 14,404,000 bytes.
+The trial sent 924 exact zero packets, 188 identical non-silent pairs
+and 6,090 distinct pairs.
+That gives 13,292 datagrams (7.72% fewer) and
+`924 × 42 + 188 × 1,000 + 6,090 × 2,000 = 12,406,808` bytes (13.87% less).
+
+Silence accounted for 90.6% of saved bytes. Only 188 of 6,278 non-silent
+packets qualified, saving 1.50% of non-silent bytes. These are Relay bytes
+before DTLS and lower layers. The reports cannot measure radio airtime.
+
+### Limits and decision
+
+The first run had 4.50 percentage points more wholly missing slots after
+repair. A missing slot can cover silence or contain an estimate. The
+renderer also counts silence while waiting to prime. Neither counter
+identifies audible breaks. Use aggregate gap counts because the bounded
+incident list retained only 96 of the first run's 161 fragment gaps.
+
+One ordered pair with unequal lengths and changing radio conditions
+cannot establish that copying caused the difference. Lip sync was judged
+by ear and eye. Leave normal stereo and playback timing unchanged. Before
+reconsidering the default, repeat in both orders with a fixed playback
+window and score non-silent intervals separately. Investigate why the
+iPhone sees long gaps despite regular Mac submissions and receiver ticks.
+
+Reran the focused command in section 9. All 23 tests passed.
