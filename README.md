@@ -8,7 +8,7 @@ The idea is to pair nearby devices once, then use them together for different ta
 
 The current prototype runs on iOS and macOS. Pair your iPhone with a Mac on the same local network, then listen to the Mac’s audio through the phone. The next time you use Relay, you can reconnect without scanning the QR code again.
 
-**Experimental build.** On 2.4 GHz Wi-Fi, dialogue can sound in sync while parts of words still drop out. In a [device test and offline replay](docs/testing/packet-spacing.md#4-physical-run-on-24-ghz-31-december-2026), uneven arrival times caused missed deadlines even when every selected fragment arrived. Reliable playback across networks remains an open issue. The [channel comparison](docs/testing/channel-comparison.md) explains how to verify which interface carried the audio and compare Wi-Fi trials with fixed playback settings.
+**Experimental build.** On 2.4 GHz Wi-Fi, dialogue can sound in sync while parts of words still drop out. In a [device test and offline replay](docs/testing/packet-spacing.md#4-physical-run-on-24-ghz-31-december-2026), uneven arrival times caused missed deadlines even when every selected fragment arrived. Reliable playback across networks remains an open issue. In a [channel 1 → 11 → 1 comparison](docs/testing/channel-comparison.md#5-return-to-channel-1-and-engineering-decision), the listener heard frequent breaks on both channels with the same playback settings.
 
 ## About this branch
 

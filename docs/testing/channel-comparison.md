@@ -241,3 +241,66 @@ different windows and exclude discontinuities. No phase is another
 listening trial. Within each trace, receiver timing alone reproduced
 misses before repair. The experiment cannot locate the delay at a
 specific radio, access point or operating-system queue.
+
+## 5. Return to channel 1 and engineering decision
+
+**Switching channels did not resolve the audible breaks.** The Mac
+rejoined channel 1 at 20 MHz after the test. The listener again heard
+frequent breaks with dialogue in sync. During the return run the Mac
+sampled −75, −72 and −73 dBm. Relay's UDP send count on the Wi-Fi
+interface grew from 302 to 9,134,183 bytes. All 220 Mac chunks matched
+the phone stream. The same 25 configuration fields agreed across all
+three trials, including the headphone route.
+
+| Active playback | Channel 1 first | Channel 11 | Channel 1 again |
+| --- | ---: | ---: | ---: |
+| Scheduled 10 ms slots | 6,202 | 5,776 | 5,687 |
+| Active fragment gaps over 100 ms | 80 | 71 | 78 |
+| Gaps per minute of scheduled audio | 77.4 | 73.8 | 82.3 |
+| Empty slots after repairs | 6.98% | 5.32% | 4.43% |
+| Partial slots after repairs | 1.61% | 2.72% | 1.58% |
+| Empty or partial slots | 8.59% | 8.03% | 6.01% |
+| Playback underruns | 4 | 4 | 4 |
+| Recoveries reaching fresh output | 4 | 3 | 2 |
+| Mean recovery to fresh output | 522 ms | 170 ms | 135 ms |
+
+The last run had one active interval and ended paused. Of 150 sender
+rejections, 105 were recorded with listening paused. Omit those from
+active-path analysis. The receiver's 5,687 scheduled slots included
+418 concealed slots, 59 of them partial. After 70 whole repairs,
+37 tail repairs and six partial repairs, 252 were empty and 90 partial.
+The table divides active gap counts by scheduled slots and multiplies
+by 6,000. These are delivery events, not audible break counts.
+
+The channel 1 empty-slot rate moved by 2.55 percentage points across
+its two runs. The initial difference between channels was 1.67 points.
+Calculate differences before rounding. Channel 11 produced fewer long
+gaps per scheduled minute in this sample, but its empty-slot rate
+fell between the channel 1 results. Time, signal and network activity
+varied. With only one channel 11 trial, different endings and no
+independent phone channel measurement, we cannot rank channels or
+rule out interference. Do not ask users to change router settings.
+
+### What to investigate next
+
+In the last run, 37 of 53 covered audio gaps also showed compressed
+return pairs. Replay kept 1,853 packets in 11 windows. Sender timing had
+zero misses and receiver timing had 49–56 whole and zero to one partial
+misses across five phases. In the [fixed handoff experiment](receive-scheduling.md#3-replay-a-faster-burst-against-the-original-deadlines),
+collapsing the first 5 ms of each burst brought 0–1 additional packets
+in on time on the first run, zero on channel 11 and one on the return run.
+
+Keep the existing quality and timing settings. The next useful question
+is how much usable audio Relay misses **after delivery returns**. Measure
+the first returning fragment, the first complete fresh packet and the
+first handoff with source samples on the same receiver clock. Separate
+ordinary gaps from those requiring a freshness probe. The current
+recovery means cover just nine events across three runs, while the
+spacing replay assumes fresh input. Neither establishes how many
+missing slots a change to recovery could actually prevent.
+
+Verification used 23 Release tests for packet spacing, replay, paired
+timings and video comparisons. Repeating `--media-timing` and
+`--replay-spacing` reproduced all six saved summaries byte for byte.
+The router was verified back on channel 1 at 20 MHz after playback.
+No product code or audio settings changed.
