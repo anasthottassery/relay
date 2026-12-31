@@ -68,6 +68,36 @@ final class PacketSpacingTests: XCTestCase {
         XCTAssertEqual(result.gaps.first?.destinationSpanUS, 0)
     }
 
+    func testReturnBatchesUsePhoneBoundariesAndCountEachAudioGapOnce() throws {
+        let phone = try trace([(1, -1, 0), (2, -1, 25), (1, 1, 50), (3, -1, 50),
+                               (4, -1, 75), (5, -1, 100), (6, -1, 160), (2, 0, 200),
+                               (7, -1, 200), (8, -1, 220), (9, -1, 281)], base: 70_000_000_000)
+        let mac = try trace([(1, 1, 0), (2, 0, 20), (1, -1, 90), (2, -1, 96), (3, -1, 100),
+                             (4, -1, 110), (5, -1, 115), (6, -1, 115), (7, -1, 120),
+                             (8, -1, 121), (9, -1, 122)])
+        let audio = PacketSpacing(source: mac, destination: phone, grants: false)
+        let result = audio.grantOverlap(with: PacketSpacing(source: phone, destination: mac, grants: true))
+        XCTAssertEqual(result.gaps, 1)
+        XCTAssertEqual(result.covered, 1)
+        XCTAssertEqual(result.batched, 1)
+        XCTAssertEqual(result.inside, 2)
+        XCTAssertEqual(result.compressedInside, 2)
+        XCTAssertEqual(result.touching, 3)
+        XCTAssertEqual(result.outside, 1)
+        XCTAssertEqual(result.compressedOutside, 0)
+    }
+
+    func testUnmatchedGrantsAndResetsCannotExplainAnAudioGap() throws {
+        let phone = try trace([(1, 1, 0), (1, -1, 10), (2, -1, 40), (3, -1, 70), (4, -1, 100), (2, 0, 150)])
+        let mac = try trace([(1, 1, 0), (2, 0, 10), (1, -1, 80), (3, -1, 81), (4, -1, 82)], resetAt: 4)
+        let audio = PacketSpacing(source: mac, destination: phone, grants: false)
+        let result = audio.grantOverlap(with: PacketSpacing(source: phone, destination: mac, grants: true))
+        XCTAssertEqual(result.gaps, 1)
+        XCTAssertEqual(result.covered, 0)
+        XCTAssertEqual(result.batched, 0)
+        XCTAssertEqual(result.inside, 0)
+    }
+
     func testGrantNamespaceAndExactThreshold() throws {
         let a = try trace([(1, -1, 0), (1, 0, 25), (2, -1, 50), (3, -1, 100)])
         let b = try trace([(1, -1, 0), (2, -1, 100), (3, -1, 201)])

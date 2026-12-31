@@ -31,6 +31,7 @@ struct PacketSpacing {
     // Contiguous, matched fragment runs. A missing or ambiguous observation
     // ends the run. Replay must never interpolate across a cut.
     private(set) var runs = [[Pair]]()
+    private var grantPairs = [(start: Event, end: Event, compressed: Bool)]()
     let grants: Bool
     let clipped: Bool
     let matched: Int
@@ -87,6 +88,9 @@ struct PacketSpacing {
                 continue
             }
             startsRun = false
+            if grants, (20_001...60_000).contains(a[q].microseconds - a[p].microseconds) {
+                grantPairs.append((a[p], a[q], elapsed <= 5_000))
+            }
             guard elapsed > 100_000 else { continue }
             // Follow the returning record for one nominal playout tick. Stop
             // at the first unmatched edge. Two halves of one PCM packet alone
@@ -117,6 +121,54 @@ struct PacketSpacing {
         if a.isGrant { return b.id == a.id &+ 1 }
         if a.index + 1 == a.count { return b.id == a.id &+ 1 && b.index == 0 }
         return b.id == a.id && b.count == a.count && b.index == a.index + 1
+    }
+
+    struct GrantOverlap {
+        var gaps = 0, covered = 0, batched = 0
+        var inside = 0, compressedInside = 0, outside = 0, compressedOutside = 0, touching = 0
+
+        var summary: [String] {
+            ["Audio gaps with eligible grant pairs · \(covered) of \(gaps), \(batched) with a compressed pair",
+             "Grant spacing >20 to 60 ms on phone, ≤5 ms on Mac · \(compressedInside) of \(inside) inside, " +
+                "\(compressedOutside) of \(outside) outside, \(touching) touching an edge excluded"]
+        }
+    }
+
+    // Classify using the phone clock alone. Only the receive spacing of the
+    // same two grants comes from the Mac. The phone intervals are disjoint.
+    func grantOverlap(with returns: PacketSpacing) -> GrantOverlap {
+        let selected = gaps.filter { $0.sourceUS <= 20_000 }
+        var result = GrantOverlap(gaps: selected.count)
+        var i = 0, lastCovered: Int?, lastBatch: Int?
+        // Neighboring IDs can still be reordered as a group on the way back.
+        for pair in returns.grantPairs.sorted(by: { $0.start.microseconds < $1.start.microseconds }) {
+            while i < selected.count && selected[i].returning.microseconds < pair.start.microseconds { i += 1 }
+            guard i < selected.count, selected[i].previous.microseconds <= pair.end.microseconds else {
+                result.outside += 1
+                if pair.compressed { result.compressedOutside += 1 }
+                continue
+            }
+            let gap = selected[i]
+            guard gap.previous.interval == pair.start.interval,
+                  gap.previous.microseconds < pair.start.microseconds,
+                  pair.end.microseconds < gap.returning.microseconds else {
+                result.touching += 1
+                continue
+            }
+            if lastCovered != i {
+                result.covered += 1
+                lastCovered = i
+            }
+            result.inside += 1
+            if pair.compressed {
+                result.compressedInside += 1
+                if lastBatch != i {
+                    result.batched += 1
+                    lastBatch = i
+                }
+            }
+        }
+        return result
     }
 
     var summary: [String] {

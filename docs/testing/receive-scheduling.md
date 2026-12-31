@@ -117,3 +117,34 @@ In one fixture the first outage grows the target. The next burst starts
 at 1,060 ms and its followers arrive at 1,064 ms. Moving them ahead of
 the 1,062 ms tick supplies one additional whole packet without moving
 any handoff. Earlier missing slots stay missing.
+
+## 4. Did the phone keep sending during each audio gap?
+
+`--media-timing` uses the phone's clock to put two observations on one
+timeline. One is the interval between consecutive audio callbacks over
+100 ms apart whose Mac submissions were at most 20 ms apart. The other
+is the issue time of each ordinary grant, a short message the Mac uses
+to check freshness.
+
+For grants, keep only unique consecutive matches on both devices,
+without crossing a reset on either side. Select adjacent issue times
+more than 20 ms and at most 60 ms apart to include both ordinary grant
+cadences while excluding already bunched issues. Call that pair
+compressed if the Mac accepted the same IDs at most 5 ms apart.
+
+- **Inside** means both issue times fall strictly inside one selected
+  audio gap in the same phone interval.
+- **Outside** means neither the pair nor its span touches a selected gap.
+  This group can still contain poor delivery or excluded audio gaps.
+- Drop pairs touching or straddling either boundary from this comparison.
+
+Count a covered gap once if it contains any eligible pair. Count a gap
+with compressed grants once, even if several pairs qualify. The separate
+pair totals weight longer bursts more heavily and neighboring pairs can
+share a grant. These observations are correlated. They cannot identify
+an individual radio or prove that the two paths stalled simultaneously.
+The Mac's receipt times establish only the spacing of the same grants.
+
+Run `swift test --package-path RelayCore --filter 'PacketSpacingTests|MediaTimingComparisonTests'`.
+All 11 checks passed, including endpoint resets, missing grants, exact
+interval edges and several compressed pairs inside one gap.

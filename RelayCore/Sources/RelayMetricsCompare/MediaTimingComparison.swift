@@ -119,8 +119,11 @@ struct MediaTimingComparison {
         lines.append(contentsOf: deliverySummary)
         if let sender = mac.deliveryTrace, let receiver = phone.deliveryTrace {
             lines.append("")
-            lines.append(contentsOf: PacketSpacing(source: sender, destination: receiver, grants: false).summary)
-            lines.append(contentsOf: PacketSpacing(source: receiver, destination: sender, grants: true).summary)
+            let audio = PacketSpacing(source: sender, destination: receiver, grants: false)
+            let grants = PacketSpacing(source: receiver, destination: sender, grants: true)
+            lines.append(contentsOf: audio.summary)
+            lines.append(contentsOf: grants.summary)
+            lines.append(contentsOf: audio.grantOverlap(with: grants).summary)
             lines.append("Spacing compares local intervals. It does not measure one-way latency.")
         } else {
             lines.append("Packet spacing unavailable. Both endpoints need a Debug trace.")
