@@ -414,6 +414,11 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                         self.monitor.fragment(sequence: fragment.sequence, grantID: fragment.grantID, now: now)
                     }
                     let age = self.freshness.age(of: fragment.grantID, now: now)
+                    #if DEBUG
+                    if self.playoutEnabled && self.usesMediaGrants && !self.freshness.probing {
+                        self.monitor.checkedFragment(eligible: age != nil, now: now)
+                    }
+                    #endif
                     if self.usesMediaGrants && age == nil {
                         if self.playoutEnabled { self.freshness.rejectedFragment(now: now) }
                         self.metrics.recordMediaEvent(.staleMediaFragments)
@@ -434,6 +439,9 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                             let addedDelay = self.playout.addedDelayNanoseconds
                             switch self.playout.insert(packet, now: now) {
                             case .late:
+                                #if DEBUG
+                                self.monitor.lateDuringReturn()
+                                #endif
                                 self.metrics.recordMediaEvent(.latePackets)
                                 // The same V2 grant checked at assembly bounds the
                                 // handoff to the playback worker. Never mint a new one.

@@ -53,3 +53,65 @@ is no basis here for relaxing a grant limit or adding playback delay.
 
 Baseline verification passed 25 Release tests with
 `swift test --package-path RelayCore -c release --filter 'RelayMediaFreshnessTests|RelayGrantInterruptionTests|RelayRecoveryDiagnosticsTests|RelayGrantDiagnosticsTests'`.
+
+## 2. Measure what happens after traffic returns
+
+The Debug iPhone build `video-return-timing-v1` adds one bounded
+[observation window](../../RelayCore/Sources/RelayCore/RelayReturnWindow.swift)
+on the existing receive queue. It uses the receiver's existing uptime
+readings. There are no additional timers, packets, sample buffers or
+changes to grant, repair or scheduling decisions. The hooks compile out
+in Release. The older Mac build can still supply the matching sender data.
+
+**Two starting points.** A validated audio fragment after a gap strictly
+over 100 ms opens a `gap` window even if its grant has expired. The
+fragment timestamp is taken just before decoding the header. A probe
+interrupts that window. An accepted probe echo opens an `echo` window
+which owns the following return until fresh output. A further long gap
+in this window counts as `gapDuringEchoReturn` without opening a second
+window. Probe waiting belongs to the existing `probing` measurement.
+
+**One ending point.** The first handoff with any grant-valid original
+audio ends a window. A partial or already buffered packet can qualify.
+An empty slot, expired output, late arrival or repair submission cannot.
+The first completed assembly can itself be late. A later handoff can
+come from a different packet. These are successive milestones on one
+clock, with no assertion that the same samples crossed each boundary.
+
+| Suffix on gap or echo timing | Measurement |
+| --- | --- |
+| `ReturnToSource` | Window start to first fresh handoff, all successful windows |
+| `UntilEligible` | Start to first fragment passing the grant check |
+| `EligibleToAssembly` | That fragment to first complete grant-valid assembly |
+| `AssemblyToSource` | First assembly to first fresh handoff |
+
+The last three rows record only on completion with an assembly. They
+share a denominator. `SourceBeforeAssembly` counts the other successes.
+For probes, `echoToRenewal` times the first subsequent ordinary grant
+issue, `echoToFragment` the first validated header and `renewalToEligible`
+the first usable fragment after renewal. The fragment need not use that
+first grant. Each of these three records at its own milestone, so check
+sample counts before comparing.
+
+Use `--media-timing` on the [paired exports](transport-timing.md#4-repeat-the-physical-measurement).
+A missing count on this instrumented build means zero occurrences. A
+missing timing has no samples. Older builds lack these fields altogether.
+
+- `FirstIneligible` counts windows whose first returning grant failed.
+  `LateAssemblies` counts late packets before the window ends.
+- `EmptyBeforeAssembly` and `EmptyAfterAssembly` count empty scheduled
+  slots up to the first fresh handoff or interruption. They precede
+  late repair and exclude the period before the first returning fragment
+  for ordinary gaps. No scheduled slots exist while probing.
+- A second gap, probe, pause or stop ends an unresolved ordinary window
+  as `gapReturnSuperseded`, `gapReturnProbed` or `gapReturnReset`.
+  The corresponding echo outcomes are `echoReturnReprobed` and
+  `echoReturnReset`. A live snapshot may still have one open window.
+  Aggregate counts continue past the incident and trace limits.
+
+Verification passed 25 focused Debug tests and 34 Release tests. The
+[fixtures](../../RelayCore/Tests/RelayCoreTests/RelayReturnWindowTests.swift)
+cover the strict gap boundary, partial and late packets, repeated
+gaps, reset, probe overlap and the incident cap. The encrypted loopback
+stall test checks renewal and fresh handoff in Debug and the absence of
+new timing fields in Release. The signed iPhone build passed verification.

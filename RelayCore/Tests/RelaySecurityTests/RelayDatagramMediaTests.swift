@@ -318,6 +318,14 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertEqual(measured.counts["assemblyStall"], 1)
         XCTAssertEqual(measured.timings["probing"]?.sampleCount, 1)
         XCTAssertEqual(measured.timings["echoToAssembly"]?.sampleCount, 1)
+        #if DEBUG
+        XCTAssertEqual(measured.timings["echoToRenewal"]?.sampleCount, 1)
+        XCTAssertEqual(measured.timings["renewalToEligible"]?.sampleCount, 1)
+        XCTAssertEqual(measured.timings["echoAssemblyToSource"]?.sampleCount, 1)
+        XCTAssertEqual(measured.timings["echoReturnToSource"], measured.timings["echoToFreshOutput"])
+        #else
+        XCTAssertNil(measured.timings["echoReturnToSource"])
+        #endif
         XCTAssertEqual(measured.timings["recoveryToFreshOutput"]?.sampleCount, 1)
         XCTAssertEqual(measured.incidents.first { $0.kind == "freshOutput" }?.sequence, 2)
         XCTAssertNil(received.snapshot().counters.mediaEvents?["invalidDatagrams"])
