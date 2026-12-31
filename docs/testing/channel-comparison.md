@@ -53,3 +53,64 @@ are regular. Preserve the audio format, playback clock and delay budget.
 Treat channel selection as a way to vary the network during testing.
 Relay must handle changing conditions without requiring a router setting
 or cable. Record continuity, recovery and lip sync separately.
+
+## 2. Change one variable during a channel comparison
+
+The test asks whether the same Relay build behaves differently when
+a router uses another 2.4 GHz channel. It cannot identify interference
+from the channel number alone. A good result on another channel would
+give us two real arrival patterns for regression tests. A poor result on
+both would leave the shared path and device scheduling in scope.
+
+### Verify the path
+
+Build the [passive Mac sampler](../../scripts/relay-wifi-sample.swift)
+before starting playback. It reads the associated interface without
+requesting a network scan or printing a network name. Invoke it at the
+start, middle and end of each stream.
+
+```sh
+mkdir -p .build
+swiftc scripts/relay-wifi-sample.swift -o .build/relay-wifi-sample
+.build/relay-wifi-sample
+```
+
+In a second terminal, inspect Relay's UDP counters during playback.
+This command requires one running Relay process. It displays interface
+names and byte counts, omitting the address column.
+
+```sh
+nettop -n -x -m udp -p "$(pgrep -x Relay)" -L 2 -J interface,bytes_in,bytes_out |
+  awk -F, '$2 ~ /^[a-z]+[0-9]+$/ && $4 ~ /^[0-9]+$/ { print $2, $3, $4 }'
+```
+
+Check that outgoing bytes are growing on the sampled Wi-Fi interface.
+With multiple active interfaces or no matching row, label the path
+unverified. Check the phone's band separately. The Mac's association
+cannot establish which band the phone used. A USB connection for reading
+reports or Wi-Fi debugging in Xcode cannot establish the media path.
+
+### Run the comparison
+
+1. Use the same Mac sender and iPhone build, normal receive order,
+   Video sync, Compact Wi-Fi audio and the same output route. Keep the display
+   awake, positions fixed and test devices on the same 2.4 GHz radio.
+   Avoid builds, active network scans and report transfers during audio.
+2. Make a fresh connection on channel 1 at 20 MHz. Play the same
+   60 seconds of dialogue without pausing. Stop Sharing in the Mac
+   window, then disconnect. Record perceived breaks and sync independently.
+3. Only with the router owner's agreement, change the 2.4 GHz channel
+   alone, for example to 6 or 11. Wait for both devices to rejoin.
+   Verify the actual channel and width. Repeat the same trial. For
+   stronger evidence, repeat the second channel, restore the original
+   setting and run channel 1 again. An automatic selection may return
+   on another channel. Record what happened.
+4. [Pair each stream](transport-timing.md#4-repeat-the-physical-measurement)
+   and check receiver settings before comparing. Normalize missed
+   source slots, callback gaps and underruns per 10,000 playout slots.
+   Compare individual trials and [replay each prefix](packet-spacing.md#3-replay-identical-fragments-with-two-schedules)
+   independently. Never count duplicate exports as separate runs.
+5. Keep listening results and timing measurements separate. Measure
+   [display offset](lip-sync-fixture.md) if a numerical sync result is
+   needed. A single pair is exploratory. Never label an unmeasured
+   channel or a replay of another session as a physical network trial.
