@@ -20,6 +20,14 @@ struct PacketSpacing {
         let followingWithin5ms: Int
     }
 
+    struct Pair {
+        let source: Event
+        let destination: Event
+    }
+
+    // Contiguous, matched fragment runs. A missing or ambiguous observation
+    // ends the run. Replay must never interpolate across a cut.
+    private(set) var runs = [[Pair]]()
     let grants: Bool
     let clipped: Bool
     let matched: Int
@@ -48,21 +56,35 @@ struct PacketSpacing {
         for key in duplicates { positions.removeValue(forKey: key) }
         matched = seen.reduce(0) { $0 + (positions[$1] == nil ? 0 : 1) }
 
-        for i in b.indices.dropFirst() {
-            let previous = b[i - 1], current = b[i]
+        for i in b.indices {
+            let current = b[i]
+            let q = positions[Key(current)]
+            var startsRun = true
+            defer {
+                if !grants, let q {
+                    if startsRun { runs.append([]) }
+                    runs[runs.count - 1].append(Pair(source: a[q], destination: current))
+                }
+            }
+            guard i > 0 else { continue }
+            let previous = b[i - 1]
             guard previous.interval == current.interval else { continue }
             let elapsed = current.microseconds - previous.microseconds
-            guard elapsed > 100_000 else { continue }
-            guard let p = positions[Key(previous)], let q = positions[Key(current)] else {
-                ambiguous += 1
+            guard let p = positions[Key(previous)], let q else {
+                if elapsed > 100_000 { ambiguous += 1 }
                 continue
             }
-            guard p < q else { reordered += 1; continue }
+            guard p < q else {
+                if elapsed > 100_000 { reordered += 1 }
+                continue
+            }
             guard q == p + 1, a[p].interval == a[q].interval,
                   Self.consecutive(previous, current) else {
-                discontinuous += 1
+                if elapsed > 100_000 { discontinuous += 1 }
                 continue
             }
+            startsRun = false
+            guard elapsed > 100_000 else { continue }
             let following = b[(i + 1)...].prefix {
                 $0.interval == current.interval && $0.microseconds - current.microseconds <= 5_000
             }

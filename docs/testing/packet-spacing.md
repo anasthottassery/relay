@@ -73,3 +73,43 @@ a packet loss estimate. Full-stream histograms remain independent.
 Run `swift test --package-path RelayCore --filter 'PacketSpacingTests|MediaTimingComparisonTests|RelayDeliveryTraceTests'`.
 All ten tests passed, including wraparound, duplicate IDs, strict 100 ms
 boundaries, mixed grant and audio IDs, resets and reordered observations.
+
+## 3. Replay identical fragments with two schedules
+
+Run after checking the paired reports. The second input can also be
+the Mac's numbered log in NDJSON format.
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --replay-spacing phone.json mac.json
+```
+
+The [replay](../../RelayCore/Sources/RelayMetricsCompare/PacketReplay.swift)
+accepts Video sync with ordinary compact stereo. It cuts the observation
+at every missing, duplicate, reordered or nonconsecutive fragment and at
+a boundary on either endpoint. Trim incomplete packets from both ends.
+Keep **every** resulting window of at least 100 complete packets. Each
+window provides at least one second of source audio. Shorter windows
+would give startup a disproportionate weight. The selected population
+excludes gaps that crossed resets or missing observations.
+
+For each window, start the same receiver with synthetic 48 kHz stereo
+samples. Use each original packet sequence and fragment index twice.
+In one pass, deliver at the relative submission times observed on the
+Mac. In the other, use the relative callback times observed on iPhone.
+The first fragment defines zero independently in each pass. Use Relay's
+compact encoder and decoder, reassembler and Video sync deadline policy.
+Process arrivals before a coincident tick and retain their exact relative
+microsecond offsets. Repeat with five phases of the 5 ms receiver tick.
+
+Stop scoring at the last selected packet. A whole miss has no samples
+at deadline. A partial miss retains one compact fragment. All inputs are
+assumed fresh to isolate timing. No modeled grant expiry, late render
+repairs, hardware, clip contents or display. The result tests whether
+delivery timing alone can cause missing audio under these deadlines.
+It cannot reconstruct what the listener heard or give a network loss rate.
+
+Run `swift test --package-path RelayCore --filter 'PacketReplayTests|PacketSpacingTests|MediaTimingComparisonTests'`.
+Ten tests passed. A 160 ms hold and burst produced misses with the same
+packet membership that played without misses at regular intervals.
+The tests also cover deterministic repeat runs, incomplete window edges,
+sequence wraparound, reset boundaries and insufficient observations.
