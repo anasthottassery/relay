@@ -43,3 +43,33 @@ Verification used 21 Debug tests for monitors, trace storage, grants and
 encrypted transport. Five Release tests checked the trace codec and
 verified the absence of stream traces on normal and channel-copy loopback.
 Both signed Debug builds passed signature checks.
+
+## 2. Match both directions
+
+Run the [paired report command](transport-timing.md#4-repeat-the-physical-measurement)
+on the same stream. `--media-timing` now includes a spacing section if
+both peers supplied traces. Older reports still show their summaries.
+
+For each direction, join a unique sequence, fragment index and fragment
+count, or an ordinary grant ID. Find consecutive destination observations
+more than 100 ms apart. Keep a pair only if the exact records are adjacent
+at the source in the same order, the IDs are consecutive, and neither
+endpoint crossed its own interval boundary. Local interval numbers need
+not agree. The media sequence can wrap from UInt32.max to zero.
+
+A source spacing at most 20 ms for fragments or 60 ms for grants flags a
+short source interval for inspection. These are descriptive cutoffs above
+the usual 10 ms packet and 25–50 ms grant periods. For example, if the same
+two fragments were submitted 10 ms apart and received 150 ms apart, the
+spacing expanded by 140 ms somewhere between the callbacks. It does not
+establish either fragment's transit time. The largest qualifying gap also
+shows how many further callbacks followed within 5 ms.
+
+Missing matches, duplicates, skipped records, resets and reversed arrivals
+cannot support this inference. Keep their counts separate. A clipped trace
+can explain unmatched IDs. Never use the difference in endpoint totals as
+a packet loss estimate. Full-stream histograms remain independent.
+
+Run `swift test --package-path RelayCore --filter 'PacketSpacingTests|MediaTimingComparisonTests|RelayDeliveryTraceTests'`.
+All ten tests passed, including wraparound, duplicate IDs, strict 100 ms
+boundaries, mixed grant and audio IDs, resets and reordered observations.

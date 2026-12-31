@@ -117,6 +117,14 @@ struct MediaTimingComparison {
         }
         lines.append("")
         lines.append(contentsOf: deliverySummary)
+        if let sender = mac.deliveryTrace, let receiver = phone.deliveryTrace {
+            lines.append("")
+            lines.append(contentsOf: PacketSpacing(source: sender, destination: receiver, grants: false).summary)
+            lines.append(contentsOf: PacketSpacing(source: receiver, destination: sender, grants: true).summary)
+            lines.append("Spacing compares local intervals. It does not measure one-way latency.")
+        } else {
+            lines.append("Packet spacing unavailable. Both endpoints need a Debug trace.")
+        }
         let gaps = phone.incidents.filter { $0.kind == "fragmentGap" }
         let longTicks = gaps.filter { ($0.longestTickGapNS ?? 0) > 20_000_000 }
         lines.append("\nRetained fragment gaps over 100 ms: \(gaps.count). With a tick gap over 20 ms: \(longTicks.count).")
