@@ -78,6 +78,12 @@ swift run --package-path RelayCore relay-metrics-compare --media-timing phone.js
 
 Replace the filenames with your local exports. The tool compares the spacing of audio and small return messages in both directions. It cannot measure one-way latency or identify the exact wireless hop responsible for a gap. Keep raw reports out of Git.
 
+To separate [freshness checks and playback recovery](docs/testing/freshness-recovery.md) from the preceding wait for audio, use a matched pair with receiver grants. The report separates paused rejections and incomplete probes. Measuring ordinary returns requires a Debug iPhone build with return timing enabled.
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --freshness phone.json mac.json
+```
+
 For matching Debug builds with **Video sync** and **Compact Wi-Fi audio**, replay the same complete packets twice using the [recorded timing](docs/testing/packet-spacing.md#3-replay-identical-fragments-with-two-schedules) from each device.
 
 ```sh

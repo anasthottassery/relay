@@ -144,3 +144,114 @@ Older reports can show probe times but cannot recover the missing
 ordinary return observations. The [comparison tests](../../RelayCore/Tests/RelayMetricsCompareTests/FreshnessSummaryTests.swift)
 cover incomplete recovery, invalid subsets, the exact 20 ms edge and
 a fresh handoff before any new assembly.
+
+## 4. Channel 1 measurement on 1 January 2027
+
+**Keep the current timing, format and grant limits.** The listener heard
+frequent breaks with sync and quality unchanged. This was one diagnostic
+run. Only the iPhone implementation label changed among the 25 configuration
+fields checked against the [earlier baseline](channel-comparison.md#3-channel-1-baseline-on-1-january-2027-local-time).
+The same Mac sender stayed on 2.4 GHz channel 1 at 20 MHz. Its Wi-Fi
+interface carried increasing UDP bytes at signal readings from −76 to
+−74 dBm. The phone reported headphones, normal receive order, Video sync,
+48 kHz compact stereo, 30–100 ms targets, 1,440 prime frames and a 400 ms
+grant limit. There was no independent measurement of the phone's band,
+display offset or acoustic quality.
+
+Both endpoints matched by peer session and stream. All 220 Mac chunks
+were present. The receiver had one active playout interval. Its report
+ended paused. The Mac withheld 64 packets, including 43 while it observed
+a pause. The remaining 21 include startup and probe effects. Across the
+whole run, 55 failed on grant expiry, four had no grant before capture
+and five were waiting after a probe. The pause subset overlaps these
+counts. Neither the subset nor the reasons imply wireless packet loss.
+
+### Where the empty slots occurred
+
+All 90 ordinary windows after long gaps reached fresh handoff. None
+escalated to probing before that handoff. Four first fragments failed
+their grant check. The phone reached a fresh handoff within 20 ms in
+82 windows. The mean was 10.705 ms and the maximum was 88.627 ms.
+This clock starts **after** the preceding wait for delivery.
+
+In 11 windows source audio came from a partial or queued packet before
+a new assembly. For the other 79, the mean path was 0.601 ms until an
+eligible fragment, 1.076 ms to first assembly and 10.350 ms from there
+to a fresh handoff. This last interval can include waiting for a future
+slot and waiting for other packets. The first assembly may be too late
+to play. There were 158 late assemblies within these windows.
+
+| Pre-repair handoffs with no source samples | Slots |
+| --- | ---: |
+| After ordinary return, before first assembly | 8 |
+| After assembly, before first source handoff | 41 |
+| Outside those ordinary return windows | 270 |
+| All initially empty handoffs | 319 |
+
+The denominator is 384 concealed handoffs minus 65 partials. The 49
+slots inside these windows are 15.4% of initially empty slots. They are
+not all recoverable. The other 84.6% includes time with no delivery and
+other unclassified periods. These counters cannot assign each of those
+slots to a cause. They also exclude elapsed time while probes suspend
+playout and the 5 ms timer continues running. After 47 whole repairs, 35 tail repairs and four partial
+repairs, 237 of 5,573 slots were empty (4.25%) and 96 were partial (1.72%).
+The renderer reported three underruns. The aggregate repair data cannot
+locate those repairs inside particular windows.
+
+### Follow one probe across both devices
+
+The iPhone recorded 58 expired source outputs. Ten rescue attempts
+reached fresh output. One separate expiry episode entered probing.
+The trace provides the following sequence of observations.
+
+1. The Mac accepted ordinary grant 578. Another 389.911 ms elapsed
+   before grant 582 arrived. Grant expiry rejections began at sequence
+   1,678. The Mac accepted grants 582–592 over about 1.06 ms and sent
+   audio again at 1,689.
+2. The iPhone's last complete sequence when probing began was 1,677.
+   This identifies the preceding assembly, not which outputs expired.
+   Probe 593 reached the Mac. It began withholding packets awaiting a
+   new grant at 1,693. A new ordinary grant had arrived too late for
+   capture 1,698.
+3. The Mac submitted 1,699 using grant 595. That exact sequence and
+   grant marked the first fresh handoff after the echo on the phone.
+   We matched IDs without subtracting clocks. Twenty other Mac incident
+   entries were omitted, so absence from the list proves nothing.
+
+| Consecutive phases on the iPhone clock | Elapsed ms |
+| --- | ---: |
+| Start of probing to accepted echo | 65.823 |
+| Echo to first ordinary grant issue | 4.224 |
+| Grant issue to first eligible fragment | 25.241 |
+| Eligible fragment to first complete assembly | 0.605 |
+| Assembly to fresh handoff | 34.367 |
+| Total | 130.260 |
+
+The unrounded phase totals agree exactly. This is one observed recovery,
+not an estimate of how much delay could safely be removed.
+
+### Engineering decision
+
+In the bounded prefix, the Mac submitted a matched fragment pair
+9.394 ms apart that reached phone callbacks 326.287 ms apart. Of 65
+qualifying gaps, 46 also contained compressed grant deliveries. Replaying
+2,681 packets in 13 matched windows with [the existing policy](packet-spacing.md#3-replay-identical-fragments-with-two-schedules)
+produced zero misses at sender spacing and 262–273 whole misses at
+phone spacing across five phases. Even with grants assumed fresh,
+spacing alone reproduced misses. Collapsing 5 ms of each returning burst
+brought only zero to three additional packets in by their original ticks.
+
+Keep the stale-audio protection. The next useful experiment is to join
+each missed sequence to its actual submission, first and second arrivals,
+grant status at deadline and final repair outcome. Distinguish a packet
+never submitted, absent at deadline, present but expired, and repaired
+before render. Preserve an unknown category for missing trace coverage.
+On a future run this could distinguish causes of misses outside the
+return windows. The saved data cannot reconstruct the 270 past misses.
+
+All 268 Debug package tests and 34 focused Release tests passed. Debug
+and Release produced identical freshness summaries for the three prior
+Wi-Fi runs, the cable observation and this run. The incomplete cable
+recovery correctly yielded no phase split. The render and timing digests
+matched on all three scenarios with
+`bash scripts/compare-playout-revisions.sh dcf4110 dfd095f`.
