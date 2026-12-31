@@ -8,7 +8,7 @@ The idea is to pair nearby devices once, then use them together for different ta
 
 The current prototype runs on iOS and macOS. Pair your iPhone with a Mac on the same local network, then listen to the Mac’s audio through the phone. The next time you use Relay, you can reconnect without scanning the QR code again.
 
-**Experimental build.** On 2.4 GHz Wi-Fi, dialogue can sound in sync while parts of words still drop out. The [latest timing investigation](docs/testing/delivery-gaps-20261230.md) tracks those problems separately. Reliable playback across networks remains an open issue.
+**Experimental build.** On 2.4 GHz Wi-Fi, dialogue can sound in sync while parts of words still drop out. In a [device test and offline replay](docs/testing/packet-spacing.md#4-physical-run-on-24-ghz-31-december-2026), uneven arrival times caused missed deadlines even when every selected fragment arrived. Reliable playback across networks remains an open issue.
 
 ## About this branch
 
@@ -77,6 +77,14 @@ swift run --package-path RelayCore relay-metrics-compare --media-timing phone.js
 ```
 
 Replace the filenames with your local exports. The tool compares the spacing of audio and small return messages in both directions. It cannot measure one-way latency or identify the exact wireless hop responsible for a gap. Keep raw reports out of Git.
+
+For matching Debug builds with **Video sync** and **Compact Wi-Fi audio**, replay the same complete packets twice using the [recorded timing](docs/testing/packet-spacing.md#3-replay-identical-fragments-with-two-schedules) from each device.
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --replay-spacing phone.json mac.json
+```
+
+This uses synthetic samples and plays no audio. Compare the deadline misses under each schedule. The timing trace covers only the first 8,192 events per device. The [earlier investigation](docs/testing/delivery-gaps-20261230.md) explains how freshness checks can extend an interruption.
 
 <details>
 <summary>More engineering notes</summary>
