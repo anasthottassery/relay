@@ -115,3 +115,32 @@ cover the strict gap boundary, partial and late packets, repeated
 gaps, reset, probe overlap and the incident cap. The encrypted loopback
 stall test checks renewal and fresh handoff in Debug and the absence of
 new timing fields in Release. The signed iPhone build passed verification.
+
+## 3. Reproduce the comparison
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --freshness phone.json mac.ndjson
+```
+
+A Mac JSON report also works. The command reuses the stream ID and
+chunk checks in [MediaTimingComparison](../../RelayCore/Sources/RelayMetricsCompare/MediaTimingComparison.swift).
+It requires receiver grants. It uses the stream counters rather than
+the session-wide totals, which can span multiple shares.
+
+1. Read the sender rejection total and the pause subset first.
+   The reason counts include that subset. Earlier Mac reports do not
+   record the cause of every paused rejection separately.
+2. Check that all probes reached a fresh handoff before reading the
+   phase totals. The tool withholds this split when an episode is
+   incomplete, counts differ, or the totals cannot be reconciled.
+3. Check how many ordinary returns ended in source audio, another gap,
+   a probe or a reset. The 20 ms row is an inclusive histogram edge
+   covering two packet periods. It is a descriptive cutoff.
+4. Use only completed windows containing an assembly for the three
+   phase means. Use `--media-timing` for detailed timings and counts,
+   including first renewal and ineligible fragments after an echo.
+
+Older reports can show probe times but cannot recover the missing
+ordinary return observations. The [comparison tests](../../RelayCore/Tests/RelayMetricsCompareTests/FreshnessSummaryTests.swift)
+cover incomplete recovery, invalid subsets, the exact 20 ms edge and
+a fresh handoff before any new assembly.
