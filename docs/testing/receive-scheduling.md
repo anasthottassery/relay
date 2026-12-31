@@ -1,5 +1,10 @@
 # Receiving bursts without adding playback delay
 
+[The device comparison](#5-two-physical-runs-on-24-ghz) found that Relay
+was already waiting for the next message through most of each long gap.
+Both the Mac and iPhone saw bursts. The early
+receive experiment remains off by default.
+
 ## 1. Separate a batch from normal fragmentation
 
 In ordinary compact mode one 10 ms stereo packet becomes two datagrams.
@@ -148,3 +153,119 @@ The Mac's receipt times establish only the spacing of the same grants.
 Run `swift test --package-path RelayCore --filter 'PacketSpacingTests|MediaTimingComparisonTests'`.
 All 11 checks passed, including endpoint resets, missing grants, exact
 interval edges and several compressed pairs inside one gap.
+
+## 5. Two physical runs on 2.4 GHz
+
+**31 December 2026. Keep normal receive ordering.** The listener heard
+frequent breaks with early requests, worse than the preceding session,
+then about the same breaks on normal settings. Dialogue stayed in sync
+in both runs. Neither run measured display offset or subjective fidelity.
+
+The same iPhone 13 Debug build (`2c0998c`) ran first with the launch
+argument and then without it. The running Mac sender stayed on the
+earlier packet-spacing build with interactive video priority. The test
+called for the same dialogue, iPhone speaker, screen awake and both
+devices on 2.4 GHz. The reports confirm speaker output, Video sync,
+16-bit compact stereo with channel copying off, 5 ms audio I/O, 1,440
+prime frames and a 30–100 ms deadline target. The Mac reported channel 1
+at 20 MHz in both samples. The phone's band was not measured independently.
+No system packet capture ran.
+
+### Check the whole stream first
+
+The requested clip was 30 seconds. The reports cover longer sessions.
+Each had one active interval and about 109 seconds of Mac submission
+timing. Each phone stream matched all 220 Mac report chunks. The two
+exports at stop and disconnect agreed on media counters and trace.
+Count each stream once.
+
+| Measurement | Earlier request | Normal request |
+| --- | ---: | ---: |
+| Mac signal sample | −71 dBm | −69 dBm |
+| Active consecutive callback pairs | 21,158 | 21,150 |
+| Callback intervals over 100 ms | 207 | 245 |
+| Mean time before requesting again in those gaps | 0.00081 ms | 0.583 ms |
+| Maximum time before requesting again in those gaps | 0.0018 ms | 1.582 ms |
+| Mean time from request to callback in those gaps | 154.017 ms | 151.321 ms |
+| Longest tick-free span in a fragment gap | 8.385 ms | 7.868 ms |
+| Mac audio submission intervals over 100 ms | 5 | 7 |
+| Phone grant issue intervals over 100 ms | 0 | 0 |
+| Mac grant arrival intervals over 100 ms | 321 | 310 |
+| Mac packets withheld without a fresh grant | 186 | 243 |
+| Slots with no source samples after repairs | 882 / 10,683 (8.26%) | 986 / 10,760 (9.16%) |
+| Playback underruns | 3 | 4 |
+
+Compute empty slots using the [Video sync comparison](../../RelayCore/Sources/RelayMetricsCompare/VideoComparison.swift).
+A repair that restores only the tail makes that slot partial. Several
+adjacent misses can sound like one break. An underrun counts a different
+failure where the renderer actually ran out of queued frames.
+
+Posting early removed almost all of the time before the next request.
+In normal mode this step already took less than 0.4% of the total
+sampled long-gap time. A pending request still waited about 151 ms on
+average. This rules out slow reposting as the main cost in this sample.
+There was only one run per setting, in a fixed order on a changing
+wireless link. The lower full-stream empty-slot rate in the first run
+cannot establish a treatment effect.
+
+### Match the bounded prefixes
+
+| Observation | Earlier request | Normal request |
+| --- | ---: | ---: |
+| Matched audio gaps over 100 ms with source spacing ≤20 ms | 74 | 81 |
+| Several audio IDs within 5 ms of return | 74 | 78 |
+| Of those, spread over more than 20 ms at the Mac | 68 | 71 |
+| Largest qualifying gap, Mac spacing → iPhone spacing | 15.855 → 306.010 ms | 9.865 → 318.280 ms |
+| Gaps containing an eligible return pair | 74 | 81 |
+| Gaps containing a compressed return pair | 58 | 66 |
+| Compressed grant pairs issued inside | 193 / 284 | 181 / 286 |
+| Compressed grant pairs issued outside | 349 / 768 | 347 / 757 |
+| Grant pairs touching gap boundaries, excluded | 144 | 159 |
+
+For example, the Mac accepted 21 consecutive grants in 1.456 ms in
+normal mode. The phone had issued them over 550.609 ms. The earlier
+saved trace also showed compressed returns in 44 of 61 covered gaps.
+The app's timer and return sends continued through many audio gaps.
+This evidence leaves OS scheduling, radio behavior and access point
+queueing unresolved. A submission or grant issue does not prove when
+the underlying network actually transmitted the message.
+
+### Replay the same input three ways
+
+Each range spans five tick phases of the same data. The last two
+columns count additional complete pairs available by their original
+handoff. These columns measure alternatives independently.
+
+| Trace | Windows | Packets per phase | Whole misses at phone spacing | Newly on time with 1 ms collapsed | Newly on time with 5 ms collapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous session | 14 | 2,528 | 188–202 | 0–1 | 0–2 |
+| Earlier request | 9 | 2,283 | 240–256 | 0–1 | 4–7 |
+| Normal request | 13 | 2,502 | 151–156 | 0–2 | 1–4 |
+
+Mac spacing gave zero whole or partial misses on all three inputs.
+Each replay includes only selected contiguous windows in the first
+8,192 events per endpoint, before repair. This explains why comparing
+two replay percentages as full-session rates would be misleading.
+The order of the two runs by misses even reverses between the samples.
+
+In normal mode at phase 3 ms, collapsing 5 ms made two additional pairs
+timely at the original deadlines. In adaptive replay, 49 handoffs moved
+earlier and 89 later. Whole misses rose from 153 to 154 and partial
+misses fell from one to zero. Faster handling cannot deliver audio
+during the preceding silence. Do not add buffering or reduce fidelity
+based on these results.
+
+**Next isolation test.** Compare the same two devices on another fixed
+2.4 GHz channel, holding router, 20 MHz width, positions, clip and
+settings constant. Alternate the conditions and repeat before drawing
+conclusions. Track both audio gaps and compressed return pairs. The
+question is whether the first callback after a gap arrives sooner.
+Changing the router requires a separate decision.
+
+All 259 package tests and 18 focused Release comparison tests passed.
+Debug and Release produced identical spacing, scheduling and timing
+summaries for each trace. The saved trace's original spacing replay
+remained byte-identical. Both signed apps verified. Running
+`bash scripts/compare-playout-revisions.sh 2dfd33a 4541a5c` matched all
+three deterministic render and timing digests. These checks cover
+playout code and synthetic samples, independently of the physical link.

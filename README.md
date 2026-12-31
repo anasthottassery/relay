@@ -86,6 +86,14 @@ swift run --package-path RelayCore relay-metrics-compare --replay-spacing phone.
 
 This uses synthetic samples and plays no audio. Compare the deadline misses under each schedule. The timing trace covers only the first 8,192 events per device. The [earlier investigation](docs/testing/delivery-gaps-20261230.md) explains how freshness checks can extend an interruption.
 
+To test how much faster processing could help **after packets start arriving again**, use the [receive scheduling replay](docs/testing/receive-scheduling.md#3-replay-a-faster-burst-against-the-original-deadlines).
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --replay-scheduling phone.json mac.json
+```
+
+In [two 2.4 GHz trials](docs/testing/receive-scheduling.md#5-two-physical-runs-on-24-ghz), asking for the next message earlier left frequent audible breaks. On the normal trace, even processing the first 5 ms of each returning burst instantly made only 1–4 additional packets available by their original deadlines out of 2,502. Relay keeps the normal receive order and existing audio settings.
+
 <details>
 <summary>More engineering notes</summary>
 
