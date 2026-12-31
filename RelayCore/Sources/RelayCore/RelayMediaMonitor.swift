@@ -202,6 +202,18 @@ package struct RelayMediaMonitor: Sendable {
         if elapsed > Self.longGap { incident("slowCompletion", sequence: sequence, duration: elapsed) }
     }
 
+    // Boundaries from the same callback queue. The second span can include
+    // queueing and earlier work even when a receive has already been posted.
+    package mutating func receiveCycle(previous: UInt64?, requested: UInt64, callback: UInt64) {
+        guard let previous, previous <= requested, requested <= callback else { return }
+        record("callbackToRequest", requested - previous)
+        record("requestToCallback", callback - requested)
+        if callback - previous > Self.longGap {
+            record("gapCallbackToRequest", requested - previous)
+            record("gapRequestToCallback", callback - requested)
+        }
+    }
+
     package mutating func tick(now: UInt64) {
         if let lastTick, now >= lastTick {
             record("receiverTickInterval", now - lastTick)

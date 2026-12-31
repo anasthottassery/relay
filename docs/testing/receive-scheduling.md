@@ -39,3 +39,39 @@ Faster processing after a burst begins cannot restore an elapsed deadline.
 Run `swift test --package-path RelayCore --filter 'PacketSpacingTests|PacketReplayTests|MediaTimingComparisonTests'`.
 All 12 tests passed, including same-packet halves, a 5 ms edge, a skipped
 fragment and interval changes on either side.
+
+## 2. Measure the receive loop on one socket
+
+`video-receive-schedule-v1` leaves the Mac alone. In a Debug iPhone
+build, time the start of a valid, active audio callback, the next call to
+`receiveMessage` and the next callback entry on that same queue. Do not
+bridge the first receive, a pause, reset, probe, invalid message or
+intervening non-audio callback. Stop and error paths do not post another
+receive. No change to timer frequency, queue priority or service class.
+
+| Stream timing | Boundary |
+| --- | --- |
+| `callbackToRequest` | Previous callback entry to requesting the next message |
+| `requestToCallback` | Just before that call to entry into its callback |
+| `gapCallbackToRequest`, `gapRequestToCallback` | Same two components restricted to callback intervals strictly over 100 ms |
+
+The two spans partition each sampled interval. Add totals only when counts
+match. Do not add maxima. Time after the request can include processing of
+the prior message, dispatch and DTLS work, an empty receive queue or the
+network path. It is not a measurement of radio delay. The older
+`fragmentGap` counter timestamps after validation, so it can differ near
+the cutoff. Only this experiment's interval uses callback entry twice.
+
+**EXPERIMENTAL.** Launch the Debug iPhone app once with
+`--relay-test-early-receive`. With receiver grants, Video sync, compact
+stereo and channel copying disabled it posts the next receive before
+processing the current message. Both callbacks run serially. There is
+still only one outstanding request, no parallel decoder and no extra
+packet buffer. Confirm `context.mediaReceiveOrder` is `beforeProcessing`.
+A normal launch restores `afterProcessing`. Release ignores the argument
+and omits the extra timing histograms.
+
+Run `swift test --package-path RelayCore --filter 'RelayMediaMonitorTests|RelayDatagramMediaTests|RelayDeliveryTraceTests'`.
+All 20 Debug tests passed. Four focused Release checks passed, covering
+the timing arithmetic, compact stereo, copied channels and the launch
+guard. Signed iPhone and Mac Debug builds passed verification.

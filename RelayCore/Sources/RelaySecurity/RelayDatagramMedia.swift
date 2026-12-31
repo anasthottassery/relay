@@ -268,10 +268,29 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private var grantInFlight = false
     private let compact16: Bool
     private let channelCopy: Bool
-    public init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
+    private let earlyReceive: Bool
+    #if DEBUG
+    private var lastActiveCallback: UInt64?
+    #endif
+
+    public convenience init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
                 format: RelayAudioFormat, metrics: RelayMetricsCollector, usesMediaGrants: Bool = false,
                 priority: RelayPlaybackPriority = .continuity, compact16: Bool = false,
                 channelCopy: Bool = false) throws {
+        try self.init(host: host, port: port, key: key, streamID: streamID, format: format,
+                      metrics: metrics, usesMediaGrants: usesMediaGrants, priority: priority,
+                      compact16: compact16, channelCopy: channelCopy, arguments: ProcessInfo.processInfo.arguments)
+    }
+
+    init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID, format: RelayAudioFormat,
+         metrics: RelayMetricsCollector, usesMediaGrants: Bool, priority: RelayPlaybackPriority,
+         compact16: Bool, channelCopy: Bool, arguments: [String]) throws {
+        #if DEBUG
+        earlyReceive = usesMediaGrants && priority == .video && compact16 && !channelCopy
+            && arguments.contains("--relay-test-early-receive")
+        #else
+        earlyReceive = false
+        #endif
         guard !channelCopy || compact16, !compact16 || (usesMediaGrants && RelayCompactPCM.supports(format)) else {
             throw MediaError.invalidFormat
         }
@@ -334,11 +353,21 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     }
     private func receive(onRepair: @escaping @Sendable (RelayPacket, UInt64) -> Void,
                          onFailure: @escaping @Sendable (String) -> Void) {
+        #if DEBUG
+        let requested = DispatchTime.now().uptimeNanoseconds
+        #endif
         connection.receiveMessage { [weak self] data, context, complete, error in
             guard let self, !self.stopped else { return }
             #if DEBUG
             let callback = DispatchTime.now().uptimeNanoseconds
+            let previous = self.lastActiveCallback
+            self.lastActiveCallback = nil
             #endif
+            // One outstanding receive in either mode. The next callback uses
+            // this same serial queue and cannot overtake the current decode.
+            if self.earlyReceive && error == nil {
+                self.receive(onRepair: onRepair, onFailure: onFailure)
+            }
             if let data, complete, self.usesMediaGrants,
                let echo = RelayMediaGrant.decode(data, streamID: self.reassembler.streamID), echo.probe {
                 self.metrics.recordTransportBytesReceived(data.count)
@@ -377,6 +406,8 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                    self.usesMediaGrants == (fragment.grantID != nil) {
                     if self.playoutEnabled && !self.freshness.probing {
                         #if DEBUG
+                        self.monitor.receiveCycle(previous: previous, requested: requested, callback: callback)
+                        self.lastActiveCallback = callback
                         self.monitor.traceFragment(sequence: fragment.sequence, index: fragment.index,
                                                    count: fragment.fragmentCount, now: callback)
                         #endif
@@ -428,7 +459,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 } else { self.metrics.recordMediaEvent(.invalidDatagrams) }
             }
             if let error { onFailure(error.localizedDescription) }
-            else { self.receive(onRepair: onRepair, onFailure: onFailure) }
+            else if !self.earlyReceive { self.receive(onRepair: onRepair, onFailure: onFailure) }
         }
     }
     private func sendGrantIfDue(now: UInt64) {
@@ -528,6 +559,9 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     }
 
     private func resetTimeline() {
+        #if DEBUG
+        lastActiveCallback = nil
+        #endif
         monitor.endInterval()
         diagnostics.endRun()
         reassembler = RelayLiveMediaBuffering.makeReassembler(streamID: reassembler.streamID, payloadBytes: reassembler.payloadBytes)
@@ -543,6 +577,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             metrics.publishMediaStream(monitor.report)
             return diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
              "deadlineInitialTargetMilliseconds": String(playbackPriority.initialPackets * 10),
+             "mediaReceiveOrder": earlyReceive ? "beforeProcessing" : "afterProcessing",
              "mediaWirePCM": compact16 ? "s16le" : "f32le",
              "channelCopy": channelCopy ? "enabled" : "disabled",
              "mediaGrantCadence": playbackPriority == .video ? "adaptive-50-25ms" : (usesMediaGrants ? "50ms" : "n/a"),

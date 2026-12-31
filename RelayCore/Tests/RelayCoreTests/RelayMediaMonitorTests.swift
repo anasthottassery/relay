@@ -2,6 +2,22 @@ import XCTest
 @testable import RelayCore
 
 final class RelayMediaMonitorTests: XCTestCase {
+    func testReceiveCycleSeparatesRearmAndPendingAcrossStrictGapBoundary() {
+        var m = RelayMediaMonitor(streamID: UUID())
+        m.receiveCycle(previous: nil, requested: 0, callback: 999_000_000)
+        m.receiveCycle(previous: 20, requested: 10, callback: 40)
+        m.receiveCycle(previous: 10, requested: 40, callback: 20)
+        m.receiveCycle(previous: 10, requested: 40, callback: 100_000_010)
+        XCTAssertNil(m.report.timings["gapRequestToCallback"])
+        m.receiveCycle(previous: 0, requested: 200_000, callback: 130_000_000)
+        m.receiveCycle(previous: 0, requested: 125_000_000, callback: 130_000_000)
+        XCTAssertEqual(m.report.timings["requestToCallback"]?.sampleCount, 3)
+        XCTAssertEqual(m.report.timings["callbackToRequest"]?.sampleCount, 3)
+        XCTAssertEqual(m.report.timings["gapCallbackToRequest"]?.sampleCount, 2)
+        XCTAssertEqual(m.report.timings["gapCallbackToRequest"]?.totalNanoseconds, 125_200_000)
+        XCTAssertEqual(m.report.timings["gapRequestToCallback"]?.totalNanoseconds, 134_800_000)
+    }
+
     func testSameCallbackGapWithAndWithoutTimerProgress() throws {
         var active = RelayMediaMonitor(streamID: UUID())
         active.fragment(sequence: 10, grantID: 1, now: 0)

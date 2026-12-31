@@ -29,7 +29,12 @@ final class RelayDatagramMediaTests: XCTestCase {
         try checkCompactTransport(copy: true)
     }
 
-    private func checkCompactTransport(copy: Bool) throws {
+    func testEarlyReceiveKeepsPCMAndRequiresOptInCompactDebug() throws {
+        try checkCompactTransport(copy: false, early: true)
+        try checkCompactTransport(copy: true, early: true)
+    }
+
+    private func checkCompactTransport(copy: Bool, early: Bool = false) throws {
         let stream = UUID(), key = RelayMediaKey.generate()
         let sent = RelayMetricsCollector(endpoint: .macEndpoint)
         let received = RelayMetricsCollector(endpoint: .iosEndpoint)
@@ -42,7 +47,8 @@ final class RelayDatagramMediaTests: XCTestCase {
         let format = try XCTUnwrap(RelayAudioFormat.standardCapabilities.first(where: RelayCompactPCM.supports))
         let receiver = try RelayDatagramReceiver(host: "127.0.0.1", port: XCTUnwrap(state.port),
             key: key, streamID: stream, format: format, metrics: received, usesMediaGrants: true,
-            priority: .video, compact16: true, channelCopy: copy)
+            priority: .video, compact16: true, channelCopy: copy,
+            arguments: early ? ["--relay-test-early-receive"] : [])
         defer { receiver.stop() }
         receiver.start(onReady: {}, onPacket: { state.append($0) }, onFailure: { state.fail($0) })
         XCTAssertEqual(state.serverReady.wait(timeout: .now() + 5), .success)
@@ -63,6 +69,16 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertEqual(receiver.diagnosticContext()["mediaWirePCM"], "s16le")
         XCTAssertEqual(receiver.diagnosticContext()["mediaGrantCadence"], "adaptive-50-25ms")
         XCTAssertEqual(receiver.diagnosticContext()["deadlineInitialTargetMilliseconds"], "30")
+        let context = receiver.diagnosticContext()
+        let times = received.snapshot().counters.lastMediaStream?.timings
+        #if DEBUG
+        XCTAssertEqual(context["mediaReceiveOrder"], early && !copy ? "beforeProcessing" : "afterProcessing")
+        XCTAssertEqual(times?["callbackToRequest"]?.sampleCount ?? 0, copy ? 0 : 1)
+        XCTAssertEqual(times?["requestToCallback"]?.sampleCount ?? 0, copy ? 0 : 1)
+        #else
+        XCTAssertEqual(context["mediaReceiveOrder"], "afterProcessing")
+        XCTAssertNil(times?["callbackToRequest"])
+        #endif
         sender.publishDiagnostics()
         for collector in [sent, received] {
             let trace = collector.snapshot().counters.lastMediaStream?.deliveryTrace
