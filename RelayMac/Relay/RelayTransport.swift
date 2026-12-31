@@ -1087,8 +1087,10 @@ final class RelayTransport {
 
         // A single unified-log entry can truncate a large JSON report. Only
         // export bounded timing data at disconnect, off the media worker.
+        let streamEncoder = JSONEncoder()
+        streamEncoder.outputFormatting = [.withoutEscapingSlashes]
         if let stream = metrics.snapshot().counters.lastMediaStream,
-           let data = try? JSONEncoder().encode(stream) {
+           let data = try? streamEncoder.encode(stream) {
             let id = stream.streamID.uuidString
             let size = 640
             let parts = (data.count + size - 1) / size

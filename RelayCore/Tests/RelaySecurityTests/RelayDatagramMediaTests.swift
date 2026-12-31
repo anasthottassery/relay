@@ -63,6 +63,19 @@ final class RelayDatagramMediaTests: XCTestCase {
         XCTAssertEqual(receiver.diagnosticContext()["mediaWirePCM"], "s16le")
         XCTAssertEqual(receiver.diagnosticContext()["mediaGrantCadence"], "adaptive-50-25ms")
         XCTAssertEqual(receiver.diagnosticContext()["deadlineInitialTargetMilliseconds"], "30")
+        sender.publishDiagnostics()
+        for collector in [sent, received] {
+            let trace = collector.snapshot().counters.lastMediaStream?.deliveryTrace
+            #if DEBUG
+            let rows = try XCTUnwrap(trace).events
+            XCTAssertTrue(rows.contains(where: \.isGrant))
+            let media = rows.filter { !$0.isGrant }
+            XCTAssertEqual(media.map(\.index).sorted(), copy ? [0] : [0, 1])
+            XCTAssertTrue(media.allSatisfy { $0.id == 6 })
+            #else
+            XCTAssertNil(trace)
+            #endif
+        }
         XCTAssertTrue(state.errors.isEmpty)
     }
 

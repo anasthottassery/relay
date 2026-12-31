@@ -4,6 +4,12 @@ import CryptoKit
 import Darwin
 import RelayCore
 
+#if DEBUG
+private let traceDelivery = true
+#else
+private let traceDelivery = false
+#endif
+
 /// One fresh key per stream, sent only over the paired TLS control connection.
 public enum RelayMediaKey {
     public static func generate() -> Data {
@@ -40,7 +46,7 @@ public final class RelayDatagramSender: @unchecked Sendable {
         self.channelCopy = channelCopy && compact16 && usesMediaGrants
         self.usesMediaGrants = usesMediaGrants
         self.streamID = streamID; self.key = key; self.metrics = metrics
-        monitor = RelayMediaMonitor(streamID: streamID)
+        monitor = RelayMediaMonitor(streamID: streamID, traceDelivery: traceDelivery)
     }
     public func start(onPort: @escaping @Sendable (UInt16) -> Void,
                       onReady: @escaping @Sendable () -> Void,
@@ -182,7 +188,12 @@ public final class RelayDatagramSender: @unchecked Sendable {
                 else { metrics.recordMediaEvent(bytes == 42 ? .copiedSilentPackets : .copiedChannelPackets) }
             }
             let submitted = DispatchTime.now().uptimeNanoseconds
-            for data in datagrams {
+            for index in datagrams.indices {
+                let data = datagrams[index]
+                #if DEBUG
+                monitor.traceFragment(sequence: packet.sequence, index: index, count: datagrams.count,
+                                      now: index == 0 ? submitted : DispatchTime.now().uptimeNanoseconds)
+                #endif
                 connection.send(content: data, completion: .contentProcessed { [weak self] error in
                     guard let self, !self.stopped else { return }
                     completion.remaining -= 1
@@ -267,7 +278,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         self.compact16 = compact16
         self.channelCopy = channelCopy
         playbackPriority = priority.resolved(usesMediaGrants: usesMediaGrants)
-        monitor = RelayMediaMonitor(streamID: streamID)
+        monitor = RelayMediaMonitor(streamID: streamID, traceDelivery: traceDelivery)
         diagnostics = RelayPlayoutDiagnostics(priority: playbackPriority)
         freshness = RelayMediaFreshness(priority: playbackPriority)
         self.usesMediaGrants = usesMediaGrants
@@ -325,6 +336,9 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                          onFailure: @escaping @Sendable (String) -> Void) {
         connection.receiveMessage { [weak self] data, context, complete, error in
             guard let self, !self.stopped else { return }
+            #if DEBUG
+            let callback = DispatchTime.now().uptimeNanoseconds
+            #endif
             if let data, complete, self.usesMediaGrants,
                let echo = RelayMediaGrant.decode(data, streamID: self.reassembler.streamID), echo.probe {
                 self.metrics.recordTransportBytesReceived(data.count)
@@ -362,6 +376,10 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                    fragment.totalBytes == self.reassembler.payloadBytes,
                    self.usesMediaGrants == (fragment.grantID != nil) {
                     if self.playoutEnabled && !self.freshness.probing {
+                        #if DEBUG
+                        self.monitor.traceFragment(sequence: fragment.sequence, index: fragment.index,
+                                                   count: fragment.fragmentCount, now: callback)
+                        #endif
                         self.monitor.fragment(sequence: fragment.sequence, grantID: fragment.grantID, now: now)
                     }
                     let age = self.freshness.age(of: fragment.grantID, now: now)

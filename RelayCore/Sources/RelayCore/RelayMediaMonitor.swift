@@ -16,6 +16,7 @@ public struct RelayMediaStreamReport: Codable, Equatable, Sendable {
     public fileprivate(set) var counts: [String: UInt64] = [:]
     public fileprivate(set) var incidents: [Incident] = []
     public fileprivate(set) var omittedIncidents: UInt64 = 0
+    public fileprivate(set) var deliveryTrace: RelayDeliveryTrace?
 }
 
 /// Owned by the existing serial media worker. No additional timer, dispatch
@@ -31,9 +32,26 @@ package struct RelayMediaMonitor: Sendable {
     static let incidentLimit = 128
     static let longGap: UInt64 = 100_000_000
 
-    package init(streamID: UUID) {
+    private var origin: UInt64?
+    private var interval: UInt64 = 0
+
+    package init(streamID: UUID, traceDelivery: Bool = false) {
         report = RelayMediaStreamReport(streamID: streamID)
         report.incidents.reserveCapacity(Self.incidentLimit)
+        if traceDelivery { report.deliveryTrace = RelayDeliveryTrace() }
+    }
+
+    package mutating func traceFragment(sequence: UInt32, index: Int, count: Int, now: UInt64) {
+        guard !listeningPaused else { return }
+        trace(id: UInt64(sequence), index: index, count: count, now: now)
+    }
+
+    private mutating func trace(id: UInt64, index: Int, count: Int, now: UInt64) {
+        guard report.deliveryTrace?.truncated == false else { return }
+        if origin == nil { origin = now }
+        guard let origin else { return }
+        report.deliveryTrace?.append(elapsed: now >= origin ? now - origin : .max,
+                                     id: id, interval: interval, index: index, count: count)
     }
 
     // Only fixed field names enter these dictionaries. Never key by packet ID.
@@ -128,9 +146,11 @@ package struct RelayMediaMonitor: Sendable {
 
     package mutating func grant(_ grant: RelayMediaGrant, now: UInt64, received: Bool) {
         guard !grant.probe, !listeningPaused else {
+            if grant.probe && previousOrdinary != nil { interval &+= 1 }
             previousOrdinary = nil
             return
         }
+        trace(id: grant.id, index: 0, count: 0, now: now)
         if let last = previousOrdinary, now >= last.time, grant.id > last.id {
             let interval = now - last.time
             record(received ? "grantArrivalInterval" : "grantIssueInterval", interval)
@@ -215,6 +235,7 @@ package struct RelayMediaMonitor: Sendable {
 
     /// Do not bridge an intentional pause or a reset with a synthetic gap.
     package mutating func endInterval() {
+        interval &+= 1
         lastComplete = nil
         previousOrdinary = nil
         lastRejection = nil
