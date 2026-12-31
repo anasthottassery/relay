@@ -114,3 +114,53 @@ reports or Wi-Fi debugging in Xcode cannot establish the media path.
    [display offset](lip-sync-fixture.md) if a numerical sync result is
    needed. A single pair is exploratory. Never label an unmeasured
    channel or a replay of another session as a physical network trial.
+
+## 3. Channel 1 baseline on 1 January 2027, local time
+
+The Mac used the same Debug app built for the receive scheduling test.
+CoreWLAN sampled channel 1 on 2.4 GHz at 20 MHz throughout the check.
+The three in-session readings ranged from −74 to −70 dBm, with noise
+reported at −97 dBm. Relay's UDP bytes sent on the Wi-Fi interface rose
+from 302 to 8,301,190 between samples. TCP used that interface as well.
+Only the Mac's band was measured independently.
+
+The listener heard frequent breaks with dialogue still in sync. The
+report identifies **Headphones** on the iPhone. Use the same headphones
+and clip on the comparison channel. The earlier speaker sessions provide
+context only. No numerical lip-sync or audio-fidelity measurement was made.
+
+The two phone exports agreed on stream and media events. They match
+the Mac session and all 220 report chunks. The phone reported one
+active interval, normal receive order, Video sync, 48 kHz stereo,
+16-bit compact transport without channel copying, 5 ms audio I/O,
+1,440 prime frames, 30–100 ms deadline targets and 400 ms freshness
+grants. The receiver scheduled 6,202 ten-millisecond audio slots.
+
+| Baseline metric | Count | Per 10,000 scheduled slots |
+| --- | ---: | ---: |
+| Active fragment gaps over 100 ms | 80 | 128.99 |
+| Empty slots after repairs | 433 | 698.16 |
+| Partial slots after repairs | 100 | 161.24 |
+| Playback underruns | 4 | 6.45 |
+| Backlog recoveries | 4 | 6.45 |
+
+Of 641 initially concealed slots, 48 already had some source audio.
+Whole repairs restored 102 and tail repairs moved 58 to partial, leaving
+433 empty (6.98%). Six partial repairs left 48 − 6 + 58 = 100 partial
+slots. Consecutive empty slots can belong to the same audible break.
+
+There were four Mac submission gaps over 100 ms. The phone issued
+grants with no intervals that long. The Mac saw 123 such grant gaps
+and withheld 153 audio packets without a fresh grant. The longest
+request-to-callback wait on the phone was 284 ms.
+
+In the bounded prefix, 37 of 42 qualifying audio gaps had multiple
+IDs within 5 ms of return. Of the 40 gaps with eligible grant pairs,
+26 also showed compressed grant delivery. Replay kept ten contiguous
+windows totaling 1,866 packets. Mac timing gave zero misses across
+five phases. Phone timing gave 122–129 whole misses and one to three
+partial misses before repairs. These counts describe the windows only.
+
+The sampler compiled with warnings treated as errors and confirmed
+channel 1 after the run. This baseline alone cannot establish whether
+changing the router channel helps.
