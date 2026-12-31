@@ -164,3 +164,80 @@ partial misses before repairs. These counts describe the windows only.
 The sampler compiled with warnings treated as errors and confirmed
 channel 1 after the run. This baseline alone cannot establish whether
 changing the router channel helps.
+
+## 4. Channel 11 compared with channel 1
+
+On 1 January 2027 we changed only the router's fixed 2.4 GHz channel
+from 1 to 11 for the second trial, then restored 1. The Mac confirmed
+20 MHz on both channels. Channel 11 signal readings were −78, −78 and
+−72 dBm. The Mac's UDP send counter for Relay on that Wi-Fi interface
+rose from 302 to 8,678,600 bytes. The phone's band was requested separately and is
+absent from the reports. Use the channel numbers as Mac observations.
+
+The same Mac process ran both trials. All 220 Mac chunks matched the
+phone stream in the second trial. Peer session IDs also agreed within
+each run. The 25 receiver configuration fields matched across trials,
+including normal receive order and headphones. Both used Video sync,
+48 kHz stereo, compact 16-bit transport, 30–100 ms deadline targets and
+a 400 ms grant limit. Both reported 19.19 ms output latency, which
+covers only one part of the path. The listener reported **frequent breaks and dialogue
+in sync on both channels**. No objective A/V offset or acoustic quality
+measurement was made.
+
+### Compare the full streams
+
+A slot is 10 ms of scheduled audio. Count slots with no original audio
+and those with some original audio separately after repair. Both can
+sound interrupted. An empty slot may contain predicted sound. Multiple
+consecutive slots can belong to a single audible break.
+
+| Measurement | Channel 1 | Channel 11 |
+| --- | ---: | ---: |
+| Scheduled slots | 6,202 | 5,776 |
+| Empty slots after repairs | 433 (6.98%) | 307 (5.32%) |
+| Partial slots after repairs | 100 (1.61%) | 157 (2.72%) |
+| Empty or partial slots | 533 (8.59%) | 464 (8.03%) |
+| Long fragment gaps per 10,000 slots | 128.99 | 122.92 |
+| Playback underruns per 10,000 slots | 6.45 | 6.93 |
+| Recoveries per 10,000 slots | 6.45 | 5.19 |
+| Runs of 6+ empty slots per 10,000 post-warmup slots before repairs | 74.61 | 42.21 |
+| Mean wait for a callback in long gaps | 151.38 ms | 141.12 ms |
+| Mean recovery to fresh output | 522.48 ms (4 events) | 169.99 ms (3 events) |
+
+Channel 11 had 543 initially concealed slots, including 121 partials.
+Whole repairs restored 76 and tail repairs moved 39 to partial. Three
+partials became complete. That leaves 543 − 121 − 76 − 39 = 307 empty
+and 121 + 39 − 3 = 157 partial. The phone recorded 24 long empty runs
+across 5,686 post-warmup slots. Both streams had four underruns. Use the counts
+to understand the denominators. Treating each slot as an independent
+trial would exaggerate confidence.
+
+The phone saw 71 active fragment gaps over 100 ms on channel 11,
+compared with 80 on channel 1. The Mac had four such submission gaps
+on each channel. The phone issued grants without any gaps that long
+in either run. The Mac saw 130 long grant arrival gaps on channel 11
+and 123 on channel 1. It withheld 75 packets without a fresh grant on
+channel 11 and 153 on channel 1.
+
+### Replay each bounded prefix separately
+
+Channel 11 had 47 matching long receiver gaps with at most 20 ms
+between the same submissions at the Mac. In 41 cases multiple audio
+IDs arrived within 5 ms of the return. In 35 of 47 covered gaps,
+[return messages also arrived in bursts](receive-scheduling.md#4-did-the-phone-keep-sending-during-each-audio-gap).
+The Mac submitted one matched pair 8.998 ms apart. Their iPhone
+callbacks were 229.055 ms apart.
+
+| Replay at five tick phases | Channel 1 | Channel 11 |
+| --- | ---: | ---: |
+| Eligible windows | 10 | 6 |
+| Matched complete packets per phase | 1,866 | 1,210 |
+| Whole and partial misses at sender spacing | 0 | 0 |
+| Whole misses at receiver spacing | 122–129 | 64–65 |
+| Partial misses at receiver spacing | 1–3 | 0–1 |
+
+Each replay holds its own packet membership fixed. The prefixes cover
+different windows and exclude discontinuities. No phase is another
+listening trial. Within each trace, receiver timing alone reproduced
+misses before repair. The experiment cannot locate the delay at a
+specific radio, access point or operating-system queue.
