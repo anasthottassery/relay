@@ -75,3 +75,45 @@ Run `swift test --package-path RelayCore --filter 'RelayMediaMonitorTests|RelayD
 All 20 Debug tests passed. Four focused Release checks passed, covering
 the timing arithmetic, compact stereo, copied channels and the launch
 guard. Signed iPhone and Mac Debug builds passed verification.
+
+## 3. Replay a faster burst against the original deadlines
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --replay-scheduling phone.json mac.ndjson
+```
+
+Use the same [paired windows and synthetic samples](packet-spacing.md#3-replay-identical-fragments-with-two-schedules)
+as `--replay-spacing`. The baseline uses the phone's callback spacing.
+For each gap **over** 100 ms inside a window, keep the first returning
+callback exactly in place. Give all subsequent fragments observed within
+1 ms of that return its timestamp. Repeat with 5 ms. Use the original
+times to choose each group. A fragment 5.001 ms after the return stays
+put even if a neighbor arrived 1 µs earlier. Never move a packet between
+windows or manufacture a missing match.
+
+This is deliberately optimistic. It asks what could change if those
+followers were already queued and could be processed instantly. We have
+no evidence that all of them were ready. A saved trace cannot predict a
+different socket's first callback.
+
+Read the output in two ways.
+
+- **Fixed handoff.** Count packets whose second fragment first becomes
+  available by the original simulated handoff tick. The windows contain
+  ordered pairs. The arrival of the second completes the pair. This
+  measures timing eligibility only. It promises neither successful
+  assembly nor an audible repair.
+- **Adaptive replay.** Run the normal Video sync deadline code again
+  with the modified arrival times. Compare whole and partial misses
+  before late repair. Count earlier and later handoffs against the same
+  sequences in the baseline. Clock adaptation can shift later deadlines,
+  even with identical settings. A lower miss count alone does not establish
+  preserved lip sync.
+
+Run `swift test --package-path RelayCore --filter 'PacketReplayTests|PacketSpacingTests|MediaTimingComparisonTests'`.
+The 16 checks include strict gap boundaries, inclusive drain edges,
+no chaining and an unchanged steady stream across all five phases.
+In one fixture the first outage grows the target. The next burst starts
+at 1,060 ms and its followers arrive at 1,064 ms. Moving them ahead of
+the 1,062 ms tick supplies one additional whole packet without moving
+any handoff. Earlier missing slots stay missing.

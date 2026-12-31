@@ -28,19 +28,20 @@ private func averageOccupancyFrames(_ playback: RelayPlaybackMetrics?) -> Double
     return Double(playback.totalOccupancyFrames) / Double(playback.occupancySamples)
 }
 
-if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--replay-spacing"].contains(command) {
+if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--replay-spacing", "--replay-scheduling"].contains(command) {
     guard CommandLine.arguments.count == 4 else {
-        fputs("Usage: relay-metrics-compare --media-timing|--replay-spacing phone.json mac.json|mac.ndjson\n", stderr)
+        fputs("Usage: relay-metrics-compare --media-timing|--replay-spacing|--replay-scheduling phone.json mac.json|mac.ndjson\n", stderr)
         exit(64)
     }
     do {
         let phone = try loadReport(at: CommandLine.arguments[2])
         let mac = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[3]))
         let comparison = try MediaTimingComparison(phoneReport: phone, macData: mac)
-        if command == "--replay-spacing" {
-            print(try PacketReplay(comparison: comparison, context: phone.context).summary())
-        } else {
+        if command == "--media-timing" {
             print(comparison.summary)
+        } else {
+            let replay = try PacketReplay(comparison: comparison, context: phone.context)
+            print(try command == "--replay-spacing" ? replay.summary() : replay.schedulingSummary())
         }
         exit(0)
     } catch {

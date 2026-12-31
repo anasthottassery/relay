@@ -43,13 +43,55 @@ struct PacketReplay {
     private static let pcm = (0..<960).map { Float($0 - 480) / 1024 }.withUnsafeBytes { Data($0) }
 
     func score(using schedule: KeyPath<Pair, RelayDeliveryTrace.Event>, phaseMS: Int) throws -> Score {
+        try simulate(using: schedule, phaseMS: phaseMS, drainUS: 0).score
+    }
+
+    // Keep the first observation after a stall exactly where it was. Group
+    // by distance from that observation, never from a moved timestamp.
+    static func draining(_ times: [UInt32], withinUS: UInt32) -> [UInt32] {
+        guard withinUS > 0 else { return times }
+        var result = times
+        var head: UInt32?
+        for i in times.indices.dropFirst() {
+            if times[i] - times[i - 1] > 100_000 { head = times[i] }
+            if let head, times[i] - head <= withinUS { result[i] = head }
+        }
+        return result
+    }
+
+    struct Handoff {
+        let tick: UInt64
+        let lastFragment: UInt64
+    }
+
+    struct Run {
+        var score = Score()
+        var handoffs = [Handoff]()
+
+        // Each replay emits the exact same sequences in window order or fails.
+        // A moving playout clock can otherwise disguise a later deadline as a win.
+        func changes(from recorded: Run) -> (newlyOnTime: Int, earlier: Int, later: Int) {
+            var newlyOnTime = 0, earlier = 0, later = 0
+            for (a, b) in zip(recorded.handoffs, handoffs) {
+                if a.lastFragment > a.tick && b.lastFragment <= a.tick { newlyOnTime += 1 }
+                if b.tick < a.tick { earlier += 1 }
+                if b.tick > a.tick { later += 1 }
+            }
+            return (newlyOnTime, earlier, later)
+        }
+    }
+
+    func simulate(using schedule: KeyPath<Pair, RelayDeliveryTrace.Event>, phaseMS: Int,
+                  drainUS: UInt32) throws -> Run {
         guard (0..<5).contains(phaseMS) else { throw Invalid("Invalid tick phase.") }
-        var result = Score()
+        var result = Run()
         for window in windows {
             let id = UUID()
             var assembly = RelayLiveMediaBuffering.makeReassembler(streamID: id, payloadBytes: 3840)
             var clock = RelayLiveMediaBuffering.makePlayout(payloadBytes: 3840, reclaimDelay: true, priority: .video)
             let first = window[0][keyPath: schedule]
+            let arrivals = Self.draining(window.map { $0[keyPath: schedule].microseconds - first.microseconds },
+                                         withinUS: drainUS)
             let packets = window.count / 2
             var next = 0, emitted = 0
             var fragments = [Data]()
@@ -59,7 +101,7 @@ struct PacketReplay {
                 guard tick <= limit else { throw Invalid("Replay exceeded its virtual time limit.") }
                 while next < window.count {
                     let event = window[next][keyPath: schedule]
-                    let arrival = UInt64(event.microseconds - first.microseconds) * 1_000
+                    let arrival = UInt64(arrivals[next]) * 1_000
                     if arrival > tick { break }
                     if event.index == 0 {
                         let packet = RelayPacket(type: .audio, sequence: event.id, payload: Self.pcm)
@@ -82,15 +124,38 @@ struct PacketReplay {
                     guard slot.packet.sequence == first.id &+ UInt32(emitted) else {
                         throw Invalid("Playout resynchronized outside the selected sequence range.")
                     }
-                    result.slots += 1
-                    if slot.retainedPartialFrames > 0 { result.partial += 1 }
-                    else if slot.concealed { result.whole += 1 }
+                    // Windows contain consecutive, in-order pairs. The second
+                    // fragment sets availability, even if it arrives after this tick.
+                    let last = UInt64(arrivals[emitted * 2 + 1]) * 1_000
+                    result.handoffs.append(Handoff(tick: tick, lastFragment: last))
+                    result.score.slots += 1
+                    if slot.retainedPartialFrames > 0 { result.score.partial += 1 }
+                    else if slot.concealed { result.score.whole += 1 }
                     emitted += 1
                 }
                 tick += 5_000_000
             }
         }
         return result
+    }
+
+    func schedulingSummary() throws -> String {
+        var lines = ["Matched compact stereo · \(windows.count) windows of at least 100 packets",
+                     "Phase (ms) | slots | drain (ms) | whole / partial | newly on time at original tick | earlier / later handoffs"]
+        for phase in 0..<5 {
+            let recorded = try simulate(using: \.destination, phaseMS: phase, drainUS: 0)
+            for ms in [0, 1, 5] {
+                let run = ms == 0 ? recorded : try simulate(using: \.destination, phaseMS: phase,
+                                                            drainUS: UInt32(ms) * 1_000)
+                let delta = run.changes(from: recorded)
+                lines.append("\(phase) | \(run.score.slots) | \(ms) | \(run.score.whole) / \(run.score.partial)" +
+                             " | \(delta.newlyOnTime) | \(delta.earlier) / \(delta.later)")
+            }
+        }
+        lines.append("0 = recorded iPhone timing. Collapse only the first 1 or 5 ms after a gap >100 ms.")
+        lines.append("Whole / partial uses adaptive playout before repairs. Newly on time measures fragment availability only.")
+        lines.append("First return unchanged. Synthetic replay without grant expiry, hardware or audio output.")
+        return lines.joined(separator: "\n")
     }
 
     func summary() throws -> String {
