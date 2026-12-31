@@ -18,6 +18,9 @@ struct PacketSpacing {
         let sourceUS: UInt32
         let destinationUS: UInt32
         let followingWithin5ms: Int
+        let distinctIDs: Int
+        let sourceSpanUS: UInt32
+        let destinationSpanUS: UInt32
     }
 
     struct Pair {
@@ -85,12 +88,28 @@ struct PacketSpacing {
             }
             startsRun = false
             guard elapsed > 100_000 else { continue }
-            let following = b[(i + 1)...].prefix {
-                $0.interval == current.interval && $0.microseconds - current.microseconds <= 5_000
+            // Follow the returning record for one nominal playout tick. Stop
+            // at the first unmatched edge. Two halves of one PCM packet alone
+            // do not demonstrate that several packets arrived in a burst.
+            var end = i
+            var ids = 1
+            while end + 1 < b.count {
+                let next = b[end + 1]
+                let offset = end + 1 - i
+                guard next.interval == current.interval,
+                      next.microseconds - current.microseconds <= 5_000,
+                      Self.consecutive(b[end], next),
+                      positions[Key(next)] == q + offset,
+                      a[q + offset].interval == a[q].interval else { break }
+                if next.id != b[end].id { ids += 1 }
+                end += 1
             }
+            let sourceSpan = a[q + (end - i)].microseconds - a[q].microseconds
             gaps.append(Gap(previous: previous, returning: current,
                             sourceUS: a[q].microseconds - a[p].microseconds,
-                            destinationUS: elapsed, followingWithin5ms: following.count))
+                            destinationUS: elapsed, followingWithin5ms: end - i,
+                            distinctIDs: ids, sourceSpanUS: sourceSpan,
+                            destinationSpanUS: b[end].microseconds - current.microseconds))
         }
     }
 
@@ -111,13 +130,22 @@ struct PacketSpacing {
                 "\(prompt.count) spaced ≤\(threshold / 1000) ms at source",
             "Excluded gaps · \(ambiguous) missing or ambiguous, \(discontinuous) discontinuous, \(reordered) reversed"
         ]
+        let bursts = prompt.filter { $0.distinctIDs > 1 }
+        let compressed = bursts.filter { $0.sourceSpanUS > 20_000 }
+        lines.append("Within 5 ms of return · \(bursts.count) with multiple consecutive IDs, " +
+                     "\(compressed.count) spanning >20 ms at source")
+        if let largest = bursts.max(by: { $0.sourceSpanUS < $1.sourceSpanUS }) {
+            let times = String(format: "%.3f → %.3f ms", Double(largest.sourceSpanUS) / 1000,
+                               Double(largest.destinationSpanUS) / 1000)
+            lines.append("Largest source span · \(largest.distinctIDs) IDs, \(times)")
+        }
         if let worst = prompt.max(by: { $0.destinationUS < $1.destinationUS }) {
             let ids = [worst.previous, worst.returning].map {
                 grants ? String($0.id) : "\($0.id)[\($0.index)]"
             }.joined(separator: " → ")
             let spacing = String(format: "%.3f → %.3f ms", Double(worst.sourceUS) / 1000,
                                  Double(worst.destinationUS) / 1000)
-            lines.append("Largest of these delays in arrival spacing · \(ids), source → destination \(spacing), " +
+            lines.append("Largest qualifying arrival gap · \(ids), source → destination \(spacing), " +
                          "\(worst.followingWithin5ms) more within 5 ms")
         }
         return lines

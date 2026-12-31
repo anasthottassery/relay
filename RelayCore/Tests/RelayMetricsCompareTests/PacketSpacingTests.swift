@@ -44,6 +44,30 @@ final class PacketSpacingTests: XCTestCase {
         XCTAssertEqual(duplicate.matched, 2)
     }
 
+    func testPostGapBatchRequiresConsecutiveMatchedIDsOnBothSides() throws {
+        let a = try trace([(1, 1, 0), (2, 0, 10), (2, 1, 10), (3, 0, 32), (3, 1, 33)])
+        let b: [Row] = [(1, 1, 0), (2, 0, 140), (2, 1, 141), (3, 0, 145), (3, 1, 146)]
+        let result = try PacketSpacing(source: a, destination: trace(b), grants: false)
+        let g = try XCTUnwrap(result.gaps.first)
+        XCTAssertEqual(g.distinctIDs, 2)
+        XCTAssertEqual(g.sourceSpanUS, 22_000)
+        XCTAssertEqual(g.destinationSpanUS, 5_000)
+        XCTAssertTrue(result.summary.joined().contains("1 spanning >20 ms"))
+        let cut = try PacketSpacing(source: a, destination: trace(b, resetAt: 3), grants: false)
+        XCTAssertEqual(cut.gaps.first?.distinctIDs, 1)
+        let skipped = try PacketSpacing(source: a, destination: trace([b[0], b[1], b[3]]), grants: false)
+        XCTAssertEqual(skipped.gaps.first?.followingWithin5ms, 0)
+    }
+
+    func testGrantBatchDoesNotCrossSenderReset() throws {
+        let a: [Row] = [(50, -1, 0), (51, -1, 50), (52, -1, 100), (53, -1, 150)]
+        let b = try trace([(50, -1, 0), (51, -1, 150), (52, -1, 150), (53, -1, 152)])
+        let result = try PacketSpacing(source: trace(a, resetAt: 3), destination: b, grants: true)
+        XCTAssertEqual(result.gaps.first?.distinctIDs, 2)
+        XCTAssertEqual(result.gaps.first?.sourceSpanUS, 50_000)
+        XCTAssertEqual(result.gaps.first?.destinationSpanUS, 0)
+    }
+
     func testGrantNamespaceAndExactThreshold() throws {
         let a = try trace([(1, -1, 0), (1, 0, 25), (2, -1, 50), (3, -1, 100)])
         let b = try trace([(1, -1, 0), (2, -1, 100), (3, -1, 201)])
