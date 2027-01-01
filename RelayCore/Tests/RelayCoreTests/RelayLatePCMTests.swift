@@ -12,6 +12,49 @@ final class RelayLatePCMTests: XCTestCase {
         .init(packet: packet(sequence, value: 0, frames: frames, stereo: stereo), concealed: true, retainedPartialFrames: 0)
     }
 
+    #if DEBUG
+    func testTraceFollowsActualCopiesConsumptionDiscardsAndPausedRings() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video)
+        XCTAssertTrue(ring.write(miss(11)))
+        XCTAssertTrue(ring.write(.init(packet: packet(12), concealed: true, retainedPartialFrames: 240)))
+        XCTAssertTrue(ring.write(miss(13)))
+        ring.traceTreatment(13, kind: .continuation)
+        XCTAssertTrue(ring.write(miss(14)))
+        XCTAssertTrue(ring.offerRepair(packet(11)))
+        XCTAssertTrue(ring.offerRepair(packet(12)))
+        var left = [Float](repeating: 0, count: 240)
+        XCTAssertEqual(ring.render(frameCount: 240, left: &left), 240)
+        let consumed = Int(ring.snapshot().consumedFrames)
+        ring.traceExpiredOffer(13)
+        XCTAssertTrue(ring.offerRepair(packet(14)))
+        ring.requestDiscard()
+        XCTAssertEqual(ring.render(frameCount: 240, left: &left), 0)
+        let result = try XCTUnwrap(ring.stoppedPacketTrace())
+        XCTAssertEqual(result.rowsV1.map(\.repair), [.whole, .partial, .none, .none])
+        XCTAssertEqual(result.rowsV1.map(\.consumedFrames), [consumed, 0, 0, 0])
+        XCTAssertEqual(result.rowsV1.map(\.discardedFrames), [480 - consumed, 480, 480, 480])
+        XCTAssertEqual(result.rowsV1.map(\.offer), [.queued, .queued, .expired, .queued])
+        XCTAssertEqual(result.rowsV1.map(\.fill), [.empty, .partial, .continuation, .empty])
+        let metrics = RelayMetricsCollector(endpoint: .iosEndpoint)
+        let id = UUID()
+        let report = RelayMediaMonitor(streamID: id).report
+        metrics.recordStoppedRender(result, streamID: id)
+        metrics.publishMediaStream(report)
+        XCTAssertEqual(metrics.snapshot().counters.lastMediaStream?.packetRender, result)
+        let next = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video)
+        XCTAssertTrue(next.write(miss(15)))
+        metrics.recordStoppedRender(try XCTUnwrap(next.stoppedPacketTrace()), streamID: id)
+        metrics.publishMediaStream(report)
+        XCTAssertEqual(metrics.snapshot().counters.lastMediaStream?.packetRender?.rowsV1.map(\.sequence), [11,12,13,14,15])
+        metrics.publishMediaStream(RelayMediaMonitor(streamID: UUID()).report)
+        XCTAssertNil(metrics.snapshot().counters.lastMediaStream?.packetRender)
+        metrics.beginRun()
+        metrics.publishMediaStream(report)
+        XCTAssertNil(metrics.snapshot().counters.lastMediaStream?.packetRender)
+    }
+    #endif
+
     func testLateTailKeepsConsumedAndFilterFramesAndFitsExactlyInTheSlot() throws {
         guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
         for frames in [441, 480] {
@@ -32,6 +75,12 @@ final class RelayLatePCMTests: XCTestCase {
             XCTAssertEqual(left, right.map { -$0 })
             XCTAssertEqual(ring.repairedTailFrames, UInt64(frames - 32) - before.consumedFrames)
             XCTAssertEqual(ring.repairedTailPackets, 1)
+            #if DEBUG
+            let repair = try XCTUnwrap(ring.stoppedPacketTrace()?.rowsV1.first)
+            XCTAssertEqual(repair.repair, .tail)
+            XCTAssertEqual(repair.replacedFrames, Int(ring.repairedTailFrames))
+            XCTAssertEqual(repair.sequence, 0)
+            #endif
             XCTAssertEqual(ring.repairedWholePackets, 0)
             XCTAssertEqual(ring.repairedPartialPackets, 0)
             XCTAssertFalse(ring.offerRepair(packet(0, frames: frames, stereo: true)))

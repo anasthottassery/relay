@@ -82,15 +82,40 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         let packet = output.packet
         guard packet.payload.count == framesPerPacket * channelCount * 4 else { return false }
         let start = written.load(ordering: .relaxed)
-        guard write(packet.payload, catchingUp: packet.isCatchingUp) else { return false }
+        let accepted = write(packet.payload, catchingUp: packet.isCatchingUp)
+        #if DEBUG
+        if output.concealed {
+            repairs?.trace.wrote(packet.sequence, start: start, partial: output.retainedPartialFrames > 0, accepted: accepted)
+        }
+        #endif
+        guard accepted else { return false }
         if output.concealed { repairs?.remember(output, start: start) }
         return true
     }
 
     /// Producer only. Never enqueue a late packet as new playback.
     public func offerRepair(_ packet: RelayPacket) -> Bool {
-        repairs?.offer(packet, tail: read.load(ordering: .acquiring)) ?? false
+        let queued = repairs?.offer(packet, tail: read.load(ordering: .acquiring)) ?? false
+        #if DEBUG
+        repairs?.trace.offered(packet.sequence, result: queued ? .queued : .refused)
+        #endif
+        return queued
     }
+
+    #if DEBUG
+    public func traceTreatment(_ sequence: UInt32, kind: RelayPCMConcealment.Kind) {
+        repairs?.trace.treatment(sequence, kind: kind)
+    }
+
+    public func traceExpiredOffer(_ sequence: UInt32) {
+        repairs?.trace.offered(sequence, result: .expired)
+    }
+
+    /// Only after detaching the producer and stopping the audio engine.
+    public func stoppedPacketTrace() -> RelayPacketRender? {
+        repairs?.trace.snapshot(tail: read.load(ordering: .acquiring), frames: framesPerPacket)
+    }
+    #endif
 
     /// Producer only. A full ring refuses the entire new packet; it never moves
     /// the consumer cursor or overwrites samples that the audio thread may read.
@@ -134,7 +159,12 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
         protectedLookahead = 0
         let tail = read.load(ordering: .relaxed)
         // A callback already in progress may have consumed past the boundary.
-        if cutoff &- tail <= UInt64(maximumFrames) { read.store(cutoff, ordering: .releasing) }
+        if cutoff &- tail <= UInt64(maximumFrames) {
+            #if DEBUG
+            if cutoff > tail { repairs?.trace.rendered(.discard(start: tail, end: cutoff)) }
+            #endif
+            read.store(cutoff, ordering: .releasing)
+        }
         primed = false
         renderTarget = baseTargetFrames
         fractionalPosition = 0

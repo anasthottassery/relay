@@ -56,6 +56,9 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
             let beforeWrite = DispatchTime.now().uptimeNanoseconds
             let written = ring.write(prepared)
             let afterWrite = DispatchTime.now().uptimeNanoseconds
+            #if DEBUG
+            if output.concealed { ring.traceTreatment(output.packet.sequence, kind: kind) }
+            #endif
             if !written {
                 concealment?.reset()
                 metrics.recordPlaybackBufferOverflow(chunkCount: 1, frameCount: Int(format.framesPerPacket))
@@ -80,8 +83,14 @@ nonisolated final class RelayIOSPlaybackWriter: @unchecked Sendable {
 
     func offerRepair(_ packet: RelayPacket, validThrough expiry: UInt64) {
         queue.sync {
-            guard let ring, DispatchTime.now().uptimeNanoseconds <= expiry,
-                  ring.offerRepair(packet) else { return }
+            guard let ring else { return }
+            guard DispatchTime.now().uptimeNanoseconds <= expiry else {
+                #if DEBUG
+                ring.traceExpiredOffer(packet.sequence)
+                #endif
+                return
+            }
+            guard ring.offerRepair(packet) else { return }
             metrics.recordMediaEvent(.lateRepairSubmissions)
         }
     }

@@ -59,3 +59,29 @@ The timeline can re-anchor, so repeated decisions are marked ambiguous.
 Counts include events beyond coverage. A truncated trace cannot justify a
 whole-run conclusion. A live export can still gain late fragments. Use
 the stopped export for conclusions about the last observation.
+
+## 3. Did the renderer use the original samples?
+
+A missed position has three more independent outcomes.
+
+1. The writer either refused the slot or published partial audio, a generated
+   continuation, a fade or an empty replacement. The grant can expire before a
+   late packet reaches the writer. The ring can also refuse an offer.
+2. A queued offer competes with the read cursor and the interpolation window.
+   Only the render thread knows whether a copy happened. It records whole,
+   partial or tail replacement at the copy site. Tail counts include the blend.
+3. Even a successful copy may be discarded during a reset. The stopped
+   snapshot joins writes, copies and actual cursor jumps by absolute ring
+   position. Consumed frames measure source cursor advancement after removing
+   discarded ranges. Unread samples at stop are neither consumed nor discarded.
+   Interpolation lookahead and downstream hardware prevent an exact claim
+   about which samples a person heard.
+
+The Debug producer stores up to 8,192 missed writes per ring. The render
+thread appends at most 8,192 copy or discard events into preallocated
+storage, publishing a count atomically. Ordinary rendering writes no trace
+event. There is no clock read, file access, dispatch or lock in this path.
+After writer detach and engine stop, the control queue builds the rows.
+Paused rings accumulate under the same stream UUID up to 8,192 rows. A new
+stream cannot inherit an older stream's repairs. Event overflow makes cursor
+coverage unknown. A missing renderer row is never proof of no repair.

@@ -148,6 +148,9 @@ public final class RelayMetricsCollector: @unchecked Sendable {
     private var startedAt = Date()
     private var startedUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
     private var counters = RelayMetricsCounters()
+    #if DEBUG
+    private var stoppedRender: (id: UUID, trace: RelayPacketRender)?
+    #endif
 
     public init(endpoint: RelayMetricsEndpoint) {
         self.endpoint = endpoint
@@ -162,6 +165,9 @@ public final class RelayMetricsCollector: @unchecked Sendable {
         startedAt = Date()
         startedUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         counters = RelayMetricsCounters()
+        #if DEBUG
+        stoppedRender = nil
+        #endif
     }
 
     public func recordSendCompleted(
@@ -215,8 +221,29 @@ public final class RelayMetricsCollector: @unchecked Sendable {
     }
 
     package func publishMediaStream(_ report: RelayMediaStreamReport) {
-        lock.withLock { counters.lastMediaStream = report }
+        lock.withLock {
+            counters.lastMediaStream = report
+            #if DEBUG
+            if stoppedRender?.id == report.streamID {
+                counters.lastMediaStream?.packetRender = stoppedRender?.trace
+            }
+            #endif
+        }
     }
+
+    #if DEBUG
+    // Pausing retires a ring without retiring the negotiated stream. The
+    // receiver and player can publish in either order during shutdown.
+    public func recordStoppedRender(_ trace: RelayPacketRender, streamID: UUID) {
+        lock.withLock {
+            if stoppedRender?.id == streamID { stoppedRender?.trace.append(trace) }
+            else { stoppedRender = (streamID, trace) }
+            if counters.lastMediaStream?.streamID == streamID {
+                counters.lastMediaStream?.packetRender = stoppedRender?.trace
+            }
+        }
+    }
+    #endif
 
     public func recordMediaEvent(_ event: RelayMediaEvent, count: UInt64 = 1) {
         lock.lock()

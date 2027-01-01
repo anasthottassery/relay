@@ -150,7 +150,8 @@ final class RelayTransport {
         var failure: String?
         if listeningState.phase == .playing {
             do {
-                try mediaPlayer.start(format: format, priority: mediaReceiver.playbackPriority)
+                try mediaPlayer.start(format: format, priority: mediaReceiver.playbackPriority,
+                                      streamID: activeMacAudioStreamRequestID)
                 mediaReceiver.setPlayoutEnabled(true)
             } catch {
                 listeningState.pause(reason: .audioUnavailable)
@@ -713,7 +714,8 @@ final class RelayTransport {
                         streamID: message.requestID, format: format, metrics: metrics,
                         usesMediaGrants: offer.usesMediaGrants == true, priority: .preferred,
                         compact16: offer.usesCompactPCM == true, channelCopy: offer.usesChannelCopy == true)
-                    try mediaPlayer.start(format: format, priority: receiver.playbackPriority)
+                    try mediaPlayer.start(format: format, priority: receiver.playbackPriority,
+                                          streamID: message.requestID)
                     mediaReceiver = receiver
                     activeMacAudioFormat = format
                     activeMacAudioStreamRequestID = message.requestID

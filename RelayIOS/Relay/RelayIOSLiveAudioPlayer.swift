@@ -11,6 +11,9 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
     private var ring: RelayPCMRenderRing?
     private let writer: RelayIOSPlaybackWriter
     private var ownsSession = false
+    #if DEBUG
+    private var traceStreamID: UUID?
+    #endif
     private var last = RelayPCMRenderSnapshot()
     private var lastWhole: UInt64 = 0
     private var lastPartial: UInt64 = 0
@@ -23,7 +26,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         writer = RelayIOSPlaybackWriter(metrics: metrics)
     }
 
-    func start(format: RelayAudioFormat, priority: RelayPlaybackPriority) throws {
+    func start(format: RelayAudioFormat, priority: RelayPlaybackPriority, streamID: UUID?) throws {
         try queue.sync {
             stopLocked()
             guard format.isValidForRelayV1,
@@ -66,6 +69,9 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
                 throw error
             }
             self.engine = engine; self.ring = ring
+            #if DEBUG
+            traceStreamID = streamID
+            #endif
             last = RelayPCMRenderSnapshot()
             lastWhole = 0; lastPartial = 0
             lastTails = 0; lastTailFrames = 0
@@ -105,6 +111,12 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         writer.detach()
         engine?.stop()
         observe()
+        #if DEBUG
+        if let traceStreamID, let trace = ring?.stoppedPacketTrace() {
+            metrics.recordStoppedRender(trace, streamID: traceStreamID)
+        }
+        traceStreamID = nil
+        #endif
         if ring != nil {
             metrics.recordPlaybackBufferSample(occupancyFrames: 0,
                 targetFrames: last.targetFrames, arrivalJitterEstimateNanoseconds: 0)

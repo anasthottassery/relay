@@ -13,6 +13,9 @@ final class RelayPCMRepairs: @unchecked Sendable {
     }
 
     private static let capacity = 4
+    #if DEBUG
+    let trace = RelayRenderRecorder()
+    #endif
     private let packetFrames: Int
     private let channels: Int
     private let ringFrames: Int
@@ -132,6 +135,9 @@ final class RelayPCMRepairs: @unchecked Sendable {
             if first < remaining * channels {
                 samples.update(from: src.advanced(by: first), count: remaining * channels - first)
             }
+            #if DEBUG
+            trace.rendered(.repair(start: hole.start, frames: packetFrames - prefix))
+            #endif
             if prefix > 0 {
                 tails.wrappingAdd(1, ordering: .relaxed)
                 tailFrames.wrappingAdd(UInt64(packetFrames - prefix), ordering: .relaxed)
