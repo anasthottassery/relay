@@ -28,7 +28,7 @@ struct PacketSpacing {
         let destination: Event
     }
 
-    // Contiguous, matched fragment runs. A missing or ambiguous observation
+    // Contiguous, matched fragment or grant runs. A missing or ambiguous observation
     // ends the run. Replay must never interpolate across a cut.
     private(set) var runs = [[Pair]]()
     private var grantPairs = [(start: Event, end: Event, compressed: Bool)]()
@@ -65,7 +65,7 @@ struct PacketSpacing {
             let q = positions[Key(current)]
             var startsRun = true
             defer {
-                if !grants, let q {
+                if let q {
                     if startsRun { runs.append([]) }
                     runs[runs.count - 1].append(Pair(source: a[q], destination: current))
                 }

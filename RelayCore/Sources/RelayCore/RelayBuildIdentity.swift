@@ -6,7 +6,7 @@ public enum RelayBuildIdentity {
     #elseif os(iOS)
     public static let current = "video-repair-reserve"
     #elseif DEBUG
-    public static let current = "video-packet-journey-v1"
+    public static let current = "video-grant-delivery-v1"
     #else
     public static let current = "video-receive-schedule-v1"
     #endif

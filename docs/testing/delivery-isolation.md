@@ -55,3 +55,61 @@ send completion alone cannot prove radio delivery. The [cable observation](chann
 and [older paired timing check](media-delivery-scheduling.md#paired-capture-result-usb-attached-same-wi-fi-audio-path)
 are useful controls with different limitations. Neither identifies which
 hop caused a new gap. Preserve the audio format and playback deadlines.
+
+## 2. How old is a returning grant?
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --grant-delivery phone.json mac.ndjson
+```
+
+The phone issues a grant. The Mac can tag new audio with it only if
+receipt precedes capture. The Mac rejects captures at 80 ms and grants
+at 300 ms since receipt. The phone checks the original grant against
+its 400 ms lifetime using its own clock. An ID arriving at the Mac
+can already have spent much of this lifetime in transit.
+
+For the last grant before a gap, call its ID B. For each consecutive ID
+K in the first 5 ms of returning grants, compute
+
+```text
+growth(K) = (MacAccepted[K] − MacAccepted[B])
+          − (phoneIssued[K] − phoneIssued[B])
+```
+
+With similar clock rates this is the change in delivery time relative
+to B. Clock offsets cancel. Positive growth gives a lower estimate of
+time already spent because B also took time to arrive. Allow for clock
+rate error and microsecond rounding near the limit. The offline count
+uses **strictly greater** than the reported limit. It neither labels
+audio as rejected nor proves that a smaller increase is safe.
+
+### What happened during the 594.983 ms submission gap?
+
+* Phone grants 895 and 896 were issued 55.017 ms apart. The Mac accepted
+  them 871.027 ms apart. Growth was 816.010 ms. The Mac still submitted
+  30 packets in the gap. Across the run, the longest phone grant send
+  completion took 3.415 ms, which only describes local progress.
+* IDs 896–912 covered 469.983 ms of phone time and arrived over 0.867 ms
+  on the Mac. For IDs 896–910, growth alone exceeded 400 ms. This was
+  the only such burst in the reserve prefix. Channel 11 had two IDs in
+  one burst. The other four prefixes had none.
+* [Per-packet records](delivery-batching.md) show the phone rejecting
+  expired audio on 895, the Mac withholding sequences 3125–3181 on
+  expired grants, then waiting at 3182–3183 after probe 919. Submission
+  resumed at 3184 on grant 920. There is no evidence that using the
+  first ID in the returning burst would have made that audio timely.
+
+From Mac Debug `video-grant-delivery-v1`, `--isolate-delivery` separates
+callback-to-next-request work from request-to-next-callback wait for
+accepted ordinary grants. Probes, pauses and invalid callbacks break the
+measurement. These are aggregate timings, independent of the trace prefix.
+The pending span includes OS scheduling. Older reports show unavailable.
+
+**Decision.** Keep the freshness windows, probe rules and cadence fixed.
+Delayed grants can explain a long stop in submissions. The many gaps
+between regularly submitted audio fragments still require a separate
+delivery explanation. Relaxing the expiry rule risks replaying stale audio.
+
+Validation covered 31 focused Debug tests including encrypted loopback,
+a fixed 5 ms burst window, exact limit, missing IDs and resets. The
+signed Mac Debug build passed verification.

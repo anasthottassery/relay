@@ -154,6 +154,23 @@ package struct RelayMediaMonitor: Sendable {
         if now >= current.start { record("unfinishedRecovery", now - current.start) }
     }
 
+    #if DEBUG
+    private var previousGrantCallback: UInt64?
+
+    // Only compare consecutive callbacks that both accepted ordinary grants.
+    // The pending span includes the OS stack and queue scheduling.
+    package mutating func grantReceiveCycle(requested: UInt64, callback: UInt64, ordinary: Bool) {
+        guard ordinary, !listeningPaused, requested <= callback else {
+            previousGrantCallback = nil
+            return
+        }
+        defer { previousGrantCallback = callback }
+        guard let previousGrantCallback, previousGrantCallback <= requested else { return }
+        record("grantCallbackToRequest", requested - previousGrantCallback)
+        record("grantRequestToCallback", callback - requested)
+    }
+    #endif
+
     private var previousOrdinary: (id: UInt64, time: UInt64)?
     private var lastRejection: RelayCaptureGrants.Rejection?
     private var listeningPaused = false
@@ -278,6 +295,7 @@ package struct RelayMediaMonitor: Sendable {
     /// Do not bridge an intentional pause or a reset with a synthetic gap.
     package mutating func endInterval() {
         #if DEBUG
+        previousGrantCallback = nil
         abandonReturn(.reset)
         #endif
         interval &+= 1

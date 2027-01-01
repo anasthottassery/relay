@@ -28,9 +28,9 @@ private func averageOccupancyFrames(_ playback: RelayPlaybackMetrics?) -> Double
     return Double(playback.totalOccupancyFrames) / Double(playback.occupancySamples)
 }
 
-if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--freshness", "--packet-journeys", "--delivery-batches", "--isolate-delivery", "--replay-spacing", "--replay-scheduling"].contains(command) {
+if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--freshness", "--packet-journeys", "--delivery-batches", "--isolate-delivery", "--grant-delivery", "--replay-spacing", "--replay-scheduling"].contains(command) {
     guard CommandLine.arguments.count == 4 else {
-        fputs("Usage: relay-metrics-compare --media-timing|--freshness|--packet-journeys|--delivery-batches|--isolate-delivery|--replay-spacing|--replay-scheduling phone.json mac.json|mac.ndjson\n", stderr)
+        fputs("Usage: relay-metrics-compare --media-timing|--freshness|--packet-journeys|--delivery-batches|--isolate-delivery|--grant-delivery|--replay-spacing|--replay-scheduling phone.json mac.json|mac.ndjson\n", stderr)
         exit(64)
     }
     do {
@@ -39,6 +39,15 @@ if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--
         let comparison = try MediaTimingComparison(phoneReport: phone, macData: mac)
         if command == "--media-timing" {
             print(comparison.summary)
+        } else if command == "--grant-delivery" {
+            guard phone.context["mediaFreshness"] == "v2 receiver grants",
+                  let limit = UInt32(phone.context["mediaGrantLimitMilliseconds"] ?? ""), limit > 0,
+                  let p = comparison.phone.deliveryTrace, let m = comparison.mac.deliveryTrace else {
+                throw MediaTimingComparison.Invalid("Expected Debug grant traces and a recorded grant limit.")
+            }
+            let grants = GrantDelivery(phone: p, mac: m, limitMS: limit)
+            guard grants.matched >= 2 else { throw MediaTimingComparison.Invalid("Insufficient matched grants.") }
+            print(grants.summary)
         } else if command == "--isolate-delivery" {
             print(try comparison.isolationSummary())
         } else if command == "--delivery-batches" {

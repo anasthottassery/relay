@@ -2,6 +2,25 @@ import XCTest
 @testable import RelayCore
 
 final class RelayMediaMonitorTests: XCTestCase {
+    #if DEBUG
+    func testGrantReceiveTimingDoesNotBridgeProbesPausesOrInvalidSamples() {
+        var m = RelayMediaMonitor(streamID: UUID())
+        m.grantReceiveCycle(requested: 0, callback: 12, ordinary: true)
+        m.grantReceiveCycle(requested: 20, callback: 200, ordinary: true)
+        m.grantReceiveCycle(requested: 220, callback: 300, ordinary: false)
+        m.grantReceiveCycle(requested: 350, callback: 400, ordinary: true)
+        m.listeningChanged(paused: true)
+        m.grantReceiveCycle(requested: 410, callback: 500, ordinary: true)
+        m.listeningChanged(paused: false)
+        m.grantReceiveCycle(requested: 550, callback: 600, ordinary: true)
+        m.grantReceiveCycle(requested: 810, callback: 800, ordinary: true)
+        m.grantReceiveCycle(requested: 850, callback: 900, ordinary: true)
+        XCTAssertEqual(m.report.timings["grantCallbackToRequest"]?.sampleCount, 1)
+        XCTAssertEqual(m.report.timings["grantCallbackToRequest"]?.totalNanoseconds, 8)
+        XCTAssertEqual(m.report.timings["grantRequestToCallback"]?.totalNanoseconds, 180)
+    }
+    #endif
+
     func testReceiveCycleSeparatesRearmAndPendingAcrossStrictGapBoundary() {
         var m = RelayMediaMonitor(streamID: UUID())
         m.receiveCycle(previous: nil, requested: 0, callback: 999_000_000)

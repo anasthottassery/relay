@@ -68,6 +68,31 @@ final class PacketSpacingTests: XCTestCase {
         XCTAssertEqual(missing.excluded, 1)
     }
 
+    func testGrantGrowthUsesPreGapReferenceAndMeasuredLimit() throws {
+        let phone = try trace([(3,-1,0),(4,-1,50),(5,-1,100),(6,-1,150),(7,-1,200),(8,-1,250)])
+        let mac = try trace([(3,-1,0),(4,-1,495),(5,-1,500),(6,-1,500),(7,-1,501),(8,-1,502)],
+                            base: 999_999_999_999)
+        let analysis = GrantDelivery(phone: phone, mac: mac, limitMS: 400)
+        let b = try XCTUnwrap(analysis.bursts.first)
+        XCTAssertEqual(b.growthUS, 445_000)
+        XCTAssertEqual(b.last, 6) // Include exactly 5 ms. Never follow a sliding window.
+        XCTAssertEqual(b.beyondLimit, 1) // ID 5 is exactly 400 ms above the reference.
+        XCTAssertEqual(b.issueSpanUS, 100_000)
+        XCTAssertEqual(b.receiptSpanUS, 5_000)
+        XCTAssertEqual(GrantDelivery(phone: phone, mac: mac, limitMS: 500).bursts.first?.beyondLimit, 0)
+    }
+
+    func testGrantBurstCannotCrossProbeResetOrMissingID() throws {
+        let a: [Row] = [(1,-1,0),(2,-1,40),(3,-1,80),(5,-1,120)]
+        let b: [Row] = [(1,-1,0),(2,-1,610),(3,-1,611),(5,-1,612)]
+        let cut = try GrantDelivery(phone: trace(a, resetAt: 2), mac: trace(b), limitMS: 400)
+        XCTAssertEqual(cut.bursts.first?.last, 2)
+        let jump = try GrantDelivery(phone: trace(a), mac: trace(b), limitMS: 400)
+        XCTAssertEqual(jump.bursts.first?.last, 3)
+        let reset = try GrantDelivery(phone: trace(a), mac: trace(b, resetAt: 1), limitMS: 400)
+        XCTAssertTrue(reset.bursts.isEmpty)
+    }
+
     func testSpacingAcrossWrapWithUnrelatedOriginsAndBurst() throws {
         let sender = try trace([(.max, 1, 0), (0, 0, 10), (0, 1, 10), (1, 0, 20)])
         let phone = try trace([(.max, 1, 0), (0, 0, 150), (0, 1, 151), (1, 0, 156)], base: 50_000_000_000)

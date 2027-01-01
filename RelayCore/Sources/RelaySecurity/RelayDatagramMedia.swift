@@ -101,19 +101,32 @@ public final class RelayDatagramSender: @unchecked Sendable {
     }
 
     private func receiveGrant(onFailure: @escaping @Sendable (String) -> Void) {
+        #if DEBUG
+        let requested = DispatchTime.now().uptimeNanoseconds
+        #endif
         connection?.receiveMessage { [weak self] data, _, complete, error in
             guard let self, !self.stopped else { return }
+            #if DEBUG
+            let callback = DispatchTime.now().uptimeNanoseconds
+            var ordinary = false
+            #endif
             if let data, complete {
                 self.metrics.recordTransportBytesReceived(data.count)
                 if let grant = RelayMediaGrant.decode(data, streamID: self.streamID) {
                     let now = DispatchTime.now().uptimeNanoseconds
                     if self.grants.receive(grant, now: now) {
+                        #if DEBUG
+                        ordinary = !grant.probe
+                        #endif
                         self.metrics.recordMediaEvent(.mediaGrantsReceived)
                         if grant.probe { self.echoProbe(data) }
                         self.monitor.grant(grant, now: now, received: true)
                     }
                 }
             }
+            #if DEBUG
+            self.monitor.grantReceiveCycle(requested: requested, callback: callback, ordinary: ordinary)
+            #endif
             if let error { onFailure(error.localizedDescription) }
             else { self.receiveGrant(onFailure: onFailure) }
         }
