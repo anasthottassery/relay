@@ -28,9 +28,9 @@ private func averageOccupancyFrames(_ playback: RelayPlaybackMetrics?) -> Double
     return Double(playback.totalOccupancyFrames) / Double(playback.occupancySamples)
 }
 
-if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--freshness", "--packet-journeys", "--delivery-batches", "--replay-spacing", "--replay-scheduling"].contains(command) {
+if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--freshness", "--packet-journeys", "--delivery-batches", "--isolate-delivery", "--replay-spacing", "--replay-scheduling"].contains(command) {
     guard CommandLine.arguments.count == 4 else {
-        fputs("Usage: relay-metrics-compare --media-timing|--freshness|--packet-journeys|--delivery-batches|--replay-spacing|--replay-scheduling phone.json mac.json|mac.ndjson\n", stderr)
+        fputs("Usage: relay-metrics-compare --media-timing|--freshness|--packet-journeys|--delivery-batches|--isolate-delivery|--replay-spacing|--replay-scheduling phone.json mac.json|mac.ndjson\n", stderr)
         exit(64)
     }
     do {
@@ -39,6 +39,8 @@ if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--
         let comparison = try MediaTimingComparison(phoneReport: phone, macData: mac)
         if command == "--media-timing" {
             print(comparison.summary)
+        } else if command == "--isolate-delivery" {
+            print(try comparison.isolationSummary())
         } else if command == "--delivery-batches" {
             guard phone.context["mediaWirePCM"] == "s16le", phone.context["channelCopy"] == "disabled",
                   let a = comparison.mac.deliveryTrace, let b = comparison.phone.deliveryTrace else {

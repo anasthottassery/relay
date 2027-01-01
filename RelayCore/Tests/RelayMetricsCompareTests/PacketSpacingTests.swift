@@ -43,6 +43,31 @@ final class PacketSpacingTests: XCTestCase {
         XCTAssertTrue(duplicate.windows.isEmpty)
     }
 
+    func testIsolatesReturnWithoutCrossClockSubtractionOrTouchingEdges() throws {
+        let mac = try trace([(1,1,0),(2,0,10),(2,1,11)])
+        let phone = try trace([(1,1,0),(5,-1,0),(6,-1,50),(7,-1,75),(8,-1,130),(2,0,130),(2,1,131)],
+                              base: 90_000_000_000)
+        let result = DeliveryIsolation(source: mac, destination: phone, grants: false)
+        let gap = try XCTUnwrap(result.observations.first)
+        XCTAssertEqual(gap.oppositeSends, 2)
+        XCTAssertEqual(gap.longestQuietUS, 55_000)
+        XCTAssertEqual(gap.spacingIncreaseUS, 120_000)
+    }
+
+    func testReverseCountsPacketsOnceAndCutsAtResetOrMissingGrant() throws {
+        let phone = try trace([(7,-1,0),(8,-1,55)])
+        let rows: [Row] = [(7,-1,0),(9,0,10),(9,1,11),(10,0,20),(8,-1,410)]
+        let result = try DeliveryIsolation(source: phone, destination: trace(rows), grants: true)
+        XCTAssertEqual(result.observations.first?.oppositeSends, 2)
+        XCTAssertEqual(result.observations.first?.longestQuietUS, 390_000)
+        let cut = try DeliveryIsolation(source: phone, destination: trace(rows, resetAt: 2), grants: true)
+        XCTAssertTrue(cut.observations.isEmpty)
+        let missing = try DeliveryIsolation(source: trace([(7,-1,0),(9,-1,55)]),
+                                            destination: trace([(7,-1,0),(9,-1,410)]), grants: true)
+        XCTAssertTrue(missing.observations.isEmpty)
+        XCTAssertEqual(missing.excluded, 1)
+    }
+
     func testSpacingAcrossWrapWithUnrelatedOriginsAndBurst() throws {
         let sender = try trace([(.max, 1, 0), (0, 0, 10), (0, 1, 10), (1, 0, 20)])
         let phone = try trace([(.max, 1, 0), (0, 0, 150), (0, 1, 151), (1, 0, 156)], base: 50_000_000_000)
