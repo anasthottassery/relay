@@ -131,3 +131,32 @@ rejects unmatched writes exceeding the remaining receiver miss count.
 This difference mattered on the first physical trial. The receiver details
 covered 352 of 357 positions and the ring still had all five remaining
 outcomes. An inner join alone would have dropped two successful repairs.
+
+## 5. Reproduce the six-packet burst without changing playback
+
+The field data for sequences 958–963 showed four queued repairs followed
+by two refusals. Only the third and fourth queued copies succeeded, one
+tail of 452 frames and one whole packet. Can the existing four-slot repair
+queue produce this shape even though the last two packets are still usable?
+
+```sh
+swift test --package-path RelayCore --filter testSixLatePacketsCanExhaustRepairSlotsBeforeTheNextRender
+```
+
+The test uses six synthetic slots. The first is partial. The other five
+start empty. Both runs apply repairs with the read cursor at frame 956 and
+32 frames of protected interpolation lookahead. The test varies the cursor
+seen when the writer offers repairs. The numbers deliberately reproduce
+the observed tail length. They are not measured device cursor values.
+
+* If the writer still sees frame zero, the first four offers fill the
+  queue. At application time the first two are unusable. The final two
+  never got a slot.
+* If the writer already sees frame 956, the same two old offers are
+  rejected before consuming capacity. All four newer packets can be
+  repaired at the same final cursor. The protected samples are identical.
+
+This isolates a possible scheduling interaction. The original device trace
+cannot distinguish a full queue from a slot that became unwritable.
+It would be premature to increase render work or buffering based on
+this demonstration alone.

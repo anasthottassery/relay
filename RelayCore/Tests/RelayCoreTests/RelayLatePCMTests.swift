@@ -156,6 +156,39 @@ final class RelayLatePCMTests: XCTestCase {
         XCTAssertTrue(out.allSatisfy { $0 == 0 })
     }
 
+    func testSixLatePacketsCanExhaustRepairSlotsBeforeTheNextRender() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        // Reproduce the *shape* of the channel 1 burst at 958...963. These
+        // cursors are synthetic. The field trace did not record their values.
+        func burst(advanceBeforeOffers: Bool) -> ([Bool], [Float]) {
+            let repairs = RelayPCMRepairs(packetFrames: 480, channels: 1, ringFrames: 11_520, allowTails: true)
+            var samples = [Float](repeating: 0, count: 16_384)
+            let tail: UInt64 = 956
+            for n in 0..<6 {
+                let output = RelayDeadlinePlayout.Output(packet: packet(UInt32(958 + n), value: 0),
+                    concealed: true, retainedPartialFrames: n == 0 ? 240 : 0)
+                repairs.remember(output, start: UInt64(n * 480))
+            }
+            let offers = (0..<6).map { n in
+                repairs.offer(packet(UInt32(958 + n)), tail: advanceBeforeOffers ? tail : 0)
+            }
+            repairs.apply(to: &samples, mask: 16_383, tail: tail, lookahead: 32)
+            XCTAssertEqual(repairs.appliedTails, 1)
+            XCTAssertEqual(repairs.appliedTailFrames, 452)
+            XCTAssertEqual(repairs.appliedWhole, advanceBeforeOffers ? 3 : 1)
+            XCTAssertEqual(repairs.appliedPartial, 0)
+            return (offers, samples)
+        }
+
+        let waiting = burst(advanceBeforeOffers: false)
+        let advanced = burst(advanceBeforeOffers: true)
+        XCTAssertEqual(waiting.0, [true, true, true, true, false, false])
+        XCTAssertEqual(advanced.0, [false, false, true, true, true, true])
+        XCTAssertEqual(waiting.1.prefix(4 * 480), advanced.1.prefix(4 * 480))
+        XCTAssertTrue(waiting.1[1920..<2880].allSatisfy { $0 == 0 })
+        XCTAssertTrue(advanced.1[1920..<2880].allSatisfy { $0 == 0.25 })
+    }
+
     func testBacklogDiscardRejectsPublishedAndPendingRepairsAndLimitsBurstWork() throws {
         guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
         let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video)
