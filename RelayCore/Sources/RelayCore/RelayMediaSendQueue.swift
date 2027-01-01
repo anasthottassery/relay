@@ -11,6 +11,9 @@ public struct RelayMediaSendQueue: Sendable {
     public let maximumPendingAgeNanoseconds: UInt64
     private var budget: RelayAudioSendBudget
     private var pending: [Entry] = []
+    #if DEBUG
+    package var dispatchTrace: RelayPacketDispatch?
+    #endif
     public var pendingCount: Int { pending.count }
     public var inFlightCount: Int { budget.count }
     public var count: Int { pending.count + budget.count }
@@ -31,12 +34,21 @@ public struct RelayMediaSendQueue: Sendable {
     public mutating func enqueue(_ packets: [RelayPacket], now: UInt64) -> Int {
         var dropped = discardExpired(now: now)
         for packet in packets {
+            #if DEBUG
+            dispatchTrace?.record(packet.sequence, .pending)
+            #endif
             guard packet.type == .audio, !packet.payload.isEmpty,
                   packet.payload.count <= RelayMediaDatagram.maximumPacketBytes else {
+                #if DEBUG
+                dispatchTrace?.record(packet.sequence, .invalid)
+                #endif
                 dropped += 1; continue
             }
             if count == capacity {
                 dropped += 1
+                #if DEBUG
+                dispatchTrace?.record(pending.first?.packet.sequence ?? packet.sequence, .evicted)
+                #endif
                 guard !pending.isEmpty else { continue }
                 pending.removeFirst()
             }
@@ -48,7 +60,13 @@ public struct RelayMediaSendQueue: Sendable {
     @discardableResult
     public mutating func discardExpired(now: UInt64) -> Int {
         let previous = pending.count
-        pending.removeAll { now >= $0.enqueuedAt && now - $0.enqueuedAt >= maximumPendingAgeNanoseconds }
+        pending.removeAll { entry in
+            let expired = now >= entry.enqueuedAt && now - entry.enqueuedAt >= maximumPendingAgeNanoseconds
+            #if DEBUG
+            if expired { dispatchTrace?.record(entry.packet.sequence, .queueExpired) }
+            #endif
+            return expired
+        }
         return previous - pending.count
     }
 
@@ -60,6 +78,9 @@ public struct RelayMediaSendQueue: Sendable {
     package mutating func nextTimedSubmission() -> (token: UUID, packet: RelayPacket, enqueuedAt: UInt64)? {
         guard !pending.isEmpty, let token = budget.reserve() else { return nil }
         let entry = pending.removeFirst()
+        #if DEBUG
+        dispatchTrace?.record(entry.packet.sequence, .inFlight)
+        #endif
         return (token, entry.packet, entry.enqueuedAt)
     }
 

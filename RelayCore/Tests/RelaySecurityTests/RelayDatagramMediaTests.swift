@@ -148,6 +148,11 @@ final class RelayDatagramMediaTests: XCTestCase {
         sender.publishDiagnostics()
         let phone = try XCTUnwrap(received.snapshot().counters.lastMediaStream)
         let mac = try XCTUnwrap(sent.snapshot().counters.lastMediaStream)
+        #if DEBUG
+        XCTAssertEqual(mac.packetDispatch?[2], .completed)
+        #else
+        XCTAssertNil(mac.packetDispatch)
+        #endif
         let gaps = phone.incidents.filter { $0.kind == "fragmentGap" }
         let blocked = try XCTUnwrap(gaps.first { $0.sequence == 2 }?.longestTickGapNS)
         let quiet = try XCTUnwrap(gaps.first { $0.sequence == 3 }?.longestTickGapNS)

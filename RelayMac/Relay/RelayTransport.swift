@@ -1092,7 +1092,12 @@ final class RelayTransport {
         if let stream = metrics.snapshot().counters.lastMediaStream,
            let data = try? streamEncoder.encode(stream) {
             let id = stream.streamID.uuidString
+            #if DEBUG
+            // Preserve the reader's 256-part bound even with a full dispatch trace.
+            let size = max(640, (data.count + 255) / 256)
+            #else
             let size = 640
+            #endif
             let parts = (data.count + size - 1) / size
             for index in 0..<parts {
                 let chunk = String(decoding: data[(index * size)..<min(data.count, (index + 1) * size)], as: UTF8.self)

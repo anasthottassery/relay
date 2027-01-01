@@ -45,6 +45,9 @@ public final class RelayDatagramSender: @unchecked Sendable {
         self.compact16 = compact16 && usesMediaGrants
         self.channelCopy = channelCopy && compact16 && usesMediaGrants
         self.usesMediaGrants = usesMediaGrants
+        #if DEBUG
+        if usesMediaGrants { sendQueue.dispatchTrace = RelayPacketDispatch() }
+        #endif
         self.streamID = streamID; self.key = key; self.metrics = metrics
         monitor = RelayMediaMonitor(streamID: streamID, traceDelivery: traceDelivery)
     }
@@ -166,7 +169,12 @@ public final class RelayDatagramSender: @unchecked Sendable {
                 case .success(let id): grantID = id
                 case .failure(let reason):
                     monitor.rejected(reason, sequence: packet.sequence, grantID: grants.lastReceivedID)
-                    admissionLock.withLock { sendQueue.complete(submission.token) }
+                    admissionLock.withLock {
+                        #if DEBUG
+                        sendQueue.dispatchTrace?.record(packet.sequence, reason.dispatchState)
+                        #endif
+                        sendQueue.complete(submission.token)
+                    }
                     monitor.dequeued(enqueuedAt: submission.enqueuedAt, capturedAt: packet.capturedAt, now: dequeued)
                     metrics.recordMediaEvent(.senderWithoutFreshGrant)
                     recordDrops(1)
@@ -176,7 +184,12 @@ public final class RelayDatagramSender: @unchecked Sendable {
             let datagrams = RelayMediaDatagram.encode(packet: packet, streamID: streamID, grantID: grantID,
                                                       compact16: compact16, channelCopy: channelCopy)
             guard !datagrams.isEmpty else {
-                admissionLock.withLock { sendQueue.complete(submission.token) }
+                admissionLock.withLock {
+                    #if DEBUG
+                    sendQueue.dispatchTrace?.record(packet.sequence, .encodingFailed)
+                    #endif
+                    sendQueue.complete(submission.token)
+                }
                 metrics.recordMediaEvent(.invalidMediaPayload)
                 recordDrops(1)
                 continue
@@ -201,7 +214,12 @@ public final class RelayDatagramSender: @unchecked Sendable {
                     if completion.remaining == 0 {
                         self.monitor.completed(sequence: packet.sequence, submittedAt: submitted,
                                                now: DispatchTime.now().uptimeNanoseconds)
-                        self.admissionLock.withLock { self.sendQueue.complete(submission.token) }
+                        self.admissionLock.withLock {
+                            #if DEBUG
+                            self.sendQueue.dispatchTrace?.record(packet.sequence, completion.failed ? .sendFailed : .completed)
+                            #endif
+                            self.sendQueue.complete(submission.token)
+                        }
                         if completion.failed { self.metrics.recordSendFailure() }
                         else { self.metrics.recordSendCompleted(type: .audio, payloadBytes: packet.payload.count,
                             encodedPacketBytes: bytes, framedBytes: bytes) }
@@ -223,7 +241,7 @@ public final class RelayDatagramSender: @unchecked Sendable {
         dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             stopped = true; ready = false
-            metrics.publishMediaStream(monitor.report)
+            publishSender()
             admissionLock.withLock {
                 acceptsPackets = false
                 sendQueue.reset()
@@ -235,7 +253,17 @@ public final class RelayDatagramSender: @unchecked Sendable {
     /// For a manual export during an active stream. Stop publishes automatically.
     public func publishDiagnostics() {
         dispatchPrecondition(condition: .notOnQueue(queue))
-        queue.sync { metrics.publishMediaStream(monitor.report) }
+        queue.sync { publishSender() }
+    }
+
+    private func publishSender() {
+        #if DEBUG
+        var report = monitor.report
+        report.packetDispatch = admissionLock.withLock { sendQueue.dispatchTrace }
+        metrics.publishMediaStream(report)
+        #else
+        metrics.publishMediaStream(monitor.report)
+        #endif
     }
 
     private final class SendCompletion: @unchecked Sendable {

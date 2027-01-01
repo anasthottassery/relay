@@ -17,6 +17,7 @@ public struct RelayMediaStreamReport: Codable, Equatable, Sendable {
     public fileprivate(set) var incidents: [Incident] = []
     public fileprivate(set) var omittedIncidents: UInt64 = 0
     public fileprivate(set) var deliveryTrace: RelayDeliveryTrace?
+    public package(set) var packetDispatch: RelayPacketDispatch?
 }
 
 /// Owned by the existing serial media worker. No additional timer, dispatch
