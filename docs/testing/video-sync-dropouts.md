@@ -23,8 +23,9 @@ their original offsets. A 5 ms callback does not always consume exactly
 - The absolute frame position distinguishes a slot from later storage reuse.
   Only a wholly missing slot with at least 1 ms left qualifies for a tail.
   Never splice a partial slot after playback starts. It may have valid samples.
-- The existing queue still holds at most four repairs. The render loop does
-  no allocation or waiting. No repair advances the read or write cursor.
+- The original queue held four offers. The [reserve update](delivery-batching.md#4-keep-the-copy-budget-fixed)
+  still caps copies at four. The renderer never allocates or waits. No
+  repair advances the read or write cursor.
 - Count tails and their restored frame spans separately. A tail includes
   its blend and cannot also count as a complete repair. These counters
   describe an edit before render, not a guarantee that the listener heard it.

@@ -91,3 +91,37 @@ the writer's actual decision, without estimating eligibility from timestamps.
 The writer's existing expiry check runs first. The render thread still
 checks the actual read cursor and interpolation lookahead independently.
 A queued offer with no copy is distinct from a refused offer.
+
+## 4. Keep the copy budget fixed
+
+A 960-frame callback at 48 kHz advances about two 10 ms positions.
+The writer may see the cursor from before that callback. In the
+[six-packet test](missed-packets.md#5-reproduce-the-six-packet-burst-without-changing-playback)
+the first two offers are already unusable by the next opportunity to copy.
+Two additional candidates let the renderer consider the fifth and sixth
+offers without moving their deadlines.
+
+Video sync with tail recovery now admits six candidates in FIFO order.
+The underlying storage uses eight cells to retain a power-of-two index
+mask across counter rollover. At 48 kHz stereo, PCM scratch storage goes
+from 15 to 30 KiB per active ring. Only the writer copies a candidate
+into that scratch storage. Continuity mode still has no repair queue.
+
+The renderer snapshots the publication count once. It checks at most
+six candidates and copies at most four, with the same grant checks at
+offer, read cursor protection, lookahead and tail blend as before.
+Once four copies succeed, the rest of that snapshot are retired. No
+repair is carried into a later callback. No new audio is appended.
+Additional CPU work is bounded by two extra eligibility checks on
+the renderer and two extra candidate copies per batch on the writer.
+
+The new `reserve` admission value records at least four outstanding
+offers at the writer's check. A reserve offer is useful only when a copy
+succeeds. Concurrent draining means the label alone cannot prove what
+the previous build would have done. Check the copied and consumed frames.
+
+The six-position test compares the original limit, an earlier cursor
+advance, and the reserve at the original cursor. The reserve must match
+the earlier advance sample for sample. Separate tests hold all six
+positions writable to verify the four-copy limit, exercise wrapping
+stereo storage at both sample rates and discard pending candidates.

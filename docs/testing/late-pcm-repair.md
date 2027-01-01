@@ -42,8 +42,9 @@ later, the producer can send a copy to the render thread. The render thread
 alone can replace the slot in place. Inserting a second packet at the end would
 instead move every later sound by 10 ms.
 
-The producer remembers at most 24 missing positions. Four preallocated slots
-hold repair attempts, at most 15 KiB of PCM in stereo. The producer publishes
+The producer remembers at most 24 missing positions. The original configuration
+holds four offers in 15 KiB of stereo PCM. Video sync with tail recovery
+now has a [bounded reserve](delivery-batching.md#4-keep-the-copy-budget-fixed). The producer publishes
 each copy with a release store. The consumer takes one acquire snapshot per
 callback and drains at most four copies. It releases those slots back to the
 producer. No waiting, allocation, dispatch or network work occurs in the

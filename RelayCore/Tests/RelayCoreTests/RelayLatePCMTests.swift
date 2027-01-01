@@ -180,8 +180,9 @@ final class RelayLatePCMTests: XCTestCase {
         guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
         // Reproduce the *shape* of the channel 1 burst at 958...963. These
         // cursors are synthetic. The field trace did not record their values.
-        func burst(advanceBeforeOffers: Bool) -> ([Bool], [Float]) {
-            let repairs = RelayPCMRepairs(packetFrames: 480, channels: 1, ringFrames: 11_520, allowTails: true)
+        func burst(advanceBeforeOffers: Bool, reserve: Bool = false) -> ([Bool], [Float]) {
+            let repairs = RelayPCMRepairs(packetFrames: 480, channels: 1, ringFrames: 11_520,
+                                          allowTails: true, useReserve: reserve)
             var samples = [Float](repeating: 0, count: 16_384)
             let tail: UInt64 = 956
             for n in 0..<6 {
@@ -195,18 +196,65 @@ final class RelayLatePCMTests: XCTestCase {
             repairs.apply(to: &samples, mask: 16_383, tail: tail, lookahead: 32)
             XCTAssertEqual(repairs.appliedTails, 1)
             XCTAssertEqual(repairs.appliedTailFrames, 452)
-            XCTAssertEqual(repairs.appliedWhole, advanceBeforeOffers ? 3 : 1)
+            XCTAssertEqual(repairs.appliedWhole, advanceBeforeOffers || reserve ? 3 : 1)
             XCTAssertEqual(repairs.appliedPartial, 0)
             return (offers, samples)
         }
 
         let waiting = burst(advanceBeforeOffers: false)
         let advanced = burst(advanceBeforeOffers: true)
+        let candidate = burst(advanceBeforeOffers: false, reserve: true)
+        XCTAssertEqual(candidate.0, Array(repeating: true, count: 6))
+        XCTAssertEqual(candidate.1, advanced.1)
         XCTAssertEqual(waiting.0, [true, true, true, true, false, false])
         XCTAssertEqual(advanced.0, [false, false, true, true, true, true])
         XCTAssertEqual(waiting.1.prefix(4 * 480), advanced.1.prefix(4 * 480))
         XCTAssertTrue(waiting.1[1920..<2880].allSatisfy { $0 == 0 })
         XCTAssertTrue(advanced.1[1920..<2880].allSatisfy { $0 == 0.25 })
+    }
+
+    func testReservePreservesTheFirstFourCopiesAcrossWrapAndRetiresTheRest() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        for frames in [441, 480] {
+            let repairs = RelayPCMRepairs(packetFrames: frames, channels: 2, ringFrames: 24 * frames, allowTails: true)
+            var samples = [Float](repeating: 0, count: 32_768)
+            for round in 0..<12 {
+                let start = UInt64(round * 7 * frames)
+                for n in 0..<7 {
+                    let id = UInt32(round * 7 + n)
+                    repairs.remember(miss(id, frames: frames, stereo: true), start: start + UInt64(n * frames))
+                    XCTAssertEqual(repairs.offer(packet(id, frames: frames, stereo: true), tail: start), n < 6)
+                }
+                samples.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+                repairs.apply(to: &samples, mask: 16_383, tail: start, lookahead: 0)
+                repairs.apply(to: &samples, mask: 16_383, tail: start, lookahead: 0)
+                XCTAssertEqual(repairs.appliedWhole, UInt64(4 * (round + 1)))
+                for n in 0..<(7 * frames) {
+                    let i = ((Int(start) + n) & 16_383) * 2
+                    XCTAssertEqual(samples[i], n < 4 * frames ? 0.25 : 0)
+                    XCTAssertEqual(samples[i + 1], -samples[i])
+                }
+            }
+        }
+    }
+
+    func testDiscardInvalidatesReserveCandidatesBeforeNewWrites() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video, recoverLateTails: true)
+        for id in UInt32(0)...6 {
+            XCTAssertTrue(ring.write(miss(id)))
+            XCTAssertEqual(ring.offerRepair(packet(id)), id < 6)
+        }
+        ring.requestDiscard()
+        for id in UInt32(7)...11 { XCTAssertTrue(ring.write(packet(id, value: -0.5).payload)) }
+        var left = [Float](repeating: 0, count: 480)
+        XCTAssertEqual(ring.render(frameCount: 480, left: &left), 480)
+        XCTAssertTrue(left.allSatisfy { abs($0 + 0.5) < 0.0001 })
+        XCTAssertEqual(ring.repairedWholePackets + ring.repairedTailPackets, 0)
+        #if DEBUG
+        let trace = try XCTUnwrap(ring.stoppedPacketTrace())
+        XCTAssertEqual(trace.rowsV1.map(\.admission), [.primary, .primary, .primary, .primary, .reserve, .reserve, .full])
+        #endif
     }
 
     func testBacklogDiscardRejectsPublishedAndPendingRepairsAndLimitsBurstWork() throws {
@@ -242,8 +290,14 @@ final class RelayLatePCMTests: XCTestCase {
     }
 
     func testConcurrentRepairsKeepStereoPairsIntact() throws {
+        try stressRepairs(recoverLateTails: false)
+        try stressRepairs(recoverLateTails: true)
+    }
+
+    private func stressRepairs(recoverLateTails: Bool) throws {
         guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
-        let ring = RelayPCMRenderRing(channelCount: 2, framesPerPacket: 480, priority: .video)
+        let ring = RelayPCMRenderRing(channelCount: 2, framesPerPacket: 480, priority: .video,
+                                      recoverLateTails: recoverLateTails)
         let finished = DispatchSemaphore(value: 0)
         let stop = DispatchTime.now() + 12
         DispatchQueue.global(qos: .userInitiated).async {
