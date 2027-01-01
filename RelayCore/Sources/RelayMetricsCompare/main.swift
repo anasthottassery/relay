@@ -28,9 +28,9 @@ private func averageOccupancyFrames(_ playback: RelayPlaybackMetrics?) -> Double
     return Double(playback.totalOccupancyFrames) / Double(playback.occupancySamples)
 }
 
-if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--freshness", "--replay-spacing", "--replay-scheduling"].contains(command) {
+if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--freshness", "--packet-journeys", "--replay-spacing", "--replay-scheduling"].contains(command) {
     guard CommandLine.arguments.count == 4 else {
-        fputs("Usage: relay-metrics-compare --media-timing|--freshness|--replay-spacing|--replay-scheduling phone.json mac.json|mac.ndjson\n", stderr)
+        fputs("Usage: relay-metrics-compare --media-timing|--freshness|--packet-journeys|--replay-spacing|--replay-scheduling phone.json mac.json|mac.ndjson\n", stderr)
         exit(64)
     }
     do {
@@ -39,6 +39,10 @@ if let command = CommandLine.arguments.dropFirst().first, ["--media-timing", "--
         let comparison = try MediaTimingComparison(phoneReport: phone, macData: mac)
         if command == "--media-timing" {
             print(comparison.summary)
+        } else if command == "--packet-journeys" {
+            let journeys = try PacketJourneys(comparison)
+            fputs(journeys.summary + "\n", stderr)
+            print(journeys.table)
         } else if command == "--freshness" {
             guard phone.context["mediaFreshness"] == "v2 receiver grants" else {
                 throw MediaTimingComparison.Invalid("Expected a receiver-grant stream.")

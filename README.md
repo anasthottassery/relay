@@ -84,6 +84,12 @@ To separate [freshness checks and playback recovery](docs/testing/freshness-reco
 swift run --package-path RelayCore relay-metrics-compare --freshness phone.json mac.json
 ```
 
+To [follow individual missed packets](docs/testing/missed-packets.md), use matching Debug builds with **Video sync**, stop sharing and export both reports. The command writes a tab-separated table and prints a coverage summary. The Mac input can also be Relay’s numbered log entries in NDJSON.
+
+```sh
+swift run --package-path RelayCore relay-metrics-compare --packet-journeys phone.json mac.json > missed.tsv
+```
+
 For matching Debug builds with **Video sync** and **Compact Wi-Fi audio**, replay the same complete packets twice using the [recorded timing](docs/testing/packet-spacing.md#3-replay-identical-fragments-with-two-schedules) from each device.
 
 ```sh
