@@ -90,7 +90,7 @@ To [follow individual missed packets](docs/testing/missed-packets.md), use match
 swift run --package-path RelayCore relay-metrics-compare --packet-journeys phone.json mac.json > missed.tsv
 ```
 
-Use [`--isolate-delivery`](docs/testing/delivery-isolation.md) on a matched pair to check whether each receiving worker still made progress during long gaps in either direction.
+Use [`--isolate-delivery`](docs/testing/delivery-isolation.md) on a matched pair to check whether each receiving worker still made progress during long gaps in either direction. It also shows active audio settings per completed iPhone playback interval in recent Debug builds. Use `--grant-delivery` to compare returning grant bursts with the recorded freshness limit. The [speaker test](docs/testing/delivery-isolation.md#4-physical-speaker-check-on-1-january-2027) explains what the Mac interface timestamps and the replay can establish.
 
 To investigate [delivery batching](docs/testing/delivery-batching.md), run `--delivery-batches` on the same pair. It compares the first 20 ms of returning iPhone callbacks with their original Mac submission spacing.
 

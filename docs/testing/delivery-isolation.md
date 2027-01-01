@@ -157,3 +157,108 @@ cover an accepted but unrealized preference, transitions that revert,
 invalid readings, legacy decoding, bounded history, publication order
 and stream/run isolation. Playback preferences, capture, codec, deadlines,
 render loop and network policy remain unchanged.
+
+## 4. Physical speaker check on 1 January 2027
+
+**Frequent breaks, still in sync**, per the listener. No separate fidelity
+rating or measured audio-to-picture offset. USB prevented simultaneous headphone
+use, so treat the speaker as a separate route. The Mac observed Relay
+UDP byte counts increasing on Wi-Fi `en0`, channel 1, 20 MHz, −67 to
+−69 dBm. The iPhone band was requested but not independently verified.
+No router changes. Compact stereo, channel copy off, Video sync, ordinary
+receive order. One active listening interval, 4,985 scheduled slots.
+
+The iPhone accepted the 5 ms preference. All 196 active observations
+stayed on Speaker at 48 kHz and 5 ms, with first and last reported output
+latency of 12.604 ms. Maximum render quantum was 240 frames and initial
+prime was 1,440 frames. A stable 5 ms session can still break up.
+
+### Which part of delivery can we isolate?
+
+The Mac timing check covered 1,800 Relay UDP datagrams. Only timestamps,
+direction and DTLS record numbers were retained locally. The USB remote
+interface returned **zero usable phone-side network records**. Reattaching
+it produced no usable counters either. It was detached. The phone endpoint
+below is Relay's callback trace. A Mac interface timestamp cannot establish
+successful wireless delivery or reveal over-the-air retries.
+
+| Direction through three observations | Adjacent edges | Gaps >100 ms at source / Mac Wi-Fi / destination | Largest destination gap with corresponding earlier spacings |
+| --- | ---: | ---: | --- |
+| Mac submission → Mac Wi-Fi output → phone callback | 1,497 | 0 / 0 / 13 | 9.706 → 9.687 → 240.194 ms |
+| Phone grant issue → Mac Wi-Fi input → Mac acceptance | 272 | 0 / 29 / 29 | 50.011 → 253.103 → 253.188 ms |
+
+**How to audit the join.** This short capture has a particular record
+layout. Do not treat it as a protocol guarantee.
+
+1. Separate directions and require the same DTLS epoch. The 1,519 outgoing
+   records ran consecutively from 1. Audio began at packet 0 with two
+   fragments and no intervening probes or send omissions in this window.
+   Map record order to the Mac submission order. Check every adjacent
+   spacing. The largest mismatch was 697 µs. Shifting by one position
+   raised it to 16,016 µs.
+2. Of these keys, 1,503 appeared uniquely in the phone prefix. Keep an
+   edge only if both fragments are adjacent in order on both endpoints
+   and the interface. A missing observation alone cannot prove loss.
+3. For the 281 inbound records, match ordinary grant IDs in this window
+   to record sequence numbers. Exclude duplicate keys (379–381), holes
+   and nonconsecutive edges. Require matching adjacent IDs in both app
+   traces. Across 272 valid edges, Mac interface and Mac acceptance
+   spacing differed by at most 1.494 ms. All 29 long gaps were already
+   present at Mac input. These are inferred matches checked against
+   local timing, with no subtraction of unrelated clock origins.
+
+During 12 of the 13 forward gaps, at least one pair of grants sent
+strictly inside the gap more than 20 and at most 60 ms apart reached
+Mac Wi-Fi within 5 ms. Compression was also common outside gaps
+(30/43 pairs inside versus 96/165 outside, 25 edge pairs excluded).
+This supports two-way bunching. It cannot identify the access point,
+radio, power management or phone network stack as the specific cause.
+
+### What actually missed playback?
+
+Run `--packet-journeys` on the same app reports. This table covers the
+entire listening interval. Several slots can belong to one audible break.
+A partial or tail copy can leave part of a slot concealed.
+
+| Evidence at the deadline | Slots | No subsequent repair copy |
+| --- | ---: | ---: |
+| First callback late | 305 | 161 |
+| Only part available | 34 | 27 |
+| No callback observed | 23 | 23 |
+| Expired at handoff | 16 | 16 |
+| Withheld on Mac | 20 | 20 |
+| Total | 398 | 247 |
+
+The remaining 151 slots received 90 whole, seven partial and 54 tail
+copies. Only 20 of the Mac's 270 rejections were outside a reported pause
+(12 without a grant preceding capture, eight expired). Never charge the
+other 250 to active playback. The phone initiated no recovery probes.
+None of the 134 matched long grant gaps in the prefix yielded growth
+over 400 ms in the first 5 ms after return. The largest growth was
+258.576 ms. Grant expiry remains possible at smaller growth.
+
+The full Mac sample contained 1,650 grant receive cycles. Maximum time
+before rearming was 0.387 ms, maximum pending wait 346.402 ms. In 92
+long phone fragment gaps those maxima were 0.924 and 269.853 ms.
+All 62 well-matched forward gaps in the bounded prefix contained phone
+grant issues. Of 210 matched late assemblies, 183 fell in compressed
+return windows (`--delivery-batches`).
+
+### Controlled offline check and decision
+
+`--replay-spacing` held the packets and deadlines fixed for 2,135 slots
+across 12 continuous windows at five tick phases. Mac spacing produced
+zero whole or partial misses at every phase. Phone spacing produced
+154–169 whole and 0–2 partial misses. This simulation excludes grant
+expiry, repair, device rendering and audio output.
+
+**Prioritize delivery variability.** The Mac receive loop and a changing
+session duration cannot explain this sample. No evidence here justifies
+adding playback delay, accepting stale grants or reducing fidelity.
+The next discriminating measurement would be a verified phone interface
+trace paired with the Mac. Preflight that it actually produces timestamps
+before requesting more listening time. If it cannot, keep the forward
+boundary at the phone callback. A router-specific cause remains unproven.
+
+Both Release apps also compiled with signing disabled. Device checks used
+signed Debug builds. No device reports or packet metadata enter Git.
