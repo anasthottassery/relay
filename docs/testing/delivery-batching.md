@@ -125,3 +125,27 @@ advance, and the reserve at the original cursor. The reserve must match
 the earlier advance sample for sample. Separate tests hold all six
 positions writable to verify the four-copy limit, exercise wrapping
 stereo storage at both sample rates and discard pending candidates.
+
+## 5. Compare timing and output with tail recovery enabled
+
+The original revision check runs the video playout clock with whole-slot
+repairs. This optional mode exercises the iPhone tail path with both
+observed callback sizes. It keeps the same synthetic Float32 inputs,
+5 ms deadline ticks, 48 kHz stereo and 10 ms packets for each revision.
+
+```sh
+bash scripts/compare-playout-revisions.sh 543ac94 e5bea65 --video-tails
+```
+
+For each revision the script compiles the actual playout and renderer
+sources from Git. It plays no audio and does not switch branches. The
+first group renders 240 frames every 5 ms. The second renders 960 frames
+every 20 ms. Regular, grouped and fragmented schedules run at each size.
+Compare the digest over timing, source cursor, occupancy, target and
+stereo samples. A mismatch deserves investigation. The dedicated
+six-packet admission test covers a case where restored source samples
+are intentionally different.
+
+The synthetic schedules do not reproduce the phone's operating system
+or include the cost of network I/O. Use a physical run to check sync and
+quality on the actual route.

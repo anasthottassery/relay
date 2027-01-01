@@ -17,18 +17,29 @@ struct PlayoutReplay {
 
     static func main() {
         guard #available(macOS 15, *) else { fatalError("Requires macOS 15 or later") }
-        for schedule in Schedule.allCases { run(schedule) }
+        #if RELAY_VIDEO_REPLAY
+        for quantum in [240, 960] {
+            print("Video sync with tail recovery · \(quantum) frames")
+            for schedule in Schedule.allCases { run(schedule, quantum: quantum) }
+        }
+        #else
+        for schedule in Schedule.allCases { run(schedule, quantum: 240) }
+        #endif
     }
 
     @available(macOS 15, *)
-    static func run(_ schedule: Schedule) {
+    static func run(_ schedule: Schedule, quantum: Int) {
         let format = RelayAudioFormat(sampleRateHz: 48_000, channelCount: 2,
                                       channelLayout: .stereoLeftRight, framesPerPacket: 480)
         let id = UUID()
         var assembly = RelayLiveMediaBuffering.makeReassembler(streamID: id, payloadBytes: 3840)
         var clock = RelayLiveMediaBuffering.makePlayout(payloadBytes: 3840, reclaimDelay: true, priority: .video)
+        #if RELAY_VIDEO_REPLAY
+        let ring = RelayPCMRenderRing(channelCount: 2, framesPerPacket: 480, priority: .video, recoverLateTails: true)
+        #else
         let ring = RelayPCMRenderRing(channelCount: 2, framesPerPacket: 480, priority: .video)
-        var left = [Float](repeating: 0, count: 240), right = left
+        #endif
+        var left = [Float](repeating: 0, count: quantum), right = left
         var digest = SHA256()
         var next = 0, first = -1, slots = 0, empty = 0, partial = 0, overflows = 0
         var input = [Float](repeating: 0, count: 960)
@@ -62,7 +73,9 @@ struct PlayoutReplay {
                 else if out.concealed { empty += 1 }
                 if !ring.write(out) { overflows += 1 }
             }
-            let frames = ring.render(frameCount: 240, left: &left, right: &right)
+            // Network ticks stay at 5 ms for both observed audio callback sizes.
+            guard ms.isMultiple(of: quantum / 48) else { continue }
+            let frames = ring.render(frameCount: quantum, left: &left, right: &right)
             if frames > 0 && first < 0 { first = ms }
             let state = ring.snapshot()
             let timing = [UInt64(ms), UInt64(frames), state.consumedFrames, UInt64(state.queuedFrames),
