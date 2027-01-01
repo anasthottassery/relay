@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import RelayCore
 
 /// Keeps the shared iOS audio session active while either capture or Relay playback
 /// is in use. This prevents stopping one direction from deactivating the other.
@@ -17,7 +18,8 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
         try acquire(capturing: true) { captureLeaseCount += 1 }
     }
 
-    func acquirePlayback(preferredIO: TimeInterval? = nil) throws {
+    @discardableResult
+    func acquirePlayback(preferredIO: TimeInterval? = nil) throws -> RelayAudioSessionHistory.Preference {
         try acquire(capturing: false, preferredIO: preferredIO) { playbackLeaseCount += 1 }
     }
 
@@ -29,7 +31,9 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
         release { playbackLeaseCount = max(0, playbackLeaseCount - 1) }
     }
 
-    private func acquire(capturing: Bool, preferredIO: TimeInterval? = nil, updateCount: () -> Void) throws {
+    @discardableResult
+    private func acquire(capturing: Bool, preferredIO: TimeInterval? = nil,
+                         updateCount: () -> Void) throws -> RelayAudioSessionHistory.Preference {
         lock.lock()
         defer { lock.unlock() }
 
@@ -44,10 +48,14 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
         // Only the first lease may request a different device quantum. An
         // unsupported preference must never prevent playback on a route.
         let firstLease = captureLeaseCount + playbackLeaseCount == 0
+        var result: RelayAudioSessionHistory.Preference = preferredIO == nil ? .system : .sharedLease
         if firstLease, let preferredIO {
             let old = session.preferredIOBufferDuration
             if (try? session.setPreferredIOBufferDuration(preferredIO)) != nil {
                 previousIOPreference = old
+                result = .accepted
+            } else {
+                result = .rejected
             }
         }
         // Lease counts describe our owners, not the OS session's active state.
@@ -56,6 +64,7 @@ nonisolated final class RelayAudioSessionCoordinator: @unchecked Sendable {
         do {
             try session.setActive(true)
             updateCount()
+            return result
         } catch {
             if firstLease { restoreIOPreference() }
             throw error

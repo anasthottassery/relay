@@ -84,6 +84,23 @@ extension MediaTimingComparison {
             }
         }
         lines.append("Spacing changes measure delivery variation. No one-way latency or individual radio hop is identified.")
+        if let history = phone.audioSessions {
+            func value(_ v: Int?) -> String { v.map(String.init) ?? "?" }
+            lines.append("iPhone stopped activations · \(history.activations.count) saved, \(history.omitted) omitted")
+            for (i, item) in history.activations.enumerated() {
+                lines.append("#\(i + 1) \(item.preference.rawValue) request \(value(item.requestedUS)) µs · " +
+                    "\(item.samples) observations, I/O changes \(item.durationChanges), output changes \(item.outputChanges), " +
+                    "rate changes \(item.rateChanges), max quantum \(item.maximumQuantumFrames), prime \(item.primeFrames) frames")
+                for (phase, reading) in [("first", item.first), ("last", item.last)] {
+                    guard let reading else { continue }
+                    lines.append("  \(phase) \(reading.outputType) \(value(reading.sampleRateHz)) Hz · " +
+                        "preferred \(value(reading.preferredUS)), actual \(value(reading.actualUS)), " +
+                        "output latency \(value(reading.outputLatencyUS)) µs")
+                }
+            }
+        } else {
+            lines.append("iPhone per-activation history · unavailable")
+        }
         return lines.joined(separator: "\n")
     }
 }

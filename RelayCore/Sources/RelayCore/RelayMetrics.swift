@@ -150,6 +150,7 @@ public final class RelayMetricsCollector: @unchecked Sendable {
     private var counters = RelayMetricsCounters()
     #if DEBUG
     private var stoppedRender: (id: UUID, trace: RelayPacketRender)?
+    private var stoppedSessions: (id: UUID, history: RelayAudioSessionHistory)?
     #endif
 
     public init(endpoint: RelayMetricsEndpoint) {
@@ -167,6 +168,7 @@ public final class RelayMetricsCollector: @unchecked Sendable {
         counters = RelayMetricsCounters()
         #if DEBUG
         stoppedRender = nil
+        stoppedSessions = nil
         #endif
     }
 
@@ -224,6 +226,9 @@ public final class RelayMetricsCollector: @unchecked Sendable {
         lock.withLock {
             counters.lastMediaStream = report
             #if DEBUG
+            if stoppedSessions?.id == report.streamID {
+                counters.lastMediaStream?.audioSessions = stoppedSessions?.history
+            }
             if stoppedRender?.id == report.streamID {
                 counters.lastMediaStream?.packetRender = stoppedRender?.trace
             }
@@ -232,6 +237,16 @@ public final class RelayMetricsCollector: @unchecked Sendable {
     }
 
     #if DEBUG
+    public func recordStoppedSession(_ session: RelayAudioSessionHistory.Activation, streamID: UUID) {
+        lock.withLock {
+            if stoppedSessions?.id != streamID { stoppedSessions = (streamID, RelayAudioSessionHistory()) }
+            stoppedSessions?.history.append(session)
+            if counters.lastMediaStream?.streamID == streamID {
+                counters.lastMediaStream?.audioSessions = stoppedSessions?.history
+            }
+        }
+    }
+
     // Pausing retires a ring without retiring the negotiated stream. The
     // receiver and player can publish in either order during shutdown.
     public func recordStoppedRender(_ trace: RelayPacketRender, streamID: UUID) {

@@ -20,6 +20,7 @@ public struct RelayMediaStreamReport: Codable, Equatable, Sendable {
     public package(set) var packetDispatch: RelayPacketDispatch?
     public package(set) var packetReception: RelayPacketReception?
     public package(set) var packetRender: RelayPacketRender?
+    public package(set) var audioSessions: RelayAudioSessionHistory?
 }
 
 /// Owned by the existing serial media worker. No additional timer, dispatch

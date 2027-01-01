@@ -113,3 +113,47 @@ delivery explanation. Relaxing the expiry rule risks replaying stale audio.
 Validation covered 31 focused Debug tests including encrypted loopback,
 a fixed 5 ms burst window, exact limit, missing IDs and resets. The
 signed Mac Debug build passed verification.
+
+## 3. A requested buffer size is only a preference
+
+All six runs used the Headphones route, Video sync and a requested
+5 ms I/O duration. Check the timing samples as well as the last values
+in the exported context. The sample mean equalled the maximum within
+each run. Observations are periodic and can miss a brief change.
+
+| Runs | Sample counts in acquisition order | Observed I/O | Maximum render frames | Initial prime frames | Reported output latency at end |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Channel 1, 11, restored 1, freshness, reserve | 248, 231, 226, 221, 269 | 5 ms | 240 | 1,440 | 19.188 ms |
+| Packet tracing | 324 | 20 ms | 960 | 1,920 | 4.688 ms |
+
+The listener heard fewer breaks in the 20 ms trial. This single observation
+cannot select a better buffer size. Delivery spacing, prime size and
+output latency also changed. Adding nominal duration and output latency
+does not measure lip sync.
+
+Starting with iPhone Debug `video-session-observation-v1`, the player
+records an activation after a successful engine start. The coordinator
+reports the existing preference decision. `accepted` means setting the
+preference succeeded, `rejected` means it threw, `sharedLease` means
+another owner already held the session and `system` means there was no
+override. Session activation failure still prevents engine startup.
+
+At the existing control-queue observations, record the first and last
+active values, sample count and changes to realized duration, route type
+and sample rate. A stopped engine supplies only final render counters
+to this history. Each pause or stop retires the activation. The first
+16 are retained per stream, with an omitted count and a fresh history
+for a new run. No port names, audio samples or new timers are collected.
+
+Use `--isolate-delivery` after Stop Sharing and Disconnect. Compare within
+the same output route, realized I/O duration, sample rate and prime size.
+Treat mixed sessions separately. An older report or a still-running
+activation cannot supply this history. Avoid attributing a speaker result
+to headphones even when the requested duration matches.
+
+Both app Debug builds passed signature checks. RelayCore passed 300 Debug
+and 283 Release tests, including both XCTest and Swift Testing. Tests
+cover an accepted but unrealized preference, transitions that revert,
+invalid readings, legacy decoding, bounded history, publication order
+and stream/run isolation. Playback preferences, capture, codec, deadlines,
+render loop and network policy remain unchanged.

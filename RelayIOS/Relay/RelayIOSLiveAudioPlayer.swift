@@ -13,6 +13,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
     private var ownsSession = false
     #if DEBUG
     private var traceStreamID: UUID?
+    private var activation: RelayAudioSessionHistory.Activation?
     #endif
     private var last = RelayPCMRenderSnapshot()
     private var lastWhole: UInt64 = 0
@@ -36,7 +37,10 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
                 throw PlaybackError.invalidFormat
             }
             let preference: TimeInterval? = priority == .video ? 0.005 : nil
-            try RelayAudioSessionCoordinator.shared.acquirePlayback(preferredIO: preference)
+            let outcome = try RelayAudioSessionCoordinator.shared.acquirePlayback(preferredIO: preference)
+            #if !DEBUG
+            _ = outcome
+            #endif
             ownsSession = true
             let ring = RelayPCMRenderRing(channelCount: Int(format.channelCount),
                 framesPerPacket: Int(format.framesPerPacket), priority: priority, recoverLateTails: priority == .video)
@@ -71,6 +75,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
             self.engine = engine; self.ring = ring
             #if DEBUG
             traceStreamID = streamID
+            activation = .init(preference: outcome, requestedSeconds: preference)
             #endif
             last = RelayPCMRenderSnapshot()
             lastWhole = 0; lastPartial = 0
@@ -110,8 +115,13 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         // drained its receiver, so a later start cannot inherit this producer.
         writer.detach()
         engine?.stop()
-        observe()
+        observe(stopping: true)
         #if DEBUG
+        if let traceStreamID, var activation, let ring {
+            activation.finish(maximumQuantumFrames: last.maximumQuantumFrames, primeFrames: ring.firstPrimeFrames)
+            metrics.recordStoppedSession(activation, streamID: traceStreamID)
+        }
+        activation = nil
         if let traceStreamID, let trace = ring?.stoppedPacketTrace() {
             metrics.recordStoppedRender(trace, streamID: traceStreamID)
         }
@@ -128,7 +138,7 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         }
     }
 
-    private func observe() {
+    private func observe(stopping: Bool = false) {
         guard let ring else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         let current = ring.snapshot()
@@ -152,9 +162,20 @@ nonisolated final class RelayIOSLiveAudioPlayer: @unchecked Sendable {
         let session = AVAudioSession.sharedInstance()
         let duration = session.ioBufferDuration
         context["renderFirstPrimeFrames"] = String(ring.firstPrimeFrames)
-        context["sessionOutputLatencyMilliseconds"] = String(session.outputLatency * 1_000)
+        let latency = session.outputLatency
+        context["sessionOutputLatencyMilliseconds"] = String(latency * 1_000)
         context["sessionIOBufferMilliseconds"] = String(duration * 1_000)
-        context["sessionOutputType"] = session.currentRoute.outputs.first?.portType.rawValue ?? "unknown"
+        let output = session.currentRoute.outputs.first?.portType.rawValue ?? "unknown"
+        context["sessionOutputType"] = output
+        #if DEBUG
+        // The final render snapshot is useful after stop. A stopped engine's
+        // session values do not describe active listening.
+        if !stopping {
+            activation?.observe(.init(outputType: output, rate: session.sampleRate,
+                                      preferred: session.preferredIOBufferDuration,
+                                      actual: duration, latency: latency))
+        }
+        #endif
         if duration.isFinite, duration > 0 {
             metrics.recordTiming(.audioHardwareIOBufferDuration,
                 nanoseconds: UInt64(min(duration * 1_000_000_000, Double(Int64.max))))
