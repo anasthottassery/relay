@@ -149,3 +149,109 @@ are intentionally different.
 The synthetic schedules do not reproduce the phone's operating system
 or include the cost of network I/O. Use a physical run to check sync and
 quality on the actual route.
+
+## 6. Physical check on channel 1
+
+The signed iPhone build from `e5bea65` ran against the same Mac sender
+used for the packet study. On 1 January 2027 local time the Mac reported
+channel 1, 20 MHz and −67 to −65 dBm while Relay's UDP byte counts rose
+on Wi-Fi. The phone reported headphones, ordinary compact stereo and Video
+sync. The listener heard frequent breaks and said the sound stayed in sync.
+There was no independent measurement of the phone's band, audiovisual
+offset or perceived fidelity.
+
+| Observation | Previous packet study | Reserve check |
+| --- | ---: | ---: |
+| Active playout intervals | 1 | 2 |
+| Session I/O interval | 20 ms | 5 ms |
+| Maximum render request | 960 frames | 240 frames |
+| First prime | 1,920 frames | 1,440 frames |
+| Output positions | 8,202 | 6,744 |
+| Missed initially, including partials | 357 (4.35%) | 445 (6.60%) |
+| Whole misses with no source repair | 179 (2.18%) | 286 (4.24%) |
+| Render underruns | 2 | 8 |
+| Expired at handoff | 10 | 55 |
+| Active fragment gaps over 100 ms | 89 | 93 |
+
+The fresh run ended paused. It had two active intervals, a different
+render cadence and more delivery disruption. It cannot estimate the
+causal effect of the new policy. Its 4.24% whole miss rate is close to
+the [earlier 5 ms observation](missed-packets.md#6-channel-1-field-results)
+of 4.25%. The runs were not controlled repeats.
+
+### Which stage could actually help?
+
+Both reports and all 445 missed positions matched. No timer positions
+were skipped. The 268 late assemblies break down as follows.
+
+| Writer decision | Positions | Result |
+| --- | ---: | --- |
+| Already too late | 145 | Median assembly 57.533 ms past handoff |
+| Primary candidate | 123 | 79 whole, 31 tails, 3 partial upgrades and 10 without a copy |
+| Reserve candidate | 0 | No fifth or sixth candidate needed |
+| Queue full | 0 | No refusal due to capacity |
+
+The renderer consumed all 113 repaired positions. Tail copies restored
+7,994 frames including the blends. The reserve improved the six-packet
+test, but **no reserve slot was used on this device run**. Expanding
+the limit again cannot address the 145 refusals observed here.
+
+After removing every partial or repaired position, the remaining
+286 whole misses have five distinct observations.
+
+| Observation | Positions |
+| --- | ---: |
+| First callback after handoff | 172 |
+| Source existed but failed freshness at handoff | 55 |
+| No validated active callback observed | 43 |
+| Withheld on the Mac | 11 |
+| No eligible fragment by handoff | 5 |
+
+These positions do not equal individual audible interruptions. Some
+contained generated continuation or fades. Several can form a single gap.
+
+### Delivery and recovery
+
+The longest delay from a callback to requesting another receive during
+a gap was 0.782 ms. Waiting for the next callback reached 314.468 ms.
+Receiver ticks continued, with at most 6.107 ms without a tick in those
+gaps. The report had no IP receive timestamps for the 13,610 datagrams.
+
+In the matched prefix, all 60 qualifying gaps were followed by compressed
+windows. Of the 268 late assemblies, 187 had matched final fragments,
+173 inside those windows. At five tick phases, replaying 2,226 positions
+in twelve windows produced zero whole misses with Mac spacing and
+175–187 with phone spacing. Collapsing the first 5 ms of returning
+callbacks recovered only two to four additional packets by the original
+ticks. The larger opportunity precedes that first return.
+
+There was one 594.983 ms gap between Mac submissions. Sequences
+3,120–3,124 were submitted but expired at iPhone handoff. Mac grant expiry
+then withheld 3,125–3,181. The next two positions waited for an ordinary
+grant after probing. Sequence 3,184 was both the next Mac submission and
+the phone's first fresh output after recovery. Only eight withheld
+sequences in this stretch reached an empty handoff before reset.
+Recovery to fresh output took 415 ms on the phone. Across the stream,
+88 of 160 Mac rejections occurred during an observed pause.
+
+Keep the four-copy bound, the current deadlines, PCM format and freshness
+limits. Investigate the delay between submission and the first returning
+callback, including the reverse grant path. Isolate the sender, wireless
+path and phone scheduling with independent timing evidence before
+attributing network loss. A future physical test needs a matching
+20 ms route and reserve usage to measure the admission benefit.
+
+### Verification
+
+The original three comparisons matched with the default script. All six
+comparisons with tail recovery enabled also matched across `543ac94`
+and `e5bea65`. The new admission path intentionally restores two extra
+positions in the targeted six-packet test without moving the cursor.
+Debug and Release readers produced identical delivery summaries and
+445-row packet tables. The previous 357 rows retained their original
+columns, with unknown admission detail. The raw exports stay local.
+
+All 292 Debug tests (283 XCTest, 9 Swift Testing) and 277 Release tests
+(268 XCTest, 9 Swift Testing) passed. The iPhone Debug build passed
+signature verification and was installed for the listening check. The
+existing Mac process and the router settings stayed unchanged.

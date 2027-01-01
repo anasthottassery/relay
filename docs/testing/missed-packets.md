@@ -281,3 +281,8 @@ Per-sequence repair totals, tail frames, retained partial counts and
 queued repair submissions matched the independent device counters.
 Only these study results belong in Git. The raw reports and joined
 table stay local.
+
+The [next physical run](delivery-batching.md#6-physical-check-on-channel-1)
+records why the writer refused repairs and compares return bursts across
+five earlier traces. The six-packet test also exercises the two new
+reserve candidates at the original read position.
