@@ -255,3 +255,7 @@ Wi-Fi runs, the cable observation and this run. The incomplete cable
 recovery correctly yielded no phase split. The render and timing digests
 matched on all three scenarios with
 `bash scripts/compare-playout-revisions.sh dcf4110 dfd095f`.
+
+The [follow-up packet trace](missed-packets.md#6-channel-1-field-results)
+links sender completion, callback timing, grant decisions and actual
+render repairs on a new channel 1 run. The old run remains aggregate only.
