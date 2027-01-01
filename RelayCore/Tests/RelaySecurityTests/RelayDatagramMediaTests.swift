@@ -150,7 +150,12 @@ final class RelayDatagramMediaTests: XCTestCase {
         let mac = try XCTUnwrap(sent.snapshot().counters.lastMediaStream)
         #if DEBUG
         XCTAssertEqual(mac.packetDispatch?[2], .completed)
+        let reception = try XCTUnwrap(phone.packetReception)
+        XCTAssertFalse(reception.stopped)
+        XCTAssertGreaterThan(reception.skipped, 0)
+        XCTAssertTrue(reception.missedPositionsV1.contains { $0.sequence == 2 && $0.decision == .skipped })
         #else
+        XCTAssertNil(phone.packetReception)
         XCTAssertNil(mac.packetDispatch)
         #endif
         let gaps = phone.incidents.filter { $0.kind == "fragmentGap" }

@@ -299,6 +299,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
     private let earlyReceive: Bool
     #if DEBUG
     private var lastActiveCallback: UInt64?
+    private var packets: RelayPacketRecorder?
     #endif
 
     public convenience init(host: NWEndpoint.Host, port: UInt16, key: Data, streamID: UUID,
@@ -314,6 +315,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
          metrics: RelayMetricsCollector, usesMediaGrants: Bool, priority: RelayPlaybackPriority,
          compact16: Bool, channelCopy: Bool, arguments: [String]) throws {
         #if DEBUG
+        if usesMediaGrants && priority == .video { packets = RelayPacketRecorder() }
         earlyReceive = usesMediaGrants && priority == .video && compact16 && !channelCopy
             && arguments.contains("--relay-test-early-receive")
         #else
@@ -443,6 +445,10 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                     }
                     let age = self.freshness.age(of: fragment.grantID, now: now)
                     #if DEBUG
+                    if self.playoutEnabled {
+                        self.packets?.fragment(fragment.sequence, index: fragment.index, count: fragment.fragmentCount,
+                            grant: fragment.grantID, eligible: age != nil, probing: self.freshness.probing, now: callback)
+                    }
                     if self.playoutEnabled && self.usesMediaGrants && !self.freshness.probing {
                         self.monitor.checkedFragment(eligible: age != nil, now: now)
                     }
@@ -465,7 +471,11 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                         if self.playoutEnabled {
                             let adjustments = self.playout.targetAdjustments
                             let addedDelay = self.playout.addedDelayNanoseconds
-                            switch self.playout.insert(packet, now: now) {
+                            let admission = self.playout.insert(packet, now: now)
+                            #if DEBUG
+                            self.packets?.assembled(packet.sequence, admission: admission, now: now)
+                            #endif
+                            switch admission {
                             case .late:
                                 #if DEBUG
                                 self.monitor.lateDuringReturn()
@@ -539,6 +549,10 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
             guard !freshness.probing else { return }
         }
         for _ in 0..<4 {
+            #if DEBUG
+            let previousSkips = playout.skippedDeadlines
+            var expiredOutput = false
+            #endif
             guard var output = playout.pop(now: now, reassembler: reassembler, format: format) else { break }
             if usesMediaGrants, !output.concealed || output.retainedPartialFrames > 0 {
                 let handoff = DispatchTime.now().uptimeNanoseconds
@@ -553,9 +567,17 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
                 } else {
                     metrics.recordMediaEvent(.staleMediaOutputs)
                     guard playbackPriority == .video else { continue }
+                    #if DEBUG
+                    expiredOutput = true
+                    #endif
                     output = playout.silenceExpired(output)
                 }
             }
+            #if DEBUG
+            packets?.output(output.packet.sequence, concealed: output.concealed, retained: output.retainedPartialFrames,
+                expired: expiredOutput, window: monitor.packetWindow, skipped: playout.skippedDeadlines - previousSkips,
+                now: output.concealed || previousSkips != playout.skippedDeadlines ? DispatchTime.now().uptimeNanoseconds : now)
+            #endif
             monitor.output(sequence: output.packet.sequence,
                            empty: output.concealed && output.retainedPartialFrames == 0)
             diagnostics.output(now: now, sequence: output.packet.sequence,
@@ -575,7 +597,7 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         queue.sync {
             stopped = true
             monitor.interruptRecovery(now: DispatchTime.now().uptimeNanoseconds)
-            metrics.publishMediaStream(monitor.report)
+            publishReceiver()
             timer?.cancel(); timer = nil
             connection.cancel()
         }
@@ -607,10 +629,20 @@ public final class RelayDatagramReceiver: @unchecked Sendable {
         skipped = 0
         lastArrival = nil
     }
+    private func publishReceiver() {
+        #if DEBUG
+        var report = monitor.report
+        report.packetReception = packets?.snapshot(stopped: stopped)
+        metrics.publishMediaStream(report)
+        #else
+        metrics.publishMediaStream(monitor.report)
+        #endif
+    }
+
     public func diagnosticContext() -> [String: String] {
         dispatchPrecondition(condition: .notOnQueue(queue))
         return queue.sync {
-            metrics.publishMediaStream(monitor.report)
+            publishReceiver()
             return diagnostics.context.merging(["playbackPriority": playbackPriority.rawValue,
              "deadlineInitialTargetMilliseconds": String(playbackPriority.initialPackets * 10),
              "mediaReceiveOrder": earlyReceive ? "beforeProcessing" : "afterProcessing",
