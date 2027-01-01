@@ -95,11 +95,7 @@ public final class RelayPCMRenderRing: @unchecked Sendable {
 
     /// Producer only. Never enqueue a late packet as new playback.
     public func offerRepair(_ packet: RelayPacket) -> Bool {
-        let queued = repairs?.offer(packet, tail: read.load(ordering: .acquiring)) ?? false
-        #if DEBUG
-        repairs?.trace.offered(packet.sequence, result: queued ? .queued : .refused)
-        #endif
-        return queued
+        repairs?.offer(packet, tail: read.load(ordering: .acquiring)) ?? false
     }
 
     #if DEBUG

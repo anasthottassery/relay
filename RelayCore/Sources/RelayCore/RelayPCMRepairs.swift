@@ -1,6 +1,13 @@
 import Foundation
 import Synchronization
 
+/// Producer decision only. A queued offer still has to pass the render cursor check.
+public enum RelayRepairAdmission: String, Codable, Sendable {
+    case primary, invalid, noSlot, grantMismatch, tooLate, full
+
+    var queued: Bool { self == .primary }
+}
+
 /// One media producer, one render consumer. Only the consumer can edit PCM
 /// already published to the render ring. Repairs never advance either cursor.
 @available(macOS 15, iOS 18, *)
@@ -82,14 +89,22 @@ final class RelayPCMRepairs: @unchecked Sendable {
     /// Publication means "try this", never "played". An absolute frame index
     /// distinguishes a slot from later audio at the same physical ring offset.
     func offer(_ packet: RelayPacket, tail: UInt64) -> Bool {
-        guard packet.type == .audio, packet.payload.count == packetFrames * channels * 4,
-              let index = holes.lastIndex(where: { $0.sequence == packet.sequence }) else { return false }
+        let result = admit(packet, tail: tail)
+        #if DEBUG
+        trace.offered(packet.sequence, result: result.queued ? .queued : .refused, admission: result)
+        #endif
+        return result.queued
+    }
+
+    private func admit(_ packet: RelayPacket, tail: UInt64) -> RelayRepairAdmission {
+        guard packet.type == .audio, packet.payload.count == packetFrames * channels * 4 else { return .invalid }
+        guard let index = holes.lastIndex(where: { $0.sequence == packet.sequence }) else { return .noSlot }
         let hole = holes[index]
-        guard hole.partialGrant == nil || hole.partialGrant == packet.mediaGrantID else { return false }
+        guard hole.partialGrant == nil || hole.partialGrant == packet.mediaGrantID else { return .grantMismatch }
         holes.remove(at: index)
-        guard firstWritable(hole, tail: tail, lookahead: 0) != nil else { return false }
+        guard firstWritable(hole, tail: tail, lookahead: 0) != nil else { return .tooLate }
         let head = published.load(ordering: .relaxed)
-        guard head &- drained.load(ordering: .acquiring) < UInt64(Self.capacity) else { return false }
+        guard head &- drained.load(ordering: .acquiring) < UInt64(Self.capacity) else { return .full }
         let slot = Int(head % UInt64(Self.capacity))
         destinations[slot] = hole
         let dest = pcm.advanced(by: slot * packetFrames * channels)
@@ -98,7 +113,7 @@ final class RelayPCMRepairs: @unchecked Sendable {
             UnsafeMutableRawPointer(dest).copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
         }
         published.store(head &+ 1, ordering: .releasing)
-        return true
+        return .primary
     }
 
     /// Render thread only. Snapshot once so a burst cannot extend this loop.

@@ -10,6 +10,7 @@ public struct RelayPacketRender: Codable, Equatable, Sendable {
         public let sequence: UInt32
         public let fill: Fill
         public let offer: Offer
+        public let admission: RelayRepairAdmission?
         public let repair: Repair
         public let replacedFrames: Int
         public let consumedFrames: Int?
@@ -41,6 +42,7 @@ final class RelayRenderRecorder: @unchecked Sendable {
         let start: UInt64
         var fill: Trace.Fill
         var offer: Trace.Offer = .none
+        var admission: RelayRepairAdmission?
     }
     enum Event {
         case repair(start: UInt64, frames: Int)
@@ -75,10 +77,11 @@ final class RelayRenderRecorder: @unchecked Sendable {
         }
     }
 
-    func offered(_ sequence: UInt32, result: RelayPacketRender.Offer) {
+    func offered(_ sequence: UInt32, result: RelayPacketRender.Offer, admission: RelayRepairAdmission? = nil) {
         let i = latest[Int(sequence) % Self.capacity]
         guard i >= 0, writes[i].sequence == sequence, writes[i].offer != .queued else { return }
         writes[i].offer = result
+        writes[i].admission = admission
     }
 
     // Render consumer only. No collections, clocks, dispatch, locks or logging.
@@ -116,7 +119,7 @@ final class RelayRenderRecorder: @unchecked Sendable {
             if copied == 0 { repair = incomplete && w.offer == .queued ? .unknown : .none }
             else if copied < frames { repair = .tail }
             else { repair = w.fill == .partial ? .partial : .whole }
-            return .init(sequence: w.sequence, fill: w.fill, offer: w.offer, repair: repair,
+            return .init(sequence: w.sequence, fill: w.fill, offer: w.offer, admission: w.admission, repair: repair,
                          replacedFrames: copied, consumedFrames: incomplete || !accepted ? nil : advanced - dropped,
                          discardedFrames: incomplete || !accepted ? nil : dropped)
         }

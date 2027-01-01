@@ -13,6 +13,26 @@ final class RelayLatePCMTests: XCTestCase {
     }
 
     #if DEBUG
+    func testTraceSeparatesLateFullAndInvalidRepairOffers() throws {
+        guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
+        let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video)
+        for id in UInt32(0)...7 { XCTAssertTrue(ring.write(miss(id))) }
+        var partial = packet(8)
+        partial.mediaGrantID = 9
+        XCTAssertTrue(ring.write(.init(packet: partial, concealed: true, retainedPartialFrames: 240)))
+        var left = [Float](repeating: 0, count: 600)
+        XCTAssertEqual(ring.render(frameCount: 600, left: &left), 600)
+        XCTAssertFalse(ring.offerRepair(packet(0)))
+        XCTAssertFalse(ring.offerRepair(packet(1)))
+        for id in UInt32(2)...5 { XCTAssertTrue(ring.offerRepair(packet(id))) }
+        XCTAssertFalse(ring.offerRepair(packet(6)))
+        XCTAssertFalse(ring.offerRepair(packet(7, frames: 479)))
+        XCTAssertFalse(ring.offerRepair(packet(8)))
+        let trace = try XCTUnwrap(ring.stoppedPacketTrace())
+        XCTAssertEqual(trace.rowsV1.map(\.admission), [.tooLate, .tooLate, .primary, .primary,
+                                                    .primary, .primary, .full, .invalid, .grantMismatch])
+    }
+
     func testTraceFollowsActualCopiesConsumptionDiscardsAndPausedRings() throws {
         guard #available(macOS 15, iOS 18, *) else { throw XCTSkip("Requires atomics") }
         let ring = RelayPCMRenderRing(channelCount: 1, framesPerPacket: 480, priority: .video)

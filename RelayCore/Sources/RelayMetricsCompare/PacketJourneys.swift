@@ -79,15 +79,16 @@ struct PacketJourneys {
         let events: [RelayDeliveryTrace.Event] = comparison.mac.deliveryTrace?.events ?? []
         let firsts = events.filter { !$0.isGrant && $0.index == 0 }
         let times = Dictionary(grouping: firsts, by: \.id)
-        var verdicts = [String: Int](), copies = [String: Int]()
-        var lines = ["sequence macState macIntervalUS decision retainedFrames window grant fragmentOffsetsUS eligibleMask probingMask assembly assemblyUS evidence fill offer repair replacedFrames consumedFrames discardedFrames"
+        var verdicts = [String: Int](), copies = [String: Int](), admissions = [String: Int]()
+        var lines = ["sequence macState macIntervalUS decision retainedFrames window grant fragmentOffsetsUS eligibleMask probingMask assembly assemblyUS evidence fill offer repair replacedFrames consumedFrames discardedFrames admission"
             .replacingOccurrences(of: " ", with: "\t")]
         func renderFields(_ w: Render?, skipped: Bool) -> [String] {
+            if let decision = w?.admission { admissions[decision.rawValue, default: 0] += 1 }
             let repair = w?.repair.rawValue ?? (skipped ? "n/a" : "unknown")
             if !skipped { copies[repair, default: 0] += 1 }
             return [w?.fill.rawValue ?? "-", w?.offer.rawValue ?? "-", repair,
                     w.map { String($0.replacedFrames) } ?? "-", w?.consumedFrames.map(String.init) ?? "-",
-                    w?.discardedFrames.map(String.init) ?? "-"]
+                    w?.discardedFrames.map(String.init) ?? "-", w?.admission?.rawValue ?? "-"]
         }
         for m in misses {
             try Self.validate(m)
@@ -135,6 +136,7 @@ struct PacketJourneys {
             "Additional render rows without a receiver decision · \(extra.count)",
             "Evidence · " + counts(verdicts), "Render copies · " + counts(copies)
         ]
+        if !admissions.isEmpty { notes.append("Writer admission · " + counts(admissions)) }
         if sent.truncated || received.truncated || render?.truncated == true {
             notes.append("Partial coverage. At least one trace reached its limit or encountered an out-of-range ID.")
         }

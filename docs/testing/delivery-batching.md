@@ -72,3 +72,22 @@ Keep the socket strategy and playback deadlines fixed. Making the receive
 loop faster after delivery has little leverage in this replay. The data
 does support checking whether an old repair attempt can prevent a newer
 one from being considered when several return together.
+
+## 3. Separate repair refusal from a missed copy
+
+Previously, a refusal could mean either no free candidate storage or
+a position already behind the reader. Debug reports now include an
+optional `admission` field in each render row. The packet journey command
+appends it as the last column. Older reports show a dash. The field records
+the writer's actual decision, without estimating eligibility from timestamps.
+
+* `primary` means the offer entered the ordinary queue.
+* `tooLate` means the read cursor had already consumed or protected too
+  much of the slot at the producer check.
+* `full` means there was no free candidate slot.
+* `invalid`, `noSlot` and `grantMismatch` distinguish invalid PCM, no
+  matching hole and a different grant on a partial packet.
+
+The writer's existing expiry check runs first. The render thread still
+checks the actual read cursor and interpolation lookahead independently.
+A queued offer with no copy is distinct from a refused offer.
