@@ -90,6 +90,8 @@ To [follow individual missed packets](docs/testing/missed-packets.md), use match
 swift run --package-path RelayCore relay-metrics-compare --packet-journeys phone.json mac.json > missed.tsv
 ```
 
+To investigate [delivery batching](docs/testing/delivery-batching.md), run `--delivery-batches` on the same pair. It compares the first 20 ms of returning iPhone callbacks with their original Mac submission spacing.
+
 For matching Debug builds with **Video sync** and **Compact Wi-Fi audio**, replay the same complete packets twice using the [recorded timing](docs/testing/packet-spacing.md#3-replay-identical-fragments-with-two-schedules) from each device.
 
 ```sh

@@ -16,6 +16,33 @@ final class PacketSpacingTests: XCTestCase {
         return try XCTUnwrap(monitor.report.deliveryTrace)
     }
 
+    func testBatchesUseFixedWindowAndIncludeFinalFragmentAtBoundary() throws {
+        let a: [Row] = [(7,0,0),(7,1,0),(8,0,10),(8,1,10),(9,0,21),(9,1,21),(10,0,30)]
+        let b: [Row] = [(7,0,0),(7,1,101),(8,0,112),(8,1,113),(9,0,120),(9,1,121),(10,0,122)]
+        let spacing = try PacketSpacing(source: trace(a), destination: trace(b, base: 9_000_000_000), grants: false)
+        let batches = try DeliveryBatches(spacing)
+        let w = try XCTUnwrap(batches.windows.first)
+        XCTAssertEqual(batches.windows.count, 1)
+        XCTAssertTrue(w.split)
+        XCTAssertTrue(w.compressed)
+        XCTAssertEqual(w.submittedUS, 21_000)
+        XCTAssertEqual(w.callbacksUS, 20_000)
+        XCTAssertEqual(w.finalParts, [7, 8, 9])
+        let cut = try DeliveryBatches(PacketSpacing(source: trace(a), destination: trace(b, resetAt: 4), grants: false))
+        XCTAssertEqual(cut.windows.first?.finalParts, [7, 8])
+        XCTAssertEqual(cut.windows.first?.compressed, false)
+    }
+
+    func testBatchesExcludeSenderStallsExactGapBoundaryAndAmbiguities() throws {
+        let a: [Row] = [(1,1,0),(2,0,20),(2,1,41),(3,0,42)]
+        let b: [Row] = [(1,1,0),(2,0,100),(2,1,201),(3,0,302)]
+        let result = try DeliveryBatches(PacketSpacing(source: trace(a), destination: trace(b), grants: false))
+        XCTAssertEqual(result.windows.map(\.returning), [3])
+        XCTAssertFalse(try XCTUnwrap(result.windows.first).compressed)
+        let duplicate = try DeliveryBatches(PacketSpacing(source: trace(a), destination: trace(b + [b[3]]), grants: false))
+        XCTAssertTrue(duplicate.windows.isEmpty)
+    }
+
     func testSpacingAcrossWrapWithUnrelatedOriginsAndBurst() throws {
         let sender = try trace([(.max, 1, 0), (0, 0, 10), (0, 1, 10), (1, 0, 20)])
         let phone = try trace([(.max, 1, 0), (0, 0, 150), (0, 1, 151), (1, 0, 156)], base: 50_000_000_000)
