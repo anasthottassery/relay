@@ -82,6 +82,13 @@ struct PacketJourneys {
         var verdicts = [String: Int](), copies = [String: Int]()
         var lines = ["sequence macState macIntervalUS decision retainedFrames window grant fragmentOffsetsUS eligibleMask probingMask assembly assemblyUS evidence fill offer repair replacedFrames consumedFrames discardedFrames"
             .replacingOccurrences(of: " ", with: "\t")]
+        func renderFields(_ w: Render?, skipped: Bool) -> [String] {
+            let repair = w?.repair.rawValue ?? (skipped ? "n/a" : "unknown")
+            if !skipped { copies[repair, default: 0] += 1 }
+            return [w?.fill.rawValue ?? "-", w?.offer.rawValue ?? "-", repair,
+                    w.map { String($0.replacedFrames) } ?? "-", w?.consumedFrames.map(String.init) ?? "-",
+                    w?.discardedFrames.map(String.init) ?? "-"]
+        }
         for m in misses {
             try Self.validate(m)
             let seq = m.sequence
@@ -95,16 +102,28 @@ struct PacketJourneys {
             verdicts[evidence, default: 0] += 1
             let rows = bySequence[seq] ?? []
             let w = rows.count == 1 && !m.ambiguous && m.decision != .skipped ? rows.first : nil
-            let repair = w?.repair.rawValue ?? (m.decision == .skipped ? "n/a" : "unknown")
-            if m.decision != .skipped { copies[repair, default: 0] += 1 }
             let offsets = m.arrivalOffsetsUS.map { $0.map(String.init) ?? "-" }.joined(separator: ",")
             var fields = [String(seq), String(describing: sender), interval, m.decision.rawValue,
                           String(m.retainedFrames), m.window.rawValue, m.grantID.map(String.init) ?? "-",
                           offsets.isEmpty ? "-" : offsets, String(m.eligibleMask), String(m.probingMask)]
-            fields += [m.assembly?.rawValue ?? "-", m.assemblyOffsetUS.map(String.init) ?? "-", evidence,
-                       w?.fill.rawValue ?? "-", w?.offer.rawValue ?? "-", repair]
-            fields += [w.map { String($0.replacedFrames) } ?? "-", w?.consumedFrames.map(String.init) ?? "-",
-                       w?.discardedFrames.map(String.init) ?? "-"]
+            fields += [m.assembly?.rawValue ?? "-", m.assemblyOffsetUS.map(String.init) ?? "-", evidence]
+            fields += renderFields(w, skipped: m.decision == .skipped)
+            lines.append(fields.joined(separator: "\t"))
+        }
+        // A ring counts missed writes, while reception counts sequence positions.
+        // It can therefore outlive the receiver prefix. Preserve that evidence
+        // without treating an uncovered decision as an absent network callback.
+        let covered = Set(misses.map(\.sequence))
+        let extra = writes.filter { !covered.contains($0.sequence) }
+        guard UInt64(extra.count) <= received.concealed - concealed else {
+            throw Invalid("More unmatched render writes than unobserved receiver misses.")
+        }
+        for w in extra {
+            var fields = [String(w.sequence), String(describing: sent[w.sequence]), "-", "unknown"]
+            fields += Array(repeating: "-", count: 8)
+            fields.append("receiverUncovered")
+            fields += renderFields(w, skipped: false)
+            verdicts["receiverUncovered", default: 0] += 1
             lines.append(fields.joined(separator: "\t"))
         }
         table = lines.joined(separator: "\n")
@@ -112,7 +131,8 @@ struct PacketJourneys {
             values.keys.sorted().map { "\($0)=\(values[$0, default: 0])" }.joined(separator: " ")
         }
         var notes = [
-            "Covered \(concealed)/\(received.concealed) concealed and \(skips)/\(received.skipped) skipped positions.",
+            "Receiver covered \(concealed)/\(received.concealed) concealed and \(skips)/\(received.skipped) skipped positions.",
+            "Additional render rows without a receiver decision · \(extra.count)",
             "Evidence · " + counts(verdicts), "Render copies · " + counts(copies)
         ]
         if sent.truncated || received.truncated || render?.truncated == true {

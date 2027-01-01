@@ -118,3 +118,16 @@ The denominator covers handoffs and explicit timer skips. A sequence
 bypassed by an intentional pause, initial anchoring or a timeline reset
 without a handoff has no such decision. These rows cannot locate a
 physical radio loss or directly measure lip sync.
+
+### When the sequence prefix ends before the render trace
+
+The sender and receiver count sequence positions, including ordinary audio.
+The ring records only missed writes. It can therefore report a repair for
+a sequence beyond both prefixes. The table appends these rows in write
+order, with `receiverUncovered` and an unknown decision. They count toward
+render outcomes only. They cannot be counted as absent callbacks. The tool
+rejects unmatched writes exceeding the remaining receiver miss count.
+
+This difference mattered on the first physical trial. The receiver details
+covered 352 of 357 positions and the ring still had all five remaining
+outcomes. An inner join alone would have dropped two successful repairs.
